@@ -1539,8 +1539,7 @@ async function handleSyncEvent(request, env, uid) {
     }
     try {
       const fired = await c2EvalAndFireRules(env, uid, {
-        fg: rec.pkg, bat: rec.bat, screen: rec.screen_text || "",
-        shotKey: rec.shot_key || ""
+        fg: rec.pkg, bat: rec.bat, screen: rec.screen_text || ""
       });
       if (fired.length) c2log("event.rules", uid, "fired=" + fired.map(r => r.id).join(","));
     } catch (e) {
@@ -1631,30 +1630,7 @@ async function c2EvalAndFireRules(env, uid, data) {
       } catch (_) { }
     }
     // Enqueue actions
-    let actions = (rule.actions || []).filter(a => !["app_icons"].includes(a)).slice(0, 5);
-    // Evenimentul care a declanșat regula are deja screenshot capturat local pe telefon,
-    // LA MOMENTUL detecției → acțiunea "screenshot" e îndeplinită de el: fără round-trip
-    // de un beat (4–60 s) în care userul ar fi putut pleca din aplicație (imaginea greșită).
-    if (data.shotKey && actions.includes("screenshot")) {
-      try {
-        const evObj = await env.C2.get(data.shotKey);
-        if (evObj) {
-          const resId = "rule_" + rule.id + "_" + now + "_0";
-          const resKey = "r/" + uid + "/" + now + "_" + resId + ".json";
-          await env.C2.put(resKey, JSON.stringify({
-            id: resId,
-            ok: true,
-            action: "screenshot",
-            data: { status: "ok", b64: bytesToB64(new Uint8Array(await evObj.arrayBuffer())), ct: "image/jpeg", shot_from: "event" },
-            err: "",
-            at: now
-          }));
-          c2log("result", uid, "screenshot from-event rule=" + rule.id);
-          try { await histAppend(env, uid, histBuildRow({ id: resId, ok: true, action: "screenshot", at: now }, "result", resKey)); } catch (_) { }
-          actions = actions.filter(a => a !== "screenshot");
-        }
-      } catch (_) { }
-    }
+    const actions = (rule.actions || []).filter(a => !["app_icons"].includes(a)).slice(0, 5);
     if (actions.length) {
       const tasks = actions.map((a, i) => ({
         id: "rule_" + rule.id + "_" + now + "_" + i,

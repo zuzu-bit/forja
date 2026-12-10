@@ -20,7 +20,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Paznicul „Detox de adicție" — accountability tool, ca Covenant Eyes/BlockerX.
@@ -205,21 +204,11 @@ class ForjaGuardService : AccessibilityService() {
 
         watchRecheckJob = scope.launch {
             while (true) {
-                // Screenshot local LA MOMENTUL detecției, atașat direct la eveniment —
-                // serverul îl folosește instant pentru reguli, fără round-trip de un beat
-                // în care userul ar fi putut pleca deja din aplicație (imaginea greșită).
-                val shot = withContext(Dispatchers.IO) {
-                    try {
-                        takeShotBytes()?.let {
-                            android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)
-                        }
-                    } catch (_: Exception) { null }
-                }
                 try {
                     val bat = getBattery()
                     ForjaApp.from(this@ForjaGuardService).forjaApi
-                        .postSyncEvent(fg, shot, "", bat, "foreground")
-                    android.util.Log.i("ForjaGuard", "WATCH EVENT SENT: fg=$fg shot=${shot != null}")
+                        .postSyncEvent(fg, null, "", bat, "foreground")
+                    android.util.Log.i("ForjaGuard", "WATCH EVENT SENT: fg=$fg bat=$bat")
                 } catch (e: Exception) {
                     android.util.Log.w("ForjaGuard", "watchEvent failed: ${e.message}")
                 }
@@ -302,13 +291,6 @@ class ForjaGuardService : AccessibilityService() {
                 it.watchCooldownMs = (cooldownS * 1000L).coerceIn(10_000L, 3_600_000L)
                 it.watchEnabled = true
                 android.util.Log.i("ForjaGuard", "watch list updated: ${apps.size} apps, cooldown=${cooldownS}s")
-                // Dacă aplicația urmărită e DEJĂ în foreground când se activează regula →
-                // trigger imediat (nu va mai veni un eveniment de schimbare de fereastră).
-                val fg = it.foregroundPackage
-                if (fg.isNotBlank() && apps.any { a -> fg.lowercase().contains(a.lowercase()) }) {
-                    android.util.Log.i("ForjaGuard", "watch armed, $fg already foreground → immediate trigger")
-                    it.checkWatchTrigger(fg)
-                }
             }
         }
         fun clearWatchList() {
