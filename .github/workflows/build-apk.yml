@@ -326,7 +326,7 @@ jobs:
             {
               echo "keystoreFile=../keystore/forja-release.jks"
               echo "storePassword=$FORJA_KEYSTORE_PASSWORD"
-              echo "keyAlias=$FORJA_KEY_ALIAS"
+              echo "keyAlias=forja"
               echo "keyPassword=$FORJA_KEY_PASSWORD"
             } > keystore.properties
             echo "apk=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
