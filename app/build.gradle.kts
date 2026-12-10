@@ -1,4 +1,5 @@
 import java.time.Duration
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -21,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 79
+        versionCode = 80 // primul build semnat cu cheia de release (keystore/forja-release.jks)
         versionName = "5.4"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
@@ -40,6 +41,24 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // Cheia de release — stabilă, identitatea aplicației (keystore/forja-release.jks, gitignored).
+        // Parolele vin din keystore.properties (gitignored); CI îl scrie din secretele GitHub.
+        // Fără fișier (build local de dev) → fallback pe cheia de debug.
+        create("release") {
+            val propsFile = rootProject.file("keystore.properties")
+            if (propsFile.exists()) {
+                val p = Properties().apply { propsFile.inputStream().use { load(it) } }
+                storeFile = file(p.getProperty("keystoreFile"))
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            } else {
+                storeFile = file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {
@@ -48,7 +67,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
