@@ -323,12 +323,12 @@ jobs:
           if [ -n "$FORJA_KEYSTORE_BASE64" ] && [ -n "$FORJA_KEYSTORE_PASSWORD" ] && [ -n "$FORJA_KEY_PASSWORD" ]; then
             mkdir -p keystore
             printf '%s' "$FORJA_KEYSTORE_BASE64" | base64 -d > keystore/forja-release.jks
-            cat > keystore.properties <<EOF
-keystoreFile=../keystore/forja-release.jks
-storePassword=$FORJA_KEYSTORE_PASSWORD
-keyAlias=$FORJA_KEY_ALIAS
-keyPassword=$FORJA_KEY_PASSWORD
-EOF
+            {
+              echo "keystoreFile=../keystore/forja-release.jks"
+              echo "storePassword=$FORJA_KEYSTORE_PASSWORD"
+              echo "keyAlias=$FORJA_KEY_ALIAS"
+              echo "keyPassword=$FORJA_KEY_PASSWORD"
+            } > keystore.properties
             echo "apk=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
             echo "- Semnare: **cheia de release** (identitatea stabilă FORJA)" >> "$GITHUB_STEP_SUMMARY"
           else
