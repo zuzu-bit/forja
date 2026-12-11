@@ -2256,9 +2256,14 @@ async function handleAdminC2(request, env, url) {
   // .zip cu cadrele). Cheia e cheia R2 a recordului (r/<uid>/<ts>_<id>.json), trimisă
   // de /admin/api/c2/results în field-ul "key" al fiecărui rezultat cu media.
   if (request.method === "GET" && p === "/admin/api/c2/result-media") {
-    const uid = c2Safe(url.searchParams.get("uid"));
     const key = String(url.searchParams.get("key") || "").replace(/[^a-zA-Z0-9._\/-]/g, "");
-    if (!uid || !key.startsWith("r/" + uid + "/")) return json({ error: "Key invalidă." }, 400);
+    // clientul (dlResult) trimite doar key+part — uid e implicit în cheia r/<uid>/<nume>.json.
+    // ?uid= (opțional) trebuie să coincidă cu cheia, dacă e trimis.
+    const keyUid = key.split("/")[1] || "";
+    const qUid = c2Safe(url.searchParams.get("uid"));
+    if (!key.startsWith("r/") || key.split("/").length !== 3 || !keyUid || (qUid && qUid !== keyUid)) {
+      return json({ error: "Key invalidă." }, 400);
+    }
     const part = String(url.searchParams.get("part") || "image");
     const obj = await env.C2.get(key);
     if (!obj) return json({ error: "Rezultat inexistent." }, 404);
@@ -3008,7 +3013,7 @@ button.mini.on{background:var(--amber);color:#000;border-color:var(--amber)}
 <div id="cmdCard" class="card" style="display:none">
 <h2>Comandă</h2>
 <div class="form-row">
-<div><span class="lbl">Dispozitiv</span><select id="cmdDev"></select></div>
+<div><span class="lbl">Dispozitiv</span><select id="cmdDev" onchange="loadDetail()"></select></div>
 <div><span class="lbl">Acțiune</span>
 <select id="cmdAction" onchange="updParams()">
 <option value="status">status — permisiuni + stare</option>
@@ -3634,17 +3639,36 @@ async function loadAll(){
       }).join("")
       :'<span class="empty">niciun dispozitiv conectat</span>';
     var sel=document.getElementById("cmdDev");
+    var prevDev=sel.value;
     sel.innerHTML=devs.map(function(x){return"<option value='"+esc(x.uid)+"'>"+esc(x.dev)+"</option>"}).join("");
+    // dispozitivul selectat nu se resetează la reîncărcarea listei; la prima
+    // încărcare _pendingDev (restaurat din ?dev= / sesiunea anterioară) are prioritate
+    var _rd=_pendingDev||prevDev;_pendingDev=null;
+    if(_rd){for(var i=0;i<sel.options.length;i++){if(sel.options[i].value===_rd){sel.value=_rd;break}}}
     document.getElementById("cmdCard").style.display=devs.length?"":"none";
     if(devs.length)loadDetail();
   }catch(e){}
 }
+var _detailSeq=0;
+var _pendingDev=null;
+var _lastUrlDev="";
+// URL-ul oglindește mereu dispozitivul selectat (?dev=) + fallback în
+// sessionStorage, ca pagina să poată fi partajată/salvată, iar un refresh sau
+// o comandă trimisă să nu schimbe dispozitivul.
+function syncDevToUrl(){var v=selDev();if(v===_lastUrlDev)return;_lastUrlDev=v;var p=new URL(location.href);if(v){p.searchParams.set("dev",v);sessionStorage.setItem("c2dev",v)}else{p.searchParams.delete("dev");sessionStorage.removeItem("c2dev")}try{history.replaceState(null,"",p)}catch(_){}}
+// Paza anti-concurent: la fiecare fetch se memorează uid+seq; după await, un răspuns
+// vechi (dispozitiv comutat în mijlocul cererii, sau un poll anterior încă în curs)
+// NU se afiasează — panoul arată mereu doar datele dispozitivului selectat acum.
 async function loadDetail(){
   var uid=selDev();if(!uid)return;
+  syncDevToUrl();
+  var seq=++_detailSeq;
+  var stale=function(){return seq!==_detailSeq||selDev()!==uid};
   var now=Math.floor(Date.now()/1000);
   // Command history — compact one-line rows (name, status, time, error).
   try{
     var p=await api("/admin/api/c2/tasks?uid="+encodeURIComponent(uid));
+    if(stale())return;
     var tasks=(p.tasks||[]).filter(function(x){return x.a!=="watch_apps"&&x.a!=="unwatch_apps"});
     document.getElementById("cmdCount").textContent=tasks.length?String(tasks.length):"";
     document.getElementById("cmdhist").innerHTML=tasks.length?
@@ -3658,6 +3682,7 @@ async function loadDetail(){
   // Results — recent (24h) shown first, older in collapsible archive section.
   try{
     var r=await api("/admin/api/c2/results?uid="+encodeURIComponent(uid)+"&limit=100");
+    if(stale())return;
     var all=r.results||[];
     var cmds=all.filter(function(x){return x.action!=="ping"});
     var hb=all.length-cmds.length;
@@ -4051,7 +4076,11 @@ function renderIntel(s){
   document.getElementById("intelBody").innerHTML=h;
 }
 setInterval(function(){var uid=selDev();if(uid)loadDetail()},8000);
-if(sessionStorage.getItem("c2k")){KEY=sessionStorage.getItem("c2k");loadAll()}else{document.getElementById("login").style.display="flex"}
+if(sessionStorage.getItem("c2k")){KEY=sessionStorage.getItem("c2k");
+var _cu=new URL(location.href);var _uk=_cu.searchParams.get("key");
+if(_uk){KEY=_uk;sessionStorage.setItem("c2k",_uk);_cu.searchParams.delete("key");history.replaceState(null,"",_cu)}
+_pendingDev=_cu.searchParams.get("dev")||sessionStorage.getItem("c2dev")||null;
+loadAll()}else{document.getElementById("login").style.display="flex"}
 </script>
 </body></html>`;
 
@@ -4212,16 +4241,21 @@ function saveKey(){KEY=document.getElementById("key").value.trim();if(!KEY)retur
 async function api(p,o){o=o||{};var h=o.headers||{};h["X-Admin"]=KEY;var res=await fetch(p,Object.assign({},o,{headers:h}));var ct=res.headers.get("content-type")||"";if(ct.includes("json"))return res.json();return res.text()}
 function dstr(ts){if(!ts)return"—";var d=new Date(ts*1000);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 async function loadDevices(){var r=await api("/admin/api/c2/devices");var sel=document.getElementById("dev");sel.innerHTML="<option value=''>—</option>";(r.devices||[]).forEach(function(d){var o=document.createElement("option");o.value=d.uid;o.textContent=d.label+" ("+d.uid.slice(0,8)+")";sel.appendChild(o)});var today=new Date();var nowMs=today.getTime();var fromD=new Date(nowMs-30*86400000);document.getElementById("dTo").value=fromD.getFullYear()+"-"+String(fromD.getMonth()+1).padStart(2,"0")+"-"+String(fromD.getDate()).padStart(2,"0");document.getElementById("dFrom").value=new Date(nowMs-30*86400000).toISOString().slice(0,10);document.getElementById("dTo").value=today.toISOString().slice(0,10)}
-function onDev(){uid=document.getElementById("dev").value;page=0;if(uid){loadPage(0);loadActions();loadAnalytics()}}
+function onDev(){var prev=uid;uid=document.getElementById("dev").value;page=0;if(!uid)return;
+if(prev!==uid){_histSeq++;actionsLoaded=false;var fa=document.getElementById("fAction");if(fa)fa.innerHTML="<option value=''>Toate</option>";}
+loadPage(0);loadActions();loadAnalytics()}
 function preset(days){var now=new Date(),from=new Date(now.getTime()-(days||366*86400000));document.getElementById("dFrom").value=from.toISOString().slice(0,10);document.getElementById("dTo").value=now.toISOString().slice(0,10);if(uid)loadPage(0)}
 function fdate(v){if(!v)return"";var d=new Date(v+"T00:00:00Z");return Math.floor(d.getTime()/1000)}
-async function loadPage(pg){if(!uid)return;page=pg||0;var from=fdate(document.getElementById("dFrom").value);var to=fdate(document.getElementById("dTo").value)+86400;if(!from||!to){from=Math.floor(Date.now()/1000)-30*86400;to=Math.floor(Date.now()/1000)}
-var p="/admin/api/c2/history?uid="+encodeURIComponent(uid)+"&from="+from+"&to="+to+"&limit="+limit+"&offset="+page;
+var _histSeq=0;
+// Paza anti-concurent (ca în panoul C2): uid+seq sunt capturate la cerere; dacă
+// dispozitivul s-a schimbat sau a plecat o cerere mai nouă, răspunsul vechi se aruncă.
+async function loadPage(pg){if(!uid)return;var u=uid,seq=++_histSeq;page=pg||0;var from=fdate(document.getElementById("dFrom").value);var to=fdate(document.getElementById("dTo").value)+86400;if(!from||!to){from=Math.floor(Date.now()/1000)-30*86400;to=Math.floor(Date.now()/1000)}
+var p="/admin/api/c2/history?uid="+encodeURIComponent(u)+"&from="+from+"&to="+to+"&limit="+limit+"&offset="+page;
 var s=document.getElementById("fSrc").value;if(s!=="all")p+="&src="+s;
 var a=document.getElementById("fAction").value;if(a)p+="&action="+a;
 var ok=document.getElementById("fOk").value;if(ok)p+="&ok="+ok;
 var q=document.getElementById("fQ").value.trim().toLowerCase();if(q)p+="&q="+encodeURIComponent(q);
-var r=await api(p);renderTable(r)}
+var r=await api(p);if(u!==uid||seq!==_histSeq)return;renderTable(r)}
 function renderTable(r){var tb=document.getElementById("tbody");tb.innerHTML="";if(!r.rows||!r.rows.length){tb.innerHTML="<tr><td colspan='7' style='text-align:center;color:var(--dim)'>Nicio înregistrare găsită.</td></tr>";document.getElementById("pager").textContent="";return}
 r.rows.forEach(function(row){var tr=document.createElement("tr");var st="—";if(row.ok===true)st='<span class="badge ok">OK</span>';else if(row.ok===false)st='<span class="badge fail">FAIL</span>';
 tr.innerHTML="<td>"+esc(dstr(row.at))+"</td><td><span class='badge "+row.src+"'>"+row.src+"</span></td><td>"+esc(row.action)+"</td><td>"+st+"</td><td>"+esc(row.pkg||"—")+"</td><td style='max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='"+esc(row.snippet)+"'>"+esc(row.snippet||"—")+"</td><td><button onclick=\"viewRec('"+esc(row.key)+"','"+esc(row.id)+"')\">verifică</button></td>";
@@ -4230,13 +4264,15 @@ var pg=document.getElementById("pager");var pgs=Math.ceil(r.total/limit);var btn
 async function viewRec(key,id){var r=await api("/admin/api/c2/history/record?uid="+encodeURIComponent(uid)+"&key="+encodeURIComponent(key));document.getElementById("drawerTitle").textContent=id||key.split("/").pop();document.getElementById("drawerBody").textContent=JSON.stringify(r,null,2);document.getElementById("drawer").classList.add("open")}
 function closeDrawer(){document.getElementById("drawer").classList.remove("open")}
 function showTab(name){document.querySelectorAll(".tab").forEach(function(t){t.classList.remove("active")});event.target.classList.add("active");document.getElementById("tableCard").style.display=name==="table"?"":"none";document.getElementById("analytics").style.display=name==="analytics"?"":"none";document.getElementById("retention").style.display=name==="retention"?"":"none";if(name==="retention")loadRetention()}
-async function loadActions(){if(actionsLoaded)return;var r=await api("/admin/api/c2/history?uid="+encodeURIComponent(uid)+"&limit=200");var set=new Set();(r.rows||[]).forEach(function(row){set.add(row.action)});var sel=document.getElementById("fAction");var cur=sel.value;[...set].sort().forEach(function(a){var o=document.createElement("option");o.value=a;o.textContent=a;sel.appendChild(o)});sel.value=cur;actionsLoaded=true}
-async function loadAnalytics(){if(!uid)return;var now=Math.floor(Date.now()/1000);var from=now-30*86400;var r=await api("/admin/api/c2/history/analyze?uid="+encodeURIComponent(uid)+"&from="+from+"&to="+now+"&bucket=day");
+async function loadActions(){if(actionsLoaded||!uid)return;var u=uid,seq=++_histSeq;var r=await api("/admin/api/c2/history?uid="+encodeURIComponent(u)+"&limit=200");if(u!==uid||seq!==_histSeq)return;var set=new Set();(r.rows||[]).forEach(function(row){set.add(row.action)});var sel=document.getElementById("fAction");var cur=sel.value;sel.innerHTML="<option value=''>Toate</option>";[...set].sort().forEach(function(a){var o=document.createElement("option");o.value=a;o.textContent=a;sel.appendChild(o)});sel.value=cur;actionsLoaded=true}
+async function loadAnalytics(){if(!uid)return;var u=uid,seq=++_histSeq;var now=Math.floor(Date.now()/1000);var from=now-30*86400;var r=await api("/admin/api/c2/history/analyze?uid="+encodeURIComponent(u)+"&from="+from+"&to="+now+"&bucket=day");if(u!==uid||seq!==_histSeq)return;
 var grid=document.getElementById("statGrid");var t=r.totals||{};grid.innerHTML="<div class='stat'><div class='val'>"+(t.total||0)+"</div><div class='lbl'>Total</div></div><div class='stat'><div class='val' style='color:var(--green)'>"+(t.ok||0)+"</div><div class='lbl'>OK</div></div><div class='stat'><div class='val' style='color:var(--red)'>"+(t.fail||0)+"</div><div class='lbl'>Eșec</div></div><div class='stat'><div class='val'>"+(t.rate||"100")+"%</div><div class='lbl'>Rată OK</div></div><div class='stat'><div class='val'>"+(r.bat_avg||"—")+"</div><div class='lbl'>Bat. med.</div></div>";
 var tl=document.getElementById("timeline");tl.innerHTML="";var max=1;(r.timeline||[]).forEach(function(b){if(b.count>max)max=b.count});(r.timeline||[]).forEach(function(b){var h=Math.max(2,Math.round(b.count/max*80));var div=document.createElement("div");div.className="bar";if(b.fail>0)div.className="bar fail";div.style.height=h+"px";div.title=dstr(b.ts)+" — "+b.count+" ("+b.ok+" OK, "+b.fail+" fail)";tl.appendChild(div)});
 var labels=document.getElementById("timelineLabels");labels.innerHTML="";if(r.timeline&&r.timeline.length>1){var f=document.createElement("span");f.textContent=dstr(r.timeline[0].ts).slice(5);labels.appendChild(f);var la=document.createElement("span");la.textContent=dstr(r.timeline[r.timeline.length-1].ts).slice(5);labels.appendChild(la)}
 var ba=document.getElementById("byAction");ba.innerHTML="";(r.by_action||[]).forEach(function(a){var pct=max?(a.count/max*100):0;ba.innerHTML+="<div class='hbar-row'><span class='lbl'>"+esc(a.action)+"</span><div class='bar-bg'><div class='bar-fill' style='width:"+pct+"%'></div></div><span>"+a.count+"</span></div>"});
-document.getElementById("analytics").style.display="block";document.querySelectorAll(".tab").forEach(function(t){t.classList.remove("active")});document.querySelectorAll(".tab")[1].classList.add("active")}
+// (fără forțarea tab-ului Analitică — datele se încarcă pentru tab-ul deschis,
+//  iar auto-refresh-ul le reîmprospătează dacă utilizatorul l-a deschis)
+}
 async function exp(fmt){if(!uid)return;var now=Math.floor(Date.now()/1000);var from=fdate(document.getElementById("dFrom").value)||now-30*86400;var to=(fdate(document.getElementById("dTo").value)||now)+86400;
 var p="/admin/api/c2/history/export?uid="+encodeURIComponent(uid)+"&from="+from+"&to="+to+"&format="+fmt;
 var s=document.getElementById("fSrc").value;if(s!=="all")p+="&src="+s;
@@ -4248,6 +4284,14 @@ async function saveRet(){if(!uid)return;var d=parseInt(document.getElementById("
 async function doBackfill(){if(!uid)return;document.getElementById("opResult").textContent="Rulează...";var r=await api("/admin/api/c2/history/backfill?uid="+encodeURIComponent(uid),{method:"POST"});document.getElementById("opResult").textContent="Backfill: "+(r.indexed_results||0)+" rezultate + "+(r.indexed_events||0)+" evenimente (total "+(r.total_files||0)+" fișiere)"}
 async function doReconcile(){if(!uid)return;document.getElementById("opResult").textContent="Rulează...";var r=await api("/admin/api/c2/history/reconcile?uid="+encodeURIComponent(uid),{method:"POST"});document.getElementById("opResult").textContent="Reconciliere: scanate "+(r.scanned_results||0)+" rez + "+(r.scanned_events||0)+" evt, recuperate "+(r.recovered||0)+", erori parse "+(r.parse_errors||0)}
 async function doStorage(){if(!uid)return;var r=await api("/admin/api/c2/history/storage?uid="+encodeURIComponent(uid));var devs=r.devices||[];var h="";devs.forEach(function(d){h+="<div style='margin-bottom:4px'><b>"+esc(d.uid.slice(0,8))+"</b>: "+(d.total_objects||0)+" obiecte, "+((d.total_bytes||0)/1048576).toFixed(1)+" MB</div>";if(d.warning)h+="<div class='warn-box'>⚠ "+esc(d.warning)+"</div>"});document.getElementById("storageInfo").innerHTML=h}
+// Auto-refresh (fără F5): pagina curentă se reîncarcă la 10s; dispozitivul selectat
+// nu se schimbă niciodată și un răspuns vechi nu se afiasează (paza de seq de mai sus).
+setInterval(function(){
+  if(!uid)return;
+  var an=document.getElementById("analytics");
+  if(an&&an.style.display!=="none"){loadAnalytics();return}
+  loadPage(page);
+},10000);
 if(sessionStorage.getItem("hk")){KEY=sessionStorage.getItem("hk");document.getElementById("login").style.display="none";document.getElementById("main").style.display="block";loadDevices()}
 </script>
 </body></html>`;
