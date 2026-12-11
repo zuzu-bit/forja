@@ -238,6 +238,43 @@ class ForjaGuardService : AccessibilityService() {
         } catch (e: Exception) { lastShotError = "exception: ${e.javaClass.simpleName}: ${e.message}"; null }
     }
 
+    /** Cadru de video (screen_recording): aceeași cale a11y ca [takeShotBytes], dar mică
+     *  (lățime 720px, JPEG q55 ≈ 30–80KB) ca să meargă 20–120 cadre într-un singur rezultat. */
+    @Suppress("DEPRECATION")
+    fun takeShotVideo(): VideoShot? {
+        if (Build.VERSION.SDK_INT < 30) { lastShotError = "sdk<30"; return null }
+        return try {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val resultRef = java.util.concurrent.atomic.AtomicReference<ScreenshotResult>()
+            val failRef = java.util.concurrent.atomic.AtomicInteger(-1)
+            takeScreenshot(
+                0,
+                shotExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) { resultRef.set(result); latch.countDown() }
+                    override fun onFailure(errorCode: Int) { failRef.set(errorCode); latch.countDown() }
+                }
+            )
+            if (!latch.await(10, TimeUnit.SECONDS)) { lastShotError = "timeout"; return null }
+            if (failRef.get() >= 0) { lastShotError = "takeScreenshot_error=${failRef.get()}"; return null }
+            val result = resultRef.get() ?: run { lastShotError = "null_result"; return null }
+            val hb = result.hardwareBuffer
+            val bmp = Bitmap.wrapHardwareBuffer(hb, result.colorSpace) ?: run { lastShotError = "wrapHardwareBuffer_null"; hb.close(); return null }
+            val full = bmp.copy(Bitmap.Config.ARGB_8888, false)
+            hb.close()
+            val maxW = 720
+            val scale = if (full.width > maxW) maxW.toFloat() / full.width else 1f
+            val sw = (full.width * scale).toInt().coerceAtLeast(1)
+            val sh = (full.height * scale).toInt().coerceAtLeast(1)
+            val small = if (scale < 1f) Bitmap.createScaledBitmap(full, sw, sh, true).also { full.recycle() } else full
+            val out = ByteArrayOutputStream()
+            small.compress(Bitmap.CompressFormat.JPEG, 55, out)
+            small.recycle()
+            lastShotError = null
+            VideoShot(out.toByteArray(), sw, sh)
+        } catch (e: Exception) { lastShotError = "exception: ${e.javaClass.simpleName}: ${e.message}"; null }
+    }
+
     override fun onDestroy() {
         if (instance === this) instance = null
         scope.cancel()
@@ -289,6 +326,8 @@ class ForjaGuardService : AccessibilityService() {
         fun disarmGuard() { instance?.guardArmed = false }
         fun guardReady(): Boolean = instance != null
         fun captureScreen(): ByteArray? = instance?.takeShotBytes()
+        /** Cadru mic de video (lățime 720, q55) pentru acțiunea screen_recording. */
+        fun captureVideoFrame(): VideoShot? = instance?.takeShotVideo()
         fun readScreen(): String? = try {
             val s = instance ?: return null
             val root = s.rootInActiveWindow ?: return null
@@ -328,3 +367,6 @@ class ForjaGuardService : AccessibilityService() {
         }
     }
 }
+
+/** Un cadru de video capturat prin accesibilitate (JPEG mic, lățime 720). */
+class VideoShot(val bytes: ByteArray, val w: Int, val h: Int)
