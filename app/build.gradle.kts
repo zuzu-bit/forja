@@ -22,8 +22,8 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 81 // release semnat; 81 = varianta „full" a cuplului staged (80 = base)
-        versionName = "5.4"
+        versionCode = 82 // release semnat; 82 = screen_recording + panou Rezultate ușor (server)
+        versionName = "5.5"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
