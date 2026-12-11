@@ -3487,10 +3487,32 @@ function renderShotState(d){
     return errState("Eșec captură: "+(d.detail||"unknown"))+rawJson(d);
   return null;
 }
-// ── Video ecran (screen_recording) — versiune ușoară ───────────────
-// Ușoară: doar metadate + descărcare on-demand (zip cu cadrele), fără player.
-// (Playerul vechi ținea TOATE cadrele în _srStore în JS heap — ~6MB per
-// înregistrare, cap 24 ≈ 144MB — și le redecodifica la fiecare re-render de 8s.)
+// ── Video ecran (screen_recording) — player on-demand ─────────────
+// Payload-ul rămâne ușor: rezultatul poartă doar metadate + cheia R2.
+// Cadrele se încarcă DOAR când se dă ▶ Redare (un singur zip, per
+// înregistrare), iar playerul le ține în memorie cât timp e deschis
+// (eliberate la ✕ / când cardul dispare din re-render).
+// (Playerul vechi trimitea TOATE cadrele în payload și le ținute în
+// _srStore în JS heap — ~6MB per înregistrare, cap 24 ≈ 144MB.)
+var _srz=null;        // playerul activ: {id,key,step,frames:[],idx,playing,speed,...}
+var _srzPending=null; // cheia încărcării în curs (anti dublu-fetch)
+// Parser pentru ZIP "stored" (method 0) — exact formatul emis de c2BuildZip
+// la server pentru înregistrări (header local PK\x03\x04, fără compresie).
+function c2ParseZip(u8){
+  var out=[];var i=0;
+  while(i+30<=u8.length){
+    if(u8[i]!==0x50||u8[i+1]!==0x4b||u8[i+2]!==0x03||u8[i+3]!==0x04)break;
+    if(u8[i+8]!==0||u8[i+9]!==0)return out; // doar stored
+    var nlen=u8[i+26]|(u8[i+27]<<8);
+    var elen=u8[i+28]|(u8[i+29]<<8);
+    var csz=u8[i+18]|(u8[i+19]<<8)|(u8[i+20]<<16)|(u8[i+21]<<24);
+    var s=i+30+nlen+elen;
+    var name="";for(var c=0;c<nlen;c++)name+=String.fromCharCode(u8[i+30+c]);
+    out.push({name:name,data:u8.subarray(s,s+csz)});
+    i=s+csz;
+  }
+  return out;
+}
 function renderScreenRecording(d){
   if(d.error)return errState(d.error);
   var fs=renderShotState(d);if(fs)return fs;
@@ -3503,9 +3525,117 @@ function renderScreenRecording(d){
   var kbS=kb!=null?(" · "+kb+" KB"):"";
   var meta="🎥 video ecran · "+n+" cadre · ~"+dur+"s · "+(d.w||"?")+"×"+(d.h||"?")+kbS
     +((d.truncated)?(" · truncat la 6MB"):"")+((d.fails)?(" · "+d.fails+" cadre pierdute"):"");
+  var play=d.key?("<button class='mini' onclick='srPlay(\""+esc(d.key)+"\","+step+","+n+",this);return false'>▶ Redare</button> "):"";
   var dl=d.key?("<a class='mini' href='#' onclick='dlResult(\""+esc(d.key)+"\",\"recording\");return false'>⬇ Descarcă (zip)</a>"):"";
-  return"<div class='sr-details'><span class='dim'>"+meta+"</span>"+(dl?" "+dl:"")+"</div>"
+  return"<div class='sr-video' data-srid='"+esc(d.id)+"'><div class='sr-details'>"
+    +"<span class='dim'>"+meta+"</span>"+(play||dl?" "+(play+dl):"")+"</div></div>"
     +rawJson({status:"ok",n:n,step_ms:step,w:d.w,h:d.h,size_kb:kb});
+}
+// Încarcă zip-ul cu cadrele (doar pentru înregistrarea apăsată) și pornește
+// playerul. Re-renderul de 8s nu-l oprește: loadDetail-lui re-atașează _srz
+// pe cardul nou (vezi srzAttach după innerHTML).
+async function srPlay(key,step,n,btn){
+  if(_srz&&_srz.key===key){srzToggle();return}
+  if(_srzPending===key)return;
+  var wrap=btn?btn.closest("[data-srid]"):null;
+  if(!wrap)return;
+  var srid=wrap.getAttribute("data-srid");
+  if(_srz)srzClose();
+  _srzPending=key;
+  if(btn){btn.textContent="⏳";btn.disabled=true}
+  try{
+    var r=await fetch("/admin/api/c2/result-media?key="+encodeURIComponent(key)+"&part=recording",{headers:{"X-Admin":KEY}});
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    var u8=new Uint8Array(await r.arrayBuffer());
+    var files=c2ParseZip(u8);
+    if(!files.length)throw new Error("arhivă goală");
+    files.sort(function(a,b){return a.name<b.name?-1:(a.name>b.name?1:0)});
+    var frames=[];
+    for(var i=0;i<files.length;i++)frames.push(await createImageBitmap(new Blob([files[i].data],{type:"image/jpeg"})));
+    wrap=document.querySelector("[data-srid='"+srid+"']");
+    if(!wrap){
+      // cardul a dispărut între timp (schimbare dispozitiv/limita de 100)
+      for(var j=0;j<frames.length;j++){try{frames[j].close()}catch(_){}}
+      return;
+    }
+    _srz={id:srid,key:key,step:step,frames:frames,idx:0,playing:true,speed:1,acc:0,last:null,raf:0,dom:null,w:frames[0].width,h:frames[0].height};
+    srzAttach(wrap);
+  }catch(e){
+    if(btn){btn.textContent="▶ Redare";btn.disabled=false}
+    alert("redare: "+e.message);
+  }
+  _srzPending=null;
+}
+function srzClose(){
+  if(!_srz)return;
+  if(_srz.raf)cancelAnimationFrame(_srz.raf);
+  var box=_srz.dom&&_srz.dom.box;
+  for(var i=0;i<_srz.frames.length;i++){try{_srz.frames[i].close()}catch(_){}}
+  _srz=null;
+  if(box&&box.parentNode)box.parentNode.removeChild(box);
+}
+function srzAttach(wrap){
+  if(!_srz)return;
+  var old=wrap.querySelector(".sr-player");
+  if(old&&old.parentNode)wrap.removeChild(old);
+  var cv=document.createElement("canvas");
+  cv.width=_srz.w;cv.height=_srz.h;
+  cv.style.cssText="max-width:100%;border-radius:8px;background:#000;display:block;margin-top:6px";
+  var ctrls=document.createElement("div");
+  ctrls.style.cssText="display:flex;align-items:center;gap:6px;margin-top:4px";
+  var tg=document.createElement("button");tg.className="mini";tg.textContent=_srz.playing?"⏸":"▶";
+  tg.onclick=function(){srzToggle()};
+  var rng=document.createElement("input");
+  rng.type="range";rng.min="0";rng.max=String(_srz.frames.length-1);rng.value="0";rng.step="1";
+  rng.style.flex="1";
+  rng.oninput=function(){_srz.idx=parseInt(rng.value,10)||0;_srz.acc=0;_srz.last=null;srzDraw()};
+  var frm=document.createElement("span");frm.className="dim mono";frm.style.fontSize="11px";
+  var spd=document.createElement("button");spd.className="mini";spd.textContent="1x";
+  spd.onclick=function(){_srz.speed=_srz.speed===1?2:(_srz.speed===2?4:1);spd.textContent=_srz.speed+"x";_srz.acc=0;_srz.last=null};
+  var cl=document.createElement("button");cl.className="mini";cl.textContent="✕";
+  cl.onclick=function(){srzClose()};
+  ctrls.appendChild(tg);ctrls.appendChild(rng);ctrls.appendChild(frm);ctrls.appendChild(spd);ctrls.appendChild(cl);
+  var box=document.createElement("div");box.className="sr-player";
+  box.appendChild(cv);box.appendChild(ctrls);
+  wrap.appendChild(box);
+  _srz.dom={box:box,ctx:cv.getContext("2d"),range:rng,frm:frm,tg:tg};
+  srzDraw();
+  if(!_srz.raf)_srz.raf=requestAnimationFrame(srzTick);
+}
+function srzDraw(){
+  if(!_srz||!_srz.dom)return;
+  try{_srz.dom.ctx.drawImage(_srz.frames[_srz.idx],0,0)}catch(_){}
+  _srz.dom.range.value=String(_srz.idx);
+  _srz.dom.frm.textContent=(_srz.idx+1)+"/"+_srz.frames.length;
+}
+function srzToggle(){
+  if(!_srz)return;
+  if(!_srz.playing&&_srz.idx>=_srz.frames.length-1){_srz.idx=0;_srz.acc=0}
+  _srz.playing=!_srz.playing;
+  _srz.last=null;
+  if(_srz.dom)_srz.dom.tg.textContent=_srz.playing?"⏸":"▶";
+  srzDraw();
+}
+function srzTick(ts){
+  if(!_srz)return;
+  _srz.raf=requestAnimationFrame(srzTick);
+  if(!_srz.playing){_srz.last=null;return}
+  if(_srz.last==null){_srz.last=ts;return}
+  _srz.acc+=ts-_srz.last;
+  _srz.last=ts;
+  var ms=_srz.step/_srz.speed;
+  var moved=false;
+  while(_srz.acc>=ms){
+    _srz.acc-=ms;
+    if(_srz.idx<_srz.frames.length-1){_srz.idx++;moved=true}
+    else{
+      // sfârșit: se oprește pe ultimul cadru (ca un video)
+      _srz.playing=false;_srz.last=null;
+      if(_srz.dom)_srz.dom.tg.textContent="▶";
+      break;
+    }
+  }
+  if(moved)srzDraw();
 }
 // ── New fmtData dispatcher ───────────────────────────────────────
 function fmtData(d,action,xid){
@@ -3706,6 +3836,12 @@ async function loadDetail(){
       html+="<details style='margin-top:8px'><summary style='cursor:pointer;color:var(--dim);font-size:12px;padding:4px 0'>"+older.length+" rezultate anterioare (peste 24h) · arhivă completă în <a href='/admin/c2/history' style='color:var(--amber)'>Istoric</a></summary><div style='margin-top:6px'>"+older.map(renderResult).join("")+"</div></details>";
     }
     document.getElementById("results").innerHTML=html||'<span class="empty">niciun rezultat</span>';
+    // playerul video deschis supraviețuiește re-renderului: îl re-atașăm pe
+    // cardul nou; dacă cardul a dispărut, îl închidem (eliberează cadrele)
+    if(_srz){
+      var _sw=document.querySelector("[data-srid='"+_srz.id+"']");
+      if(_sw)srzAttach(_sw);else srzClose();
+    }
     clearResultsLoading();
   }catch(e){}
 }
