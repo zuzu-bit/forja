@@ -20,5 +20,19 @@ bucket_name = "forja-c2"
 [triggers]
 crons = ["17 * * * *"]
 
+# Transcodare cadre → MP4 (panou admin): un mesaj per invocare; codificarea
+# ocupă ~8-15s CPU, sub limita implicită de 30s/invocare pentru cozii.
+# (Fără [limits] cpu_ms: planul Free NU acceptă limite CPU → eroare 100328.)
+[[queues.producers]]
+binding = "C2MP4"
+queue = "forja-c2-mp4"
+
+[[queues.consumers]]
+queue = "forja-c2-mp4"
+max_batch_size = 1
+max_batch_timeout = 5
+max_retries = 2
+dead_letter_queue = "forja-c2-mp4-dlq"
+
 [observability]
 enabled = true

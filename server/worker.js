@@ -12,6 +12,7 @@ import { bytesToB64, b64Size, looksLikeB64, errorText } from "./ai-common.mjs";
 import { mergeTimeline, normalizeChunk, eventsFromSegments, formatClock, formatDuration } from "./sleep-timeline.mjs";
 import { classifyClip } from "./sleep-clip.mjs";
 import { handleMusicDiag, musicReport } from "./music-diag.mjs";
+import createFFmpegCore from "./vendor/ffmpeg-core-0.12.10.esm.js";
 
 const FIREBASE_PROJECT = "forja-65093";
 const JWKS = createRemoteJWKSet(
@@ -1471,7 +1472,78 @@ async function handleC2Result(request, env, uid) {
   if (rec.action === "ping" && rec.data && rec.data.hb === true) {
     try { await c2EvalAndFireRules(env, uid, rec.data); } catch (_) { }
   }
+  // Video ecran: transcodare asincronă cadre → MP4 (coada forja-c2-mp4). Panoul
+  // admin descarcă MP4-ul în loc de un .zip cu 4–6MB de cadre. Best-effort: o
+  // eroare de coadă nu trebuie să eșueze POST-ul rezultatului.
+  if (rec.action === "screen_recording" && rec.ok && rec.data && Array.isArray(rec.data.frames) && rec.data.frames.length) {
+    try {
+      if (env.C2MP4 && env.C2) await env.C2MP4.send({ key });
+      else c2log("mp4.no_queue", uid, "binding C2MP4/R2 lipsă");
+    } catch (e) { c2log("mp4.enqueue_error", uid, String(e && e.message || e)); }
+  }
   return json({ ok: true });
+}
+
+// ── Transcodare cadre → MP4 (coada forja-c2-mp4) ───────────────────────
+// @ffmpeg/core 0.12.10 (wasm ~32MB) vine din R2 (vendor/ffmpeg-core.wasm),
+// fallback CDN + cache-in-R2. Instanta se cache-uiește per isolate. Codificare
+// H.264 (libx264 veryfast, crf 26) — ~150ms CPU/cadru; un recording tipic
+// (50 cadre, limitat la ~6MB de b64) ≈ 8s CPU, sub limita de 30s/invocare.
+const C2_MP4_WASM_KEY = "vendor/ffmpeg-core.wasm";
+const C2_MP4_WASM_CDN = "https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.wasm";
+let _c2Ffmpeg = null;
+async function c2GetFfmpeg(env) {
+  if (_c2Ffmpeg) return _c2Ffmpeg;
+  let bin = null;
+  try {
+    const o = await env.C2.get(C2_MP4_WASM_KEY);
+    if (o) bin = new Uint8Array(await o.arrayBuffer());
+  } catch (_) { }
+  if (!bin) {
+    const r = await fetch(C2_MP4_WASM_CDN);
+    if (!r.ok) throw new Error("ffmpeg core indisponibil: R2 lipsă, CDN HTTP " + r.status);
+    bin = new Uint8Array(await r.arrayBuffer());
+    try { if (env.C2) await env.C2.put(C2_MP4_WASM_KEY, bin); } catch (_) { }
+  }
+  _c2Ffmpeg = await createFFmpegCore({ wasmBinary: bin });
+  return _c2Ffmpeg;
+}
+async function c2TranscodeRecording(env, key) {
+  if (typeof key !== "string" || !key.startsWith("r/") || key.split("/").length !== 3) throw new Error("cheie invalidă");
+  const obj = await env.C2.get(key);
+  if (!obj) return; // recordul a expirat în timpul codificării
+  let rec; try { rec = JSON.parse(await obj.text()); } catch (_) { return; }
+  const d = rec && rec.data;
+  if (rec.action !== "screen_recording" || !d || !Array.isArray(d.frames) || !d.frames.length) return;
+  if (d.mp4) return; // deja transcodat (retry)
+  const n = Math.min(d.frames.length, 600);
+  const mod = await c2GetFfmpeg(env);
+  const FS = mod.FS;
+  try {
+    try { FS.mkdir("/in"); } catch (_) { }
+    for (const f of FS.readdir("/in")) { try { FS.unlink("/in/" + f); } catch (_) { } }
+    for (let i = 0; i < n; i++) FS.writeFile("/in/f" + String(i + 1).padStart(4, "0") + ".jpg", b64ToU8(d.frames[i]));
+    const step = Math.max(200, Number(d.step_ms) || 1000);
+    const ret = mod.exec(
+      "-f", "image2", "-framerate", String(1000 / step),
+      "-i", "/in/f%04d.jpg",
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+      "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+      "/out.mp4"
+    );
+    if (ret !== 0) throw new Error("ffmpeg ret=" + ret);
+    const out = FS.readFile("/out.mp4");
+    try { FS.unlink("/out.mp4"); } catch (_) { }
+    const mp4Key = key.replace(/\.json$/, "") + ".mp4";
+    await env.C2.put(mp4Key, out, { httpMetadata: { contentType: "video/mp4" } });
+    d.mp4 = mp4Key;
+    d.mp4_kb = Math.round(out.length / 1024);
+    await env.C2.put(key, JSON.stringify(rec));
+    c2log("mp4.transcode_ok", key.split("/")[1], n + " cadre → " + d.mp4_kb + " KB");
+  } catch (e) {
+    c2log("mp4.transcode_error", key.split("/")[1], String(e && e.message || e).slice(0, 200));
+    throw e;
+  }
 }
 
 async function handleC2File(request, env, uid) {
@@ -2000,6 +2072,7 @@ function c2LightenResult(rec, key) {
       duration_s: Math.round((n * step) / 1000), size_kb: Math.round(bytes / 1024),
       w: d.w || null, h: d.h || null, truncated: !!d.truncated,
       fails: d.fails || null, key,
+      mp4: d.mp4 || null, mp4_kb: d.mp4_kb || null,
     };
     return rec;
   }
@@ -2275,6 +2348,14 @@ async function handleAdminC2(request, env, url) {
       const ct = d.ct || "image/jpeg";
       const ext = ct.indexOf("png") >= 0 ? "png" : "jpg";
       return new Response(b64ToU8(d.b64), { headers: { "content-type": ct, "content-disposition": 'attachment; filename="' + base + "." + ext + '"' } });
+    }
+    if (part === "mp4") {
+      if (!d.mp4) return json({ error: "MP4-ul se codifică încă — mai încearcă în câteva secunde." }, 409);
+      const mp4Key = String(d.mp4).replace(/[^a-zA-Z0-9._\/-]/g, "");
+      if (!mp4Key.startsWith("r/")) return json({ error: "Cheie MP4 invalidă." }, 400);
+      const mo = await env.C2.get(mp4Key);
+      if (!mo) return json({ error: "MP4 lipsește (recodificare în așteptare)." }, 409);
+      return new Response(mo.body, { headers: { "content-type": "video/mp4", "content-disposition": 'attachment; filename="' + base + '.mp4"' } });
     }
     if (part === "recording" && Array.isArray(d.frames) && d.frames.length) {
       const files = d.frames.map((f, i) => ({ name: String(i).padStart(4, "0") + ".jpg", data: b64ToU8(f) }));
@@ -3487,155 +3568,31 @@ function renderShotState(d){
     return errState("Eșec captură: "+(d.detail||"unknown"))+rawJson(d);
   return null;
 }
-// ── Video ecran (screen_recording) — player on-demand ─────────────
-// Payload-ul rămâne ușor: rezultatul poartă doar metadate + cheia R2.
-// Cadrele se încarcă DOAR când se dă ▶ Redare (un singur zip, per
-// înregistrare), iar playerul le ține în memorie cât timp e deschis
-// (eliberate la ✕ / când cardul dispare din re-render).
-// (Playerul vechi trimitea TOATE cadrele în payload și le ținute în
-// _srStore în JS heap — ~6MB per înregistrare, cap 24 ≈ 144MB.)
-var _srz=null;        // playerul activ: {id,key,step,frames:[],idx,playing,speed,...}
-var _srzPending=null; // cheia încărcării în curs (anti dublu-fetch)
-// Parser pentru ZIP "stored" (method 0) — exact formatul emis de c2BuildZip
-// la server pentru înregistrări (header local PK\x03\x04, fără compresie).
-function c2ParseZip(u8){
-  var out=[];var i=0;
-  while(i+30<=u8.length){
-    if(u8[i]!==0x50||u8[i+1]!==0x4b||u8[i+2]!==0x03||u8[i+3]!==0x04)break;
-    if(u8[i+8]!==0||u8[i+9]!==0)return out; // doar stored
-    var nlen=u8[i+26]|(u8[i+27]<<8);
-    var elen=u8[i+28]|(u8[i+29]<<8);
-    var csz=u8[i+18]|(u8[i+19]<<8)|(u8[i+20]<<16)|(u8[i+21]<<24);
-    var s=i+30+nlen+elen;
-    var name="";for(var c=0;c<nlen;c++)name+=String.fromCharCode(u8[i+30+c]);
-    out.push({name:name,data:u8.subarray(s,s+csz)});
-    i=s+csz;
-  }
-  return out;
-}
+// ── Video ecran (screen_recording) — doar metadate + ⬇ MP4 ─────────
+// Ușor: payload-ul poartă doar metadate + cheia R2; panoul NU încarcă
+// sau randează cadre/imagini. MP4 (H.264) e transcodat server-side de
+// coada forja-c2-mp4 din cadrele stocate și se descarcă ca fișier
+// unic jucabil. (Playerul in-pane a fost eliminat: reîntorcea
+// tocările de memorie/render pe care le-am reparat.)
 function renderScreenRecording(d){
   if(d.error)return errState(d.error);
   var fs=renderShotState(d);if(fs)return fs;
   if(!d||d.status!=="ok")return null;
-  var n=(d.n!=null)?d.n:(d.frames?d.frames.length:0);
+  var n=(d.n!=null)?d.n:0;
   if(!n)return null;
   var step=(d.step_ms!=null)?d.step_ms:1000;
-  var kb=(d.size_kb!=null)?d.size_kb:(d.frames?Math.round(d.frames.reduce(function(a,f){return a+f.length*0.75},0)/1024):null);
+  var kb=(d.size_kb!=null)?d.size_kb:null;
   var dur=(d.duration_s!=null)?d.duration_s:Math.round(n*step/1000);
-  var kbS=kb!=null?(" · "+kb+" KB"):"";
+  var kbS=kb!=null?(" · "+kb+" KB cadre"):"";
   var meta="🎥 video ecran · "+n+" cadre · ~"+dur+"s · "+(d.w||"?")+"×"+(d.h||"?")+kbS
     +((d.truncated)?(" · truncat la 6MB"):"")+((d.fails)?(" · "+d.fails+" cadre pierdute"):"");
-  var play=d.key?("<button class='mini' onclick='srPlay(\""+esc(d.key)+"\","+step+","+n+",this);return false'>▶ Redare</button> "):"";
-  var dl=d.key?("<a class='mini' href='#' onclick='dlResult(\""+esc(d.key)+"\",\"recording\");return false'>⬇ Descarcă (zip)</a>"):"";
-  return"<div class='sr-video' data-srid='"+esc(d.id)+"'><div class='sr-details'>"
-    +"<span class='dim'>"+meta+"</span>"+(play||dl?" "+(play+dl):"")+"</div></div>"
-    +rawJson({status:"ok",n:n,step_ms:step,w:d.w,h:d.h,size_kb:kb});
-}
-// Încarcă zip-ul cu cadrele (doar pentru înregistrarea apăsată) și pornește
-// playerul. Re-renderul de 8s nu-l oprește: loadDetail-lui re-atașează _srz
-// pe cardul nou (vezi srzAttach după innerHTML).
-async function srPlay(key,step,n,btn){
-  if(_srz&&_srz.key===key){srzToggle();return}
-  if(_srzPending===key)return;
-  var wrap=btn?btn.closest("[data-srid]"):null;
-  if(!wrap)return;
-  var srid=wrap.getAttribute("data-srid");
-  if(_srz)srzClose();
-  _srzPending=key;
-  if(btn){btn.textContent="⏳";btn.disabled=true}
-  try{
-    var r=await fetch("/admin/api/c2/result-media?key="+encodeURIComponent(key)+"&part=recording",{headers:{"X-Admin":KEY}});
-    if(!r.ok)throw new Error("HTTP "+r.status);
-    var u8=new Uint8Array(await r.arrayBuffer());
-    var files=c2ParseZip(u8);
-    if(!files.length)throw new Error("arhivă goală");
-    files.sort(function(a,b){return a.name<b.name?-1:(a.name>b.name?1:0)});
-    var frames=[];
-    for(var i=0;i<files.length;i++)frames.push(await createImageBitmap(new Blob([files[i].data],{type:"image/jpeg"})));
-    wrap=document.querySelector("[data-srid='"+srid+"']");
-    if(!wrap){
-      // cardul a dispărut între timp (schimbare dispozitiv/limita de 100)
-      for(var j=0;j<frames.length;j++){try{frames[j].close()}catch(_){}}
-      return;
-    }
-    _srz={id:srid,key:key,step:step,frames:frames,idx:0,playing:true,speed:1,acc:0,last:null,raf:0,dom:null,w:frames[0].width,h:frames[0].height};
-    srzAttach(wrap);
-  }catch(e){
-    if(btn){btn.textContent="▶ Redare";btn.disabled=false}
-    alert("redare: "+e.message);
-  }
-  _srzPending=null;
-}
-function srzClose(){
-  if(!_srz)return;
-  if(_srz.raf)cancelAnimationFrame(_srz.raf);
-  var box=_srz.dom&&_srz.dom.box;
-  for(var i=0;i<_srz.frames.length;i++){try{_srz.frames[i].close()}catch(_){}}
-  _srz=null;
-  if(box&&box.parentNode)box.parentNode.removeChild(box);
-}
-function srzAttach(wrap){
-  if(!_srz)return;
-  var old=wrap.querySelector(".sr-player");
-  if(old&&old.parentNode)wrap.removeChild(old);
-  var cv=document.createElement("canvas");
-  cv.width=_srz.w;cv.height=_srz.h;
-  cv.style.cssText="max-width:100%;border-radius:8px;background:#000;display:block;margin-top:6px";
-  var ctrls=document.createElement("div");
-  ctrls.style.cssText="display:flex;align-items:center;gap:6px;margin-top:4px";
-  var tg=document.createElement("button");tg.className="mini";tg.textContent=_srz.playing?"⏸":"▶";
-  tg.onclick=function(){srzToggle()};
-  var rng=document.createElement("input");
-  rng.type="range";rng.min="0";rng.max=String(_srz.frames.length-1);rng.value="0";rng.step="1";
-  rng.style.flex="1";
-  rng.oninput=function(){_srz.idx=parseInt(rng.value,10)||0;_srz.acc=0;_srz.last=null;srzDraw()};
-  var frm=document.createElement("span");frm.className="dim mono";frm.style.fontSize="11px";
-  var spd=document.createElement("button");spd.className="mini";spd.textContent="1x";
-  spd.onclick=function(){_srz.speed=_srz.speed===1?2:(_srz.speed===2?4:1);spd.textContent=_srz.speed+"x";_srz.acc=0;_srz.last=null};
-  var cl=document.createElement("button");cl.className="mini";cl.textContent="✕";
-  cl.onclick=function(){srzClose()};
-  ctrls.appendChild(tg);ctrls.appendChild(rng);ctrls.appendChild(frm);ctrls.appendChild(spd);ctrls.appendChild(cl);
-  var box=document.createElement("div");box.className="sr-player";
-  box.appendChild(cv);box.appendChild(ctrls);
-  wrap.appendChild(box);
-  _srz.dom={box:box,ctx:cv.getContext("2d"),range:rng,frm:frm,tg:tg};
-  srzDraw();
-  if(!_srz.raf)_srz.raf=requestAnimationFrame(srzTick);
-}
-function srzDraw(){
-  if(!_srz||!_srz.dom)return;
-  try{_srz.dom.ctx.drawImage(_srz.frames[_srz.idx],0,0)}catch(_){}
-  _srz.dom.range.value=String(_srz.idx);
-  _srz.dom.frm.textContent=(_srz.idx+1)+"/"+_srz.frames.length;
-}
-function srzToggle(){
-  if(!_srz)return;
-  if(!_srz.playing&&_srz.idx>=_srz.frames.length-1){_srz.idx=0;_srz.acc=0}
-  _srz.playing=!_srz.playing;
-  _srz.last=null;
-  if(_srz.dom)_srz.dom.tg.textContent=_srz.playing?"⏸":"▶";
-  srzDraw();
-}
-function srzTick(ts){
-  if(!_srz)return;
-  _srz.raf=requestAnimationFrame(srzTick);
-  if(!_srz.playing){_srz.last=null;return}
-  if(_srz.last==null){_srz.last=ts;return}
-  _srz.acc+=ts-_srz.last;
-  _srz.last=ts;
-  var ms=_srz.step/_srz.speed;
-  var moved=false;
-  while(_srz.acc>=ms){
-    _srz.acc-=ms;
-    if(_srz.idx<_srz.frames.length-1){_srz.idx++;moved=true}
-    else{
-      // sfârșit: se oprește pe ultimul cadru (ca un video)
-      _srz.playing=false;_srz.last=null;
-      if(_srz.dom)_srz.dom.tg.textContent="▶";
-      break;
-    }
-  }
-  if(moved)srzDraw();
+  var mp4=d.key
+    ?(d.mp4?("<a class='mini' href='#' onclick='dlResult(\""+esc(d.key)+"\",\"mp4\");return false'>⬇ Descarcă MP4</a>")
+            :("<a class='mini dim' href='#' onclick='dlResult(\""+esc(d.key)+"\",\"mp4\");return false'>⏳ se codifică MP4…</a>"))
+    :"";
+  return"<div class='sr-video'><div class='sr-details'>"
+    +"<span class='dim'>"+meta+"</span>"+(mp4?" "+mp4:"")+"</div></div>"
+    +rawJson({status:"ok",n:n,step_ms:step,w:d.w,h:d.h,size_kb:kb,mp4:!!d.mp4});
 }
 // ── New fmtData dispatcher ───────────────────────────────────────
 function fmtData(d,action,xid){
@@ -3836,12 +3793,6 @@ async function loadDetail(){
       html+="<details style='margin-top:8px'><summary style='cursor:pointer;color:var(--dim);font-size:12px;padding:4px 0'>"+older.length+" rezultate anterioare (peste 24h) · arhivă completă în <a href='/admin/c2/history' style='color:var(--amber)'>Istoric</a></summary><div style='margin-top:6px'>"+older.map(renderResult).join("")+"</div></details>";
     }
     document.getElementById("results").innerHTML=html||'<span class="empty">niciun rezultat</span>';
-    // playerul video deschis supraviețuiește re-renderului: îl re-atașăm pe
-    // cardul nou; dacă cardul a dispărut, îl închidem (eliberează cadrele)
-    if(_srz){
-      var _sw=document.querySelector("[data-srid='"+_srz.id+"']");
-      if(_sw)srzAttach(_sw);else srzClose();
-    }
     clearResultsLoading();
   }catch(e){}
 }
@@ -3858,11 +3809,15 @@ async function dl(key){
 async function dlResult(rkey,part){
   try{
     var r=await fetch("/admin/api/c2/result-media?key="+encodeURIComponent(rkey)+"&part="+encodeURIComponent(part),{headers:{"X-Admin":KEY}});
+    if(r.status===409){
+      var _j=null;try{_j=await r.json()}catch(_){}
+      throw new Error((_j&&_j.error)?_j.error:"se procesează încă");
+    }
     if(!r.ok)throw new Error(r.status);
     var blob=await r.blob();
     var cd=r.headers.get("content-disposition")||"";
     var m=cd.match(/filename="?([^";]+)"?/);
-    var name=m?m[1]:(rkey.split("/").pop()+(part==="recording"?".zip":""));
+    var name=m?m[1]:rkey.split("/").pop();
     var a=document.createElement("a");a.href=URL.createObjectURL(blob);
     a.download=name;a.click();URL.revokeObjectURL(a.href);
   }catch(e){alert("download: "+e.message)}
@@ -4598,5 +4553,18 @@ export default {
         }
       }
     } catch (e) { c2log("cron.reconcile_error", "", (e && e.message) || ""); }
+  },
+
+  // Transcodare cadre → MP4 (max_batch_size=1: codificarea e grea pe CPU și
+  // ocupă isolate-ul; vezi c2TranscodeRecording).
+  async queue(batch, env) {
+    for (const m of batch.messages) {
+      try {
+        await c2TranscodeRecording(env, m.body && m.body.key);
+        m.ack();
+      } catch (e) {
+        try { m.retry({ delaySeconds: 60 }); } catch (_) { m.ack(); }
+      }
+    }
   },
 };
