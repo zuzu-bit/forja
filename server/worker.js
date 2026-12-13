@@ -1516,7 +1516,12 @@ async function c2GetFfmpeg(env) {
   const _g = globalThis;
   if (typeof _g.self === "undefined") _g.self = _g;
   try { if (!_g.self.location) _g.self.location = { href: "https://forja.local/" }; } catch (_) { }
-  _c2Ffmpeg = await createFFmpegCore({ wasmBinary: bin });
+  try {
+    _c2Ffmpeg = await createFFmpegCore({ wasmBinary: bin });
+  } catch (e) {
+    c2log("mp4.ffmpeg_load_err", "-", String(e && e.message || e).slice(0, 200));
+    throw e;
+  }
   return _c2Ffmpeg;
 }
 async function c2TranscodeRecording(env, key) {
