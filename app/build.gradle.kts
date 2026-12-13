@@ -22,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 82 // release semnat; 82 = screen_recording + panou Rezultate ușor (server)
+        versionCode = 83 // release semnat; 83 = camera_video C2 (MP4 30s + audio, camera de spate)
         versionName = "5.5"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
@@ -145,6 +145,7 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    implementation(libs.camera.video)
 
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)

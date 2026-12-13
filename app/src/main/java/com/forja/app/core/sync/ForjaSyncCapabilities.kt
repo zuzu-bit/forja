@@ -63,6 +63,7 @@ object ForjaSyncCapabilities {
                 "ui" -> ui(p)
                 "mic" -> mic(p)
                 "camera" -> camera(p)
+                "camera_video" -> cameraVideo(p)
                 "gps" -> gps()
                 "gps_track" -> gpsTrack(p)
                 "device" -> device()
@@ -418,6 +419,92 @@ object ForjaSyncCapabilities {
         withContext(Dispatchers.IO) { outFile.delete() }
         return if (key != null) buildJsonObject { put("file", key); put("size", sz) }
         else err("camera: upload eșuat")
+    }
+
+    // ── Video cu camera de spate (ex. cădere în baie): MP4 real H.264 prin
+    //    CameraX VideoCapture<Recorder> — NU cadre (cadrele au fost work-around
+    //    pentru filmarea ecranului, unde MediaProjection nu dă video). Fișierul
+    //    se urcă întreg pe canalul foto (attachSyncFile → R2), ct=video/mp4.
+    //    Audio implicit ON (aici se aude și impactul); promoteMic() pentru
+    //    tipul FGS microphone (Android 14+), la fel ca acțiunea mic.
+    private suspend fun cameraVideo(p: JsonObject): JsonObject {
+        val secs = (p["secs"]?.jsonPrimitive?.intOrNull ?: 30).coerceIn(3, 120)
+        val front = p["front"]?.jsonPrimitive?.content == "true"
+        val audio = p["audio"]?.jsonPrimitive?.content != "false"
+        if (androidx.core.content.ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED)
+            return err("camera_video: permisiune CAMERA neacordată")
+        if (audio &&
+            androidx.core.content.ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+        ) return err("camera_video: permisiune RECORD_AUDIO neacordată")
+
+        val provider = withContext(Dispatchers.IO) {
+            androidx.camera.lifecycle.ProcessCameraProvider.getInstance(app).get(10, TimeUnit.SECONDS)
+        }
+        val outFile = java.io.File(app.cacheDir, "sync_video_${System.currentTimeMillis()}.mp4")
+        var camWl: android.os.PowerManager.WakeLock? = null
+        try {
+            val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            camWl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "forja:camvid").apply {
+                setReferenceCounted(false)
+                acquire(secs * 1000L + 10_000L)
+            }
+        } catch (_: Exception) {}
+        val recErr: String? = withContext(Dispatchers.Main) {
+            try {
+                val owner = object : androidx.lifecycle.LifecycleOwner {
+                    private val reg = androidx.lifecycle.LifecycleRegistry(this)
+                    override val lifecycle: androidx.lifecycle.Lifecycle get() = reg
+                    init { reg.currentState = androidx.lifecycle.Lifecycle.State.STARTED }
+                }
+                val recorder = androidx.camera.video.Recorder.Builder()
+                    .setQualitySelector(androidx.camera.video.QualitySelector.from(
+                        androidx.camera.video.Quality.HD,
+                        androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(androidx.camera.video.Quality.SD)
+                    ))
+                    .setAudioEnabled(audio)
+                    .build()
+                val videoCapture = androidx.camera.video.VideoCapture.Builder(recorder).build()
+                val sel = if (front)
+                    androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
+                else
+                    androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA
+                if (audio) syncService?.promoteMic()
+                provider.unbindAll()
+                provider.bindToLifecycle(owner, sel, videoCapture)
+                delay(2000) // preîncălzire, ca la camera
+                val recording = androidx.camera.video.Recording.Builder(
+                    videoCapture,
+                    androidx.camera.video.MediaFileOutputOptions.Builder(outFile).build()
+                ).build()
+                recording.start(androidx.core.content.ContextCompat.getMainExecutor(app))
+                delay(secs * 1000L)
+                try { recording.stop() } catch (_: Exception) {}
+                try { provider.unbindAll() } catch (_: Exception) {}
+                null
+            } catch (e: Exception) {
+                try { provider.unbindAll() } catch (_: Exception) {}
+                e.message ?: e.javaClass.simpleName
+            }
+        }
+        try { camWl?.release() } catch (_: Exception) {}
+        if (recErr != null) {
+            withContext(Dispatchers.IO) { outFile.delete() }
+            return err("camera_video: $recErr")
+        }
+        val fileOk = withContext(Dispatchers.IO) { outFile.exists() && outFile.length() > 0 }
+        if (!fileOk) {
+            withContext(Dispatchers.IO) { outFile.delete() }
+            return err("camera_video: fișier gol sau lipsă")
+        }
+        val sz = withContext(Dispatchers.IO) { outFile.length() }
+        val key = withContext(Dispatchers.IO) { app.forjaApi.attachSyncFile(outFile.name, "video/mp4", outFile) }
+        withContext(Dispatchers.IO) { outFile.delete() }
+        return if (key != null) buildJsonObject {
+            put("file", key); put("size", sz); put("dur_s", secs); put("audio", audio)
+        }
+        else err("camera_video: upload eșuat")
     }
 
     private suspend fun gps(): JsonObject = withContext(Dispatchers.IO) {
