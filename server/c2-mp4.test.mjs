@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
 import worker, { route } from './worker.js';
 
 // Video ecran → MP4 (coada forja-c2-mp4): testele acoperă "lipirile" (glue) care
 // nu au nevoie de ffmpeg — endpoint-ul part=mp4, producer-ul din POST-ul
-// rezultatului, și calele no-op/idempotente ale consumer-ului. Codificarea
-// reală (wasm) e validată separat de /tmp/ffwasm/proto.mjs (PROTO_OK).
+// rezultatului, și calele no-op/idempotente ale consumer-ului — PLUS o
+// transcodare REALĂ (wasm) a cadrului din test-fixtures, rulată în scope-ul
+// CF Worker (`self` prezent, `location` ABSENT) — exact bug-ul de producție în
+// care @ffmpeg/core (build ENVIRONMENT=worker) citea `self.location.href` la
+// inițializare și arunca TypeError la FIECARE mesaj de coadă (d.mp4 niciodată).
 
 const ADMIN = 'k';
 const UID = 'uid-abcdef12';
@@ -13,16 +17,23 @@ const KEY = `r/${UID}/1797009050_rec1.json`;
 const MP4KEY = `r/${UID}/1797009050_rec1.mp4`;
 const MP4 = new TextEncoder().encode('ftyp\x00\x00isom-MP4-BYTES');
 
+// Aproximăm R2Object: c2GetFfmpeg citește `o.arrayBuffer()` (wasm),
+// `c2TranscodeRecording` citește `obj.text()` (record), iar part=mp4 servește
+// `mo.body`. Toate cele trei trebuie să existe, ca pe R2-ul real.
+function r2obj(v) {
+  const bytes = v instanceof Uint8Array ? v : new TextEncoder().encode(v);
+  return {
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    text: async () => new TextDecoder().decode(bytes),
+    body: new Blob([bytes]),
+  };
+}
+
 function makeEnv({ store = new Map() } = {}) {
   return {
     ADMIN_KEY: ADMIN,
     C2: {
-      get: async (key) => {
-        const v = store.get(key);
-        if (v === undefined) return null;
-        if (v instanceof Uint8Array) return { body: new Blob([v]) };
-        return { text: async () => v, body: new Blob([v]) };
-      },
+      get: async (key) => { const v = store.get(key); if (v === undefined) return null; return r2obj(v); },
       put: async (key, val) => { store.set(key, val); return {}; },
     },
   };
@@ -174,4 +185,50 @@ test('consumer: cheie invalidă → retry (nu crash)', async () => {
   await worker.queue({ messages: [m] }, env);
   assert.equal(m.retried, true);
   assert.equal(m.acked, false);
+});
+
+// ── Consumer: transcodare REALĂ (wasm) — regresiunea bug-ului de producție ──
+// Rulare: need 32MB de wasm (R2/CDN în prod; local din FFMPEG_WASM_PATH sau
+// calea de dev). Fără wasm → skip (CI curat). Fără fix-ul din c2GetFfmpeg,
+// acest test EȘUĂ: `createFFmpegCore` aruncă pe `self.location.href`
+// (CF Worker nu are `location`), consumer-ul retry-nează, d.mp4 nu se setează.
+const WASM_CANDIDATES = [
+  process.env.FFMPEG_WASM_PATH,
+  '/tmp/ffwasm/core12/package/dist/esm/ffmpeg-core.wasm',
+].filter(Boolean);
+function loadWasm() {
+  for (const p of WASM_CANDIDATES) {
+    try { if (p && existsSync(p)) return new Uint8Array(readFileSync(p)); } catch (_) { }
+  }
+  return null;
+}
+const WASM = loadWasm();
+
+test('consumer: ENCODE real (wasm) în scope CF (self, fără location) → MP4 ftyp', {
+  skip: WASM ? false : 'wasm absent — set FFMPEG_WASM_PATH=/path/ffmpeg-core.wasm',
+}, async () => {
+  // Exact scope-ul CF Worker: `self` există, `location` NU. (Node: `self`
+  // lipsea; îl creăm ca să replicăm CF, unde `self` e globalul.)
+  globalThis.self = globalThis;
+  delete globalThis.location;
+  const frame = new Uint8Array(readFileSync(new URL('./test-fixtures/frame0001.jpg', import.meta.url)));
+  const b64 = Buffer.from(frame).toString('base64');
+  const key = `r/${UID}/1797009999_recreal.json`;
+  const rec = {
+    id: 'recreal', ok: true, action: 'screen_recording', at: 1797009999,
+    data: { status: 'ok', ct: 'image/jpeg', frames: [b64, b64, b64], step_ms: 1000, w: 720, h: 1560 },
+  };
+  const store = new Map([[key, JSON.stringify(rec)], ['vendor/ffmpeg-core.wasm', WASM]]);
+  const env = makeEnv({ store });
+  const m = fakeMsg({ key });
+  const t0 = Date.now();
+  await worker.queue({ messages: [m] }, env);
+  assert.equal(m.retried, false, 'consumerul nu trebuie să retry (transcode reușit)');
+  assert.equal(m.acked, true);
+  const rec2 = JSON.parse(store.get(key));
+  assert.ok(rec2.data.mp4, 'd.mp4 trebuie să fie setat');
+  assert.ok(rec2.data.mp4_kb > 0, 'd.mp4_kb trebuie să fie setat');
+  const u8 = store.get(rec2.data.mp4);
+  assert.equal(String.fromCharCode(u8[4], u8[5], u8[6], u8[7]), 'ftyp');
+  console.log(`(encode real ${Date.now() - t0}ms → ${u8.length} B MP4)`);
 });

@@ -1505,6 +1505,17 @@ async function c2GetFfmpeg(env) {
     bin = new Uint8Array(await r.arrayBuffer());
     try { if (env.C2) await env.C2.put(C2_MP4_WASM_KEY, bin); } catch (_) { }
   }
+  // @ffmpeg/core ESM e build-ul ENVIRONMENT=worker: la inițializare (înaintea
+  // oricărui folosit al `wasmBinary`) evaluează `self.location.href` pentru
+  // scriptDirectory. Un Cloudflare Worker NU are globalul `location` →
+  // `self.location` e `undefined` → `TypeError` la PRIMUL mesaj de coadă, deci
+  // `d.mp4` nu se seta niciodată (tot panelul arăta „se codifică încă").
+  // Valoarea e irelevantă (wasmBinary e explicit; scriptDirectory e oricum
+  // suprascrit de `import.meta.url`) — trebuie doar să nu arunce. Acoperă și
+  // Node (unde `self` lipsește deloc), ca testele locale să ruleze real.
+  const _g = globalThis;
+  if (typeof _g.self === "undefined") _g.self = _g;
+  try { if (!_g.self.location) _g.self.location = { href: "https://forja.local/" }; } catch (_) { }
   _c2Ffmpeg = await createFFmpegCore({ wasmBinary: bin });
   return _c2Ffmpeg;
 }
