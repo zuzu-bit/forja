@@ -3558,6 +3558,33 @@ async function encodeFramesToMp4(frames,step_ms,w,h,onProgress){
   muxer.finalize();
   return new Blob([target.buffer],{type:"video/mp4"});
 }
+// part=frames returnează un payload mare (~6MB la 50 de cadre) pe care edge-ul CF-lu
+// îl respinge INTERMITENT cu 503 "error code: 1102" (eroare de platformă, NU de worker —
+// corpul e text/plain, nu JSON-ul nostru; se întâmplă și pe part=recording). Fără limită
+// de mărime rigidă (aceleași 6MB returnează 200 în ~50% din cazuri), deci retry-ul
+// client-side converge. ~50%/încercare la 6MB → 8 încercări = 99,6% succes.
+async function apiFrames(rkey,onStatus){
+  var url="/admin/api/c2/result-media?key="+encodeURIComponent(rkey)+"&part=frames";
+  var last=null;
+  for(var a=1;a<=8;a++){
+    if(onStatus)onStatus("se descarcă cadrele"+(a>1?" (încercarea "+a+"/8)":"")+"…");
+    try{
+      var r=await fetch(url,{headers:{"X-Admin":KEY}});
+      if(r.ok)return await r.json();
+      if(r.status===403){var lg=document.getElementById("login");if(lg)lg.style.display="flex";throw new Error("cheie invalidă");}
+      if(r.status>=500){last=new Error("serverul a respins (503), se reîncearcă…");}
+      else{
+        var eb="";try{eb=await r.text();}catch(_){}
+        throw new Error("HTTP "+r.status+(eb?" : "+eb.slice(0,80):""));
+      }
+    }catch(e){
+      if(e&&/cheie/.test(e.message))throw e;
+      last=e;
+    }
+    if(a<8)await new Promise(function(res){setTimeout(res,200)});
+  }
+  throw last||new Error("frames: eșec la descărcare");
+}
 async function assembleMp4(rkey){
   if(_mp4Encoding[rkey])return;
   _mp4Encoding[rkey]=true;
@@ -3569,8 +3596,7 @@ async function assembleMp4(rkey){
         +"<a class='mini' href='#' onclick='dlResult(\""+rkey+"\",\"recording\");return false'>⬇ cadre (.zip)</a>";
       return;
     }
-    var b1=box();if(b1)b1.innerHTML="<span class='dim'>se descarcă cadrele…</span>";
-    var f=await api("/admin/api/c2/result-media?key="+encodeURIComponent(rkey)+"&part=frames");
+    var f=await apiFrames(rkey,function(m){var bb=box();if(bb)bb.innerHTML="<span class='dim'>"+m+"</span>";});
     if(!f||!f.frames)throw new Error("fără cadre");
     var b2=box();if(b2)b2.innerHTML="<span class='dim'>se codifică… 0%</span>";
     var blob=await encodeFramesToMp4(f.frames,f.step_ms,f.w||0,f.h||0,function(p){
