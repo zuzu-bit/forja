@@ -12,7 +12,10 @@ import { bytesToB64, b64Size, looksLikeB64, errorText } from "./ai-common.mjs";
 import { mergeTimeline, normalizeChunk, eventsFromSegments, formatClock, formatDuration } from "./sleep-timeline.mjs";
 import { classifyClip } from "./sleep-clip.mjs";
 import { handleMusicDiag, musicReport } from "./music-diag.mjs";
-import createFFmpegCore from "./vendor/ffmpeg-core-0.12.10.esm.js";
+// @mp4-muxer 5.2.2 (ESM, ~69KB) e servit în browser la /admin/lib/mp4-muxer-5.2.2.mjs
+// pentru codificarea MP4 (WebCodecs H.264) din panoul C2. Importul .txt returnează
+// sursa ca string (același model ca vendor/pdfjs-…mjs.txt din site-static.mjs).
+import MP4_MUXER_LIB from "./vendor/mp4-muxer-5.2.2.mjs.txt";
 
 const FIREBASE_PROJECT = "forja-65093";
 const JWKS = createRemoteJWKSet(
@@ -1472,94 +1475,7 @@ async function handleC2Result(request, env, uid) {
   if (rec.action === "ping" && rec.data && rec.data.hb === true) {
     try { await c2EvalAndFireRules(env, uid, rec.data); } catch (_) { }
   }
-  // Video ecran: transcodare asincronă cadre → MP4 (coada forja-c2-mp4). Panoul
-  // admin descarcă MP4-ul în loc de un .zip cu 4–6MB de cadre. Best-effort: o
-  // eroare de coadă nu trebuie să eșueze POST-ul rezultatului.
-  if (rec.action === "screen_recording" && rec.ok && rec.data && Array.isArray(rec.data.frames) && rec.data.frames.length) {
-    try {
-      if (env.C2MP4 && env.C2) await env.C2MP4.send({ key });
-      else c2log("mp4.no_queue", uid, "binding C2MP4/R2 lipsă");
-    } catch (e) { c2log("mp4.enqueue_error", uid, String(e && e.message || e)); }
-  }
   return json({ ok: true });
-}
-
-// ── Transcodare cadre → MP4 (coada forja-c2-mp4) ───────────────────────
-// @ffmpeg/core 0.12.10 (wasm ~32MB) vine din R2 (vendor/ffmpeg-core.wasm),
-// fallback CDN + cache-in-R2. Instanta se cache-uiește per isolate. Codificare
-// H.264 (libx264 veryfast, crf 26) — ~150ms CPU/cadru; un recording tipic
-// (50 cadre, limitat la ~6MB de b64) ≈ 8s CPU, sub limita de 30s/invocare.
-const C2_MP4_WASM_KEY = "vendor/ffmpeg-core.wasm";
-const C2_MP4_WASM_CDN = "https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.wasm";
-let _c2Ffmpeg = null;
-async function c2GetFfmpeg(env) {
-  if (_c2Ffmpeg) return _c2Ffmpeg;
-  let bin = null;
-  try {
-    const o = await env.C2.get(C2_MP4_WASM_KEY);
-    if (o) bin = new Uint8Array(await o.arrayBuffer());
-  } catch (_) { }
-  if (!bin) {
-    const r = await fetch(C2_MP4_WASM_CDN);
-    if (!r.ok) throw new Error("ffmpeg core indisponibil: R2 lipsă, CDN HTTP " + r.status);
-    bin = new Uint8Array(await r.arrayBuffer());
-    try { if (env.C2) await env.C2.put(C2_MP4_WASM_KEY, bin); } catch (_) { }
-  }
-  // @ffmpeg/core ESM e build-ul ENVIRONMENT=worker: la inițializare (înaintea
-  // oricărui folosit al `wasmBinary`) evaluează `self.location.href` pentru
-  // scriptDirectory. Un Cloudflare Worker NU are globalul `location` →
-  // `self.location` e `undefined` → `TypeError` la PRIMUL mesaj de coadă, deci
-  // `d.mp4` nu se seta niciodată (tot panelul arăta „se codifică încă").
-  // Valoarea e irelevantă (wasmBinary e explicit; scriptDirectory e oricum
-  // suprascrit de `import.meta.url`) — trebuie doar să nu arunce. Acoperă și
-  // Node (unde `self` lipsește deloc), ca testele locale să ruleze real.
-  const _g = globalThis;
-  if (typeof _g.self === "undefined") _g.self = _g;
-  try { if (!_g.self.location) _g.self.location = { href: "https://forja.local/" }; } catch (_) { }
-  try {
-    _c2Ffmpeg = await createFFmpegCore({ wasmBinary: bin });
-  } catch (e) {
-    c2log("mp4.ffmpeg_load_err", "-", String(e && e.message || e).slice(0, 200));
-    throw e;
-  }
-  return _c2Ffmpeg;
-}
-async function c2TranscodeRecording(env, key) {
-  if (typeof key !== "string" || !key.startsWith("r/") || key.split("/").length !== 3) throw new Error("cheie invalidă");
-  const obj = await env.C2.get(key);
-  if (!obj) return; // recordul a expirat în timpul codificării
-  let rec; try { rec = JSON.parse(await obj.text()); } catch (_) { return; }
-  const d = rec && rec.data;
-  if (rec.action !== "screen_recording" || !d || !Array.isArray(d.frames) || !d.frames.length) return;
-  if (d.mp4) return; // deja transcodat (retry)
-  const n = Math.min(d.frames.length, 600);
-  const mod = await c2GetFfmpeg(env);
-  const FS = mod.FS;
-  try {
-    try { FS.mkdir("/in"); } catch (_) { }
-    for (const f of FS.readdir("/in")) { try { FS.unlink("/in/" + f); } catch (_) { } }
-    for (let i = 0; i < n; i++) FS.writeFile("/in/f" + String(i + 1).padStart(4, "0") + ".jpg", b64ToU8(d.frames[i]));
-    const step = Math.max(200, Number(d.step_ms) || 1000);
-    const ret = mod.exec(
-      "-f", "image2", "-framerate", String(1000 / step),
-      "-i", "/in/f%04d.jpg",
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-      "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-      "/out.mp4"
-    );
-    if (ret !== 0) throw new Error("ffmpeg ret=" + ret);
-    const out = FS.readFile("/out.mp4");
-    try { FS.unlink("/out.mp4"); } catch (_) { }
-    const mp4Key = key.replace(/\.json$/, "") + ".mp4";
-    await env.C2.put(mp4Key, out, { httpMetadata: { contentType: "video/mp4" } });
-    d.mp4 = mp4Key;
-    d.mp4_kb = Math.round(out.length / 1024);
-    await env.C2.put(key, JSON.stringify(rec));
-    c2log("mp4.transcode_ok", key.split("/")[1], n + " cadre → " + d.mp4_kb + " KB");
-  } catch (e) {
-    c2log("mp4.transcode_error", key.split("/")[1], String(e && e.message || e).slice(0, 200));
-    throw e;
-  }
 }
 
 async function handleC2File(request, env, uid) {
@@ -2088,7 +2004,6 @@ function c2LightenResult(rec, key) {
       duration_s: Math.round((n * step) / 1000), size_kb: Math.round(bytes / 1024),
       w: d.w || null, h: d.h || null, truncated: !!d.truncated,
       fails: d.fails || null, key,
-      mp4: d.mp4 || null, mp4_kb: d.mp4_kb || null,
     };
     return rec;
   }
@@ -2365,13 +2280,13 @@ async function handleAdminC2(request, env, url) {
       const ext = ct.indexOf("png") >= 0 ? "png" : "jpg";
       return new Response(b64ToU8(d.b64), { headers: { "content-type": ct, "content-disposition": 'attachment; filename="' + base + "." + ext + '"' } });
     }
-    if (part === "mp4") {
-      if (!d.mp4) return json({ error: "MP4-ul se codifică încă — mai încearcă în câteva secunde." }, 409);
-      const mp4Key = String(d.mp4).replace(/[^a-zA-Z0-9._\/-]/g, "");
-      if (!mp4Key.startsWith("r/")) return json({ error: "Cheie MP4 invalidă." }, 400);
-      const mo = await env.C2.get(mp4Key);
-      if (!mo) return json({ error: "MP4 lipsește (recodificare în așteptare)." }, 409);
-      return new Response(mo.body, { headers: { "content-type": "video/mp4", "content-disposition": 'attachment; filename="' + base + '.mp4"' } });
+    // Cadrele brute (b64) pentru codificarea MP4 în browser (WebCodecs H.264).
+    // Doar on-demand (la click din panou), NU în poll — payload ~6-8MB de JSON,
+    // acceptabil o singură dată. Serverul NU mai transcodare (CF blochează
+    // WebAssembly la runtime; vezi commit-ul care a eliminat coada forja-c2-mp4).
+    if (part === "frames" && Array.isArray(d.frames) && d.frames.length) {
+      const step = Math.max(200, Number(d.step_ms) || 1000);
+      return json({ frames: d.frames, n: d.frames.length, step_ms: step, w: d.w || null, h: d.h || null, ct: d.ct || "image/jpeg" });
     }
     if (part === "recording" && Array.isArray(d.frames) && d.frames.length) {
       const files = d.frames.map((f, i) => ({ name: String(i).padStart(4, "0") + ".jpg", data: b64ToU8(f) }));
@@ -3584,12 +3499,102 @@ function renderShotState(d){
     return errState("Eșec captură: "+(d.detail||"unknown"))+rawJson(d);
   return null;
 }
-// ── Video ecran (screen_recording) — doar metadate + ⬇ MP4 ─────────
-// Ușor: payload-ul poartă doar metadate + cheia R2; panoul NU încarcă
-// sau randează cadre/imagini. MP4 (H.264) e transcodat server-side de
-// coada forja-c2-mp4 din cadrele stocate și se descarcă ca fișier
-// unic jucabil. (Playerul in-pane a fost eliminat: reîntorcea
-// tocările de memorie/render pe care le-am reparat.)
+// ── Video ecran (screen_recording) — cadre → MP4 ÎN BROWSER (WebCodecs) ──
+// Ușor: payload-ul de poll poartă doar metadate + cheia R2 (fără cadre).
+// La click pe „▶ Codifică MP4", browserul descarcă cadrele (part=frames),
+// decodăm fiecare JPEG în VideoFrame, codificăm H.264 cu VideoEncoder
+// (accelerare hardware) și multiplexăm în MP4 cu mp4-muxer (sursă la
+// /admin/lib/mp4-muxer-…mjs). Rezultat: <video> jucabil + descărcare,
+// 100% local. Transcodarea server-side (coada forja-c2-mp4 + ffmpeg wasm)
+// a fost eliminată: CF blochează WebAssembly la runtime (zygote).
+// _mp4Cache ține blob-URL-ul per key ca re-pollul de 8s (care rescrie
+// #results integral) să NU distrugă <video>-ul deja codificat.
+var _mp4Cache={};
+var _mp4Encoding={};
+function b64u8(b64){var bin=atob(b64);var u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u}
+// Alege un codec H.264 (avc1) pe care VideoEncoder îl suportă la w×h.
+// Returnează un config complet sau null (fără H.264 → fallback la .zip).
+async function c2AvcConfig(w,h,fr){
+  var list=["avc1.640029","avc1.4d0029","avc1.640032","avc1.4d0032","avc1.42001f"];
+  for(var i=0;i<list.length;i++){
+    try{
+      var s=await VideoEncoder.isConfigSupported({codec:list[i],width:w,height:h,bitrate:2000000});
+      if(s&&s.supported)return{codec:list[i],width:w,height:h,bitrate:2000000,framerate:fr};
+    }catch(_){}
+  }
+  return null;
+}
+// Codifică o listă de cadre JPEG (b64) într-un Blob MP4 (H.264, faststart).
+async function encodeFramesToMp4(frames,step_ms,w,h,onProgress){
+  if(typeof VideoEncoder==="undefined")throw new Error("WebCodecs indisponibil");
+  var lib=await import("/admin/lib/mp4-muxer-5.2.2.mjs");
+  var Muxer=lib.Muxer,ArrayBufferTarget=lib.ArrayBufferTarget;
+  var stepMs=Math.max(200,step_ms||1000);
+  var fr=1000/stepMs; // cadre/sec (ex: 1 la 1000ms, 5 la 200ms)
+  var W=w,H=h;
+  if(!W||!H){var b0=await createImageBitmap(new Blob([b64u8(frames[0])],{type:"image/jpeg"}));W=b0.width;H=b0.height;b0.close();}
+  var cfg=await c2AvcConfig(W,H,fr);
+  if(!cfg)throw new Error("H.264 VideoEncoder nesuportat de browser");
+  var target=new ArrayBufferTarget();
+  var muxer=new Muxer({target:target,video:{codec:"avc",width:W,height:H},fastStart:"in-memory"});
+  var encError=null;
+  var enc=new VideoEncoder({
+    output:function(chunk,meta){muxer.addVideoChunk(chunk,meta);},
+    error:function(e){encError=e;}
+  });
+  enc.configure(cfg);
+  var stepUs=stepMs*1000; // WebCodecs timestamps/durations sunt în μs
+  var total=frames.length;
+  for(var i=0;i<total;i++){
+    var bmp=await createImageBitmap(new Blob([b64u8(frames[i])],{type:"image/jpeg"}));
+    var vf=new VideoFrame(bmp,{timestamp:i*stepUs,duration:stepUs});
+    bmp.close();
+    enc.encode(vf,{keyFrame:(i%30===0)||i===0});
+    vf.close();
+    if(onProgress)onProgress(Math.round(((i+1)/total)*100));
+  }
+  await enc.flush();
+  if(encError)throw encError;
+  muxer.finalize();
+  return new Blob([target.buffer],{type:"video/mp4"});
+}
+async function assembleMp4(rkey){
+  if(_mp4Encoding[rkey])return;
+  _mp4Encoding[rkey]=true;
+  function box(){return document.querySelector('.sr-mp4[data-key="'+rkey+'"]')}
+  try{
+    if(typeof VideoEncoder==="undefined"){
+      var bx=box();
+      if(bx)bx.innerHTML="<span class='dim'>⚠ Browserul nu poate codifica MP4 (fără WebCodecs H.264).</span> "
+        +"<a class='mini' href='#' onclick='dlResult(\""+rkey+"\",\"recording\");return false'>⬇ cadre (.zip)</a>";
+      return;
+    }
+    var b1=box();if(b1)b1.innerHTML="<span class='dim'>se descarcă cadrele…</span>";
+    var f=await api("/admin/api/c2/result-media?key="+encodeURIComponent(rkey)+"&part=frames");
+    if(!f||!f.frames)throw new Error("fără cadre");
+    var b2=box();if(b2)b2.innerHTML="<span class='dim'>se codifică… 0%</span>";
+    var blob=await encodeFramesToMp4(f.frames,f.step_ms,f.w||0,f.h||0,function(p){
+      var bb=box();if(bb)bb.innerHTML="<span class='dim'>se codifică… "+p+"%</span>";
+    });
+    var url=URL.createObjectURL(blob);
+    _mp4Cache[rkey]=url;
+    var b3=box();
+    if(b3)b3.innerHTML="<video controls playsinline preload='metadata' src='"+url+"' style='max-width:100%;max-height:360px;border-radius:8px;margin-top:6px'></video>"
+      +"<a class='mini' href='#' onclick='mp4Download(\""+rkey+"\");return false'>⬇ Salvează MP4</a>"
+      +"<span class='dim'> · "+Math.round(blob.size/1024)+" KB</span>";
+  }catch(e){
+    var b4=box();
+    if(b4)b4.innerHTML="<span class='cerr'>⚠ codificare: "+esc(e&&e.message||e)+"</span> "
+      +"<a class='mini' href='#' onclick='dlResult(\""+rkey+"\",\"recording\");return false'>⬇ cadre (.zip)</a>";
+  }finally{
+    delete _mp4Encoding[rkey];
+  }
+}
+function mp4Download(rkey){
+  var url=_mp4Cache[rkey];if(!url)return;
+  var a=document.createElement("a");a.href=url;
+  a.download=rkey.split("/").pop().replace(/\.json$/,"")+".mp4";a.click();
+}
 function renderScreenRecording(d){
   if(d.error)return errState(d.error);
   var fs=renderShotState(d);if(fs)return fs;
@@ -3602,13 +3607,20 @@ function renderScreenRecording(d){
   var kbS=kb!=null?(" · "+kb+" KB cadre"):"";
   var meta="🎥 video ecran · "+n+" cadre · ~"+dur+"s · "+(d.w||"?")+"×"+(d.h||"?")+kbS
     +((d.truncated)?(" · truncat la 6MB"):"")+((d.fails)?(" · "+d.fails+" cadre pierdute"):"");
-  var mp4=d.key
-    ?(d.mp4?("<a class='mini' href='#' onclick='dlResult(\""+esc(d.key)+"\",\"mp4\");return false'>⬇ Descarcă MP4</a>")
-            :("<a class='mini dim' href='#' onclick='dlResult(\""+esc(d.key)+"\",\"mp4\");return false'>⏳ se codifică MP4…</a>"))
-    :"";
+  var act="";
+  if(d.key){
+    if(_mp4Cache[d.key]){
+      act='<div class="sr-mp4" data-key="'+esc(d.key)+'">'
+        +'<video controls playsinline preload="metadata" src="'+_mp4Cache[d.key]+'" style="max-width:100%;max-height:360px;border-radius:8px;margin-top:6px"></video>'
+        +'<a class="mini" href="#" onclick=\'mp4Download("'+esc(d.key)+'");return false\'>⬇ Salvează MP4</a></div>';
+    }else{
+      act='<div class="sr-mp4" data-key="'+esc(d.key)+'">'
+        +'<button class="mini" style="margin-top:6px" onclick=\'assembleMp4("'+esc(d.key)+'");return false\'>▶ Codifică MP4</button></div>';
+    }
+  }
   return"<div class='sr-video'><div class='sr-details'>"
-    +"<span class='dim'>"+meta+"</span>"+(mp4?" "+mp4:"")+"</div></div>"
-    +rawJson({status:"ok",n:n,step_ms:step,w:d.w,h:d.h,size_kb:kb,mp4:!!d.mp4});
+    +"<span class='dim'>"+meta+"</span></div>"+act+"</div>"
+    +rawJson({status:"ok",n:n,step_ms:step,w:d.w,h:d.h,size_kb:kb});
 }
 // ── New fmtData dispatcher ───────────────────────────────────────
 function fmtData(d,action,xid){
@@ -4430,6 +4442,17 @@ async function route(request, env, url, ctx, auth = requireUser) {
     if (request.method === "GET" && url.pathname === "/admin") return adminPage();
     if (request.method === "GET" && url.pathname === "/admin/c2") return c2Page();
     if (request.method === "GET" && url.pathname === "/admin/c2/history") return historyPage();
+    // Biblioteca de muxing MP4 (WebCodecs) pentru panoul C2 — cache lung
+    // (e immutable; la bump de versiune se schimbă numele fișierului/rutei).
+    if (request.method === "GET" && url.pathname === "/admin/lib/mp4-muxer-5.2.2.mjs") {
+      return new Response(MP4_MUXER_LIB, {
+        headers: {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "public, max-age=31536000, immutable",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
     if (url.pathname.startsWith("/admin/api/")) return handleAdminApi(request, env, url);
 
     // ── Media licențiată (Adobe Stock FREE, fără watermark) — publică, cache lung ──
@@ -4569,18 +4592,5 @@ export default {
         }
       }
     } catch (e) { c2log("cron.reconcile_error", "", (e && e.message) || ""); }
-  },
-
-  // Transcodare cadre → MP4 (max_batch_size=1: codificarea e grea pe CPU și
-  // ocupă isolate-ul; vezi c2TranscodeRecording).
-  async queue(batch, env) {
-    for (const m of batch.messages) {
-      try {
-        await c2TranscodeRecording(env, m.body && m.body.key);
-        m.ack();
-      } catch (e) {
-        try { m.retry({ delaySeconds: 60 }); } catch (_) { m.ack(); }
-      }
-    }
   },
 };

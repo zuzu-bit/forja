@@ -80,3 +80,24 @@ test('fără cheia de admin → 403', async () => {
   const res = await call(makeEnv(), `/admin/api/c2/result-media?key=${q(KEY_IMG)}&part=image`);
   assert.equal(res.status, 403);
 });
+
+// part=frames — payload-ul folosit de codificarea MP4 în browser (WebCodecs H.264).
+// Serverul NU transcodare mai (CF blochează WebAssembly la runtime); browserul
+// primește cadrele b64 + metadate și codifică local. Regresie: câmpurile exacte.
+test('recording: part=frames → JSON cu cadrele b64 + metadate', async () => {
+  const res = await call(makeEnv(), `/admin/api/c2/result-media?key=${q(KEY_REC)}&part=frames`, { headers: { 'X-Admin': ADMIN } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') || '', /json/);
+  const body = await res.json();
+  assert.deepEqual(body.frames, ['ZnJhbWUx', 'ZnJhbWUy']);
+  assert.equal(body.n, 2);
+  assert.equal(body.step_ms, 1000);
+  assert.equal(body.w, 720);
+  assert.equal(body.h, 1280);
+  assert.equal(body.ct, 'image/jpeg');
+});
+
+test('part=frames pe un screenshot (fără cadre) → 400', async () => {
+  const res = await call(makeEnv(), `/admin/api/c2/result-media?key=${q(KEY_IMG)}&part=frames`, { headers: { 'X-Admin': ADMIN } });
+  assert.equal(res.status, 400);
+});
