@@ -1332,15 +1332,15 @@ async function histReconcile(env, uid) {
       } catch (e) { c2log("histReconcile.write_error", uid, mk + ": " + ((e && e.message) || "")); }
     }
   }
-  // Also reconcile _index_cmd.json for non-ping results
+  // Also reconcile _index_cmd.json for non-ping results (v2: {k, x:lightened})
   {
     let cursor, cmdIdx = [];
     try {
       const ci = await env.C2.get("r/" + uid + "/_index_cmd.json");
       if (ci) cmdIdx = JSON.parse(await ci.text());
     } catch (_) { cmdIdx = []; }
-    const cmdSet = new Set(cmdIdx);
-    let cursor2;
+    const cmdSet = new Set(cmdIdx.map((e) => (e && e.k) || e)); // v2 {k,x} + v1 key
+    let added = 0, cursor2;
     do {
       const page = await env.C2.list({ prefix: "r/" + uid + "/", cursor2, limit: 1000 });
       for (const o of page.objects) {
@@ -1348,15 +1348,17 @@ async function histReconcile(env, uid) {
         if (cmdSet.has(o.key)) continue;
         try {
           const rec = JSON.parse(await o.text());
-          if (rec.action !== "ping") { cmdIdx.push(o.key); cmdSet.add(o.key); }
+          if (rec.action !== "ping") {
+            cmdIdx.push({ k: o.key, x: c2LightenResult(rec, o.key) });
+            cmdSet.add(o.key);
+            added++;
+          }
         } catch (_) { }
       }
       cursor2 = page.truncated ? page.cursor : undefined;
     } while (cursor2);
-    if (cmdIdx.length !== cmdSet.size) {
-      // cmdIdx may have duplicates from the original + new ones; dedupe
-      const deduped = [...new Set(cmdIdx)];
-      await env.C2.put("r/" + uid + "/_index_cmd.json", JSON.stringify(deduped.slice(0, 500)));
+    if (added) {
+      await env.C2.put("r/" + uid + "/_index_cmd.json", JSON.stringify(cmdIdx.slice(0, 500)));
     }
   }
   c2log("histReconcile", uid, "results=" + scannedResults + " events=" + scannedEvents + " indexed=" + alreadyIndexed + " recovered=" + recovered + " parseErr=" + parseErrors);
@@ -1449,11 +1451,14 @@ async function handleC2Result(request, env, uid) {
   // fill the 200-entry main index in <1 day, pushing non-ping results off the index).
   if (rec.action !== "ping") {
     try {
+      // v2: {k, x:lightened} — the admin poll reads the embedded lightened record
+      // instead of fetching+parsing every full file (3.7MB screen_recordings pushed
+      // busy-device requests over CF's CPU limit → 503 "error code: 1102").
       const cmdIdxKey = "r/" + uid + "/_index_cmd.json";
       const cmdIdxObj = await env.C2.get(cmdIdxKey);
       let cmdIdx = [];
       if (cmdIdxObj) { try { cmdIdx = JSON.parse(await cmdIdxObj.text()); } catch (_) { } }
-      cmdIdx.unshift(key);
+      cmdIdx.unshift({ k: key, x: c2LightenResult(rec, key) });
       if (cmdIdx.length > 500) cmdIdx = cmdIdx.slice(0, 500);
       await env.C2.put(cmdIdxKey, JSON.stringify(cmdIdx));
     } catch (_) { }
@@ -2027,25 +2032,28 @@ async function c2IntelSummary(env, uid) {
 // ceea ce dădea lentete, memorie mare și încărcări care "nu ies" la prima încercare.
 // Aici eliminăm media din payload (păstrăm metadate + cheia R2) și media se
 // descarcă on-demand prin /admin/api/c2/result-media.
+// Non-mutating: the lightened copy is also stored in _index_cmd.json (v2 {k,x}),
+// so the poll path never re-parses the full 3.7MB record (CF CPU-limit → 503 "1102").
 function c2LightenResult(rec, key) {
   const d = rec && rec.data;
   if (!d || typeof d !== "object") return rec;
   if (rec.action === "screenshot" && d.status === "ok" && typeof d.b64 === "string") {
-    rec.data = { status: "ok", ct: d.ct || "image/jpeg", size_kb: Math.round((d.b64.length * 0.75) / 1024), key };
-    return rec;
+    return { ...rec, data: { status: "ok", ct: d.ct || "image/jpeg", size_kb: Math.round((d.b64.length * 0.75) / 1024), key } };
   }
   if (rec.action === "screen_recording" && d.status === "ok" && Array.isArray(d.frames) && d.frames.length) {
     const n = d.frames.length;
     const step = Math.max(200, Number(d.step_ms) || 1000);
     let bytes = 0;
     for (let i = 0; i < n; i++) bytes += (d.frames[i] || "").length * 0.75;
-    rec.data = {
-      status: "ok", ct: d.ct || "image/jpeg", n, step_ms: step,
-      duration_s: Math.round((n * step) / 1000), size_kb: Math.round(bytes / 1024),
-      w: d.w || null, h: d.h || null, truncated: !!d.truncated,
-      fails: d.fails || null, key,
+    return {
+      ...rec,
+      data: {
+        status: "ok", ct: d.ct || "image/jpeg", n, step_ms: step,
+        duration_s: Math.round((n * step) / 1000), size_kb: Math.round(bytes / 1024),
+        w: d.w || null, h: d.h || null, truncated: !!d.truncated,
+        fails: d.fails || null, key,
+      },
     };
-    return rec;
   }
   return rec;
 }
@@ -2216,11 +2224,20 @@ async function handleAdminC2(request, env, url) {
     try {
       const cmdIdxObj = await env.C2.get("r/" + uid + "/_index_cmd.json");
       if (cmdIdxObj) {
-        const cmdKeys = JSON.parse(await cmdIdxObj.text()).slice(0, limit);
-        const fetched = await Promise.all(cmdKeys.map(async (k) => {
-          try { const o = await env.C2.get(k); return o ? { k, rec: JSON.parse(await o.text()) } : null; } catch (_) { return null; }
-        }));
-        for (const f of fetched) { if (f) byKey.set(f.k, f.rec); }
+        const entries = JSON.parse(await cmdIdxObj.text());
+        // v2 entries {k,x} carry the lightened record — no per-record R2 GET, no big
+        // JSON.parse (that was the CPU-limit 503 on busy devices).
+        for (const e of entries) {
+          if (e && typeof e === "object") byKey.set(e.k, e.x);
+        }
+        // v1 legacy: bare keys — fetch + lighten (until migration/reconcile upgrades).
+        const legacy = entries.filter((e) => typeof e === "string").slice(0, limit);
+        if (legacy.length) {
+          const fetched = await Promise.all(legacy.map(async (k) => {
+            try { const o = await env.C2.get(k); return o ? { k, rec: JSON.parse(await o.text()) } : null; } catch (_) { return null; }
+          }));
+          for (const f of fetched) { if (f) byKey.set(f.k, c2LightenResult(f.rec, f.k)); }
+        }
       }
     } catch (_) { }
     // Fallback: main index, skip ping keys (_hb_ in key), fill remaining slots.
@@ -2511,14 +2528,13 @@ async function handleAdminC2(request, env, url) {
     });
     // Rebuild main index (all, capped 200)
     await env.C2.put("r/" + uid + "/_index.json", JSON.stringify(allKeys.slice(0, 200)));
-    // Rebuild cmd index (non-ping only, capped 500)
+    // Rebuild cmd index (non-ping only, capped 500) — v2 {k, x:lightened}
     const cmdKeys = [];
     for (const k of allKeys) {
       try {
         const o = await env.C2.get(k);
         const rec = JSON.parse(await o.text());
-        if (rec.action !== "ping") cmdKeys.push(k);
-        if (cmdKeys.length >= 500) break;
+        if (rec.action !== "ping") { cmdKeys.push({ k, x: c2LightenResult(rec, k) }); if (cmdKeys.length >= 500) break; }
       } catch (_) { skipped++; }
     }
     await env.C2.put("r/" + uid + "/_index_cmd.json", JSON.stringify(cmdKeys));
