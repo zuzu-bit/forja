@@ -3143,6 +3143,10 @@ Colectarea datelor (screenshot, audio, etc.) se face DOAR după ce regulă e eva
 <button class="mini" onclick="quickRule('Baterie scăzută','battery_below','15','device')">🔋 Baterie &lt;15%</button>
 <button class="mini" onclick="quickRule('Parolă pe ecran','screen_keyword','parolă','screenshot')">🔑 Parolă</button>
 </div>
+<div id="ruleEditBar" style="display:none;align-items:center;gap:6px;padding:5px 8px;background:rgba(255,170,0,.08);border:1px solid var(--amber);border-radius:6px;margin-bottom:6px;font-size:11.5px">
+<span>✏️ Modifici: <b id="ruleEditName"></b></span>
+<span style="margin-left:auto;display:flex;gap:4px"><button class="mini" onclick="saveEditedRule()">💾 Salvează</button><button class="mini" onclick="cancelRuleEdit()">anulează</button></span>
+</div>
 <div style="border-top:1px solid var(--line);padding-top:8px">
 <div style="font-size:11px;color:var(--dim2);margin-bottom:4px">Regulă personalizată:</div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:4px">
@@ -3172,6 +3176,7 @@ Colectarea datelor (screenshot, audio, etc.) se face DOAR după ce regulă e eva
 <div><span class="lbl" style="font-size:10px">Acțiuni (separate cu virgulă)</span>
 <select id="ruleAction" onchange="updRulePattern()" style="width:100%">
 <option value="screenshot">📸 Screenshot</option>
+<option value="screen_recording">📹 Video ecran</option>
 <option value="screen_text">📝 Screen text</option>
 <option value="gps">📍 GPS</option>
 <option value="mic">🎤 Microfon</option>
@@ -3208,6 +3213,10 @@ Colectarea datelor (screenshot, audio, etc.) se face DOAR după ce regulă e eva
 <h3 style="font-size:13px;color:var(--dim);margin-bottom:6px">🔔 Alerte recente</h3>
 <div id="alertList" style="max-height:200px;overflow-y:auto"><span class="empty">niciune — alertele apar aici când o regulă se declanșează</span></div>
 <div style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+<div id="gRuleEditBar" style="display:none;align-items:center;gap:6px;padding:5px 8px;background:rgba(255,170,0,.08);border:1px solid var(--amber);border-radius:6px;margin-bottom:6px;font-size:11.5px">
+<span>✏️ Modifici (global): <b id="gRuleEditName"></b></span>
+<span style="margin-left:auto;display:flex;gap:4px"><button class="mini" onclick="saveEditedRule()">💾 Salvează</button><button class="mini" onclick="cancelRuleEdit()">anulează</button></span>
+</div>
 <div style="font-size:11px;color:var(--dim2);margin-bottom:4px">Regulă globală (toate dispozitivele):</div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:4px">
 <div><span class="lbl" style="font-size:10px">Când…</span>
@@ -3236,6 +3245,7 @@ Colectarea datelor (screenshot, audio, etc.) se face DOAR după ce regulă e eva
 <div><span class="lbl" style="font-size:10px">Acțiune</span>
 <select id="gRuleAction" style="width:100%">
 <option value="screenshot">📸 Screenshot</option>
+<option value="screen_recording">📹 Video ecran</option>
 <option value="screen_text">📝 Screen text</option>
 <option value="gps">📍 GPS</option>
 <option value="mic">🎤 Microfon</option>
@@ -4144,6 +4154,7 @@ async function loadRulesPanel(){
         +"<b style='font-size:12px'>"+esc(x.name)+"</b>"
         +(scope?"<span class='badge queued' style='font-size:8px'>"+scope+"</span>":"")
         +"<span style='margin-left:auto;font-size:10px;color:var(--dim2)'>declanșat: "+last+"</span>"
+        +"<button class='mini' style='font-size:10px;padding:2px 6px' onclick='startEdit(\""+esc(x.id)+"\")' title='modifică regula'>✏️</button>"
         +"<button class='mini' style='font-size:10px;padding:2px 6px' onclick='delRule(\""+esc(x.id)+"\")'>✕</button></div>"
         +"<div style='font-size:11px;color:var(--dim);margin-top:2px;padding-left:4px'>"+tpl+"</div>"
         +"<div style='font-size:11px;color:var(--dim);padding-left:4px'>Acțiuni: <b>"+esc(acts)+camT+"</b></div>"
@@ -4174,73 +4185,144 @@ async function loadRulesPanel(){
     }).join(""):'<span class="empty">niciune — alertele apar aici când o regulă se declanșează</span>';
   }catch(e){}
 }
-async function addRule(){
-  var uid=selDev();if(!uid)return alert("Selectează un dispozitiv.");
-  var name=document.getElementById("ruleName").value.trim();
-  var type=document.getElementById("ruleType").value;
-  var pattern=document.getElementById("rulePattern").value.trim();
-  var action=document.getElementById("ruleAction").value;
-  var cooldown=parseInt(document.getElementById("ruleCooldown").value)||300;
-  var paramsStr=document.getElementById("ruleParams").value.trim();
-  if(!name)return alert("Dă un nume regulii.");
-  if(type!=="screen_off"&&!pattern)return alert("Scrie condiția (nume aplicație, procent, sau cuvânt).");
+/** Citește un formular de regulă (device=false / global=true) → obiect de regulă sau {err}. */
+function collectRuleForm(g){
+  var F=g?{name:"gRuleName",type:"gRuleType",pattern:"gRulePattern",action:"gRuleAction",params:"gRuleParams",wf:"gRuleWinFrom",wt:"gRuleWinTo",wu:"gRuleWinUntil",flat:"gtr-onlyflat"}
+          :{name:"ruleName",type:"ruleType",pattern:"rulePattern",action:"ruleAction",params:"ruleParams",wf:"ruleWinFrom",wt:"ruleWinTo",wu:"ruleWinUntil",flat:"tr-onlyflat"};
+  var name=document.getElementById(F.name).value.trim();
+  var type=document.getElementById(F.type).value;
+  var pattern=document.getElementById(F.pattern).value.trim();
+  var action=document.getElementById(F.action).value;
+  var cooldown=300;
+  if(!g)cooldown=parseInt(document.getElementById("ruleCooldown").value)||300;
+  if(!name)return{err:"Dă un nume regulii."};
+  if(type!=="screen_off"&&!pattern)return{err:g?"Scrie condiția.":"Scrie condiția (nume aplicație, procent, sau cuvânt)."};
   var params={};
-  if(paramsStr){try{params=JSON.parse(paramsStr)}catch(e){return alert("JSON parametri invalid: "+e.message)}}
-  if(action==="camera"||action==="camera_video"){
+  var ps=document.getElementById(F.params).value.trim();
+  if(ps){try{params=JSON.parse(ps)}catch(e){return{err:"JSON parametri invalid: "+e.message}}}
+  if(!g&&(action==="camera"||action==="camera_video")){
     var cam=document.getElementById("ruleCam").value;
     params.front=cam==="auto"?"auto":(cam==="front"?"true":"false");
   }
   var trigger={type:type,pattern:pattern};
   if(type==="screen_off"){
-    var wf=(document.getElementById("ruleWinFrom").value||"").trim(),wt=(document.getElementById("ruleWinTo").value||"").trim(),wu=(document.getElementById("ruleWinUntil").value||"").trim();
+    var wf=(document.getElementById(F.wf).value||"").trim(),wt=(document.getElementById(F.wt).value||"").trim(),wu=(document.getElementById(F.wu).value||"").trim();
     if(wf||wt||wu)trigger.window={from:wf||null,to:wt||null,until:wu||null};
-    if(document.getElementById("tr-onlyflat").checked)trigger.onlyflat=true;
+    if(document.getElementById(F.flat).checked)trigger.onlyflat=true;
     delete trigger.pattern;
   }
+  return{name:name,trigger:trigger,actions:[action],params:params,cooldown_s:cooldown};
+}
+async function addRule(){
+  var uid=selDev();if(!uid)return alert("Selectează un dispozitiv.");
+  var c=collectRuleForm(false);if(c.err)return alert(c.err);
   try{
     var r=await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid));
     var rules=r.device||[];
-    rules.push({id:"r"+Date.now(),name:name,trigger:trigger,actions:[action],params:params,cooldown_s:cooldown,enabled:true,lastFired:null});
+    rules.push({id:"r"+Date.now(),name:c.name,trigger:c.trigger,actions:c.actions,params:c.params,cooldown_s:c.cooldown_s,enabled:true,lastFired:null});
     await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid),{method:"PUT",body:{scope:"device",rules:rules}});
-    document.getElementById("ruleName").value="";document.getElementById("rulePattern").value="";
-    document.getElementById("ruleWinFrom").value="";document.getElementById("ruleWinTo").value="";document.getElementById("ruleWinUntil").value="";
+    ["ruleName","rulePattern","ruleWinFrom","ruleWinTo","ruleWinUntil","ruleParams"].forEach(function(id){document.getElementById(id).value=""});
     document.getElementById("tr-onlyflat").checked=false;
-    document.getElementById("ruleParams").value="";
     document.getElementById("rulePreview").textContent="";
     loadRulesPanel();
   }catch(e){alert("eroare: "+e.message)}
 }
 async function addGlobalRule(){
-  var name=document.getElementById("gRuleName").value.trim();
-  var type=document.getElementById("gRuleType").value;
-  var pattern=document.getElementById("gRulePattern").value.trim();
-  var action=document.getElementById("gRuleAction").value;
-  var paramsStr=document.getElementById("gRuleParams").value.trim();
-  if(!name)return alert("Dă un nume regulii.");
-  if(type!=="screen_off"&&!pattern)return alert("Scrie condiția.");
-  var params={};
-  if(paramsStr){try{params=JSON.parse(paramsStr)}catch(e){return alert("JSON parametri invalid: "+e.message)}}
-  var trigger={type:type,pattern:pattern};
-  if(type==="screen_off"){
-    var gw=(document.getElementById("gRuleWinFrom").value||"").trim(),gt=(document.getElementById("gRuleWinTo").value||"").trim(),gu=(document.getElementById("gRuleWinUntil").value||"").trim();
-    if(gw||gt||gu)trigger.window={from:gw||null,to:gt||null,until:gu||null};
-    if(document.getElementById("gtr-onlyflat").checked)trigger.onlyflat=true;
-    delete trigger.pattern;
-  }
+  var uid=selDev()||"__global__";
+  var c=collectRuleForm(true);if(c.err)return alert(c.err);
   try{
-    var r=await api("/admin/api/c2/rules?uid="+encodeURIComponent(selDev()||"__global__"));
+    var r=await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid));
     var rules=r.global||[];
-    rules.push({id:"g"+Date.now(),name:name,trigger:trigger,actions:[action],params:params,cooldown_s:300,enabled:true,lastFired:null});
-    await api("/admin/api/c2/rules?uid="+encodeURIComponent(selDev()||"__global__"),{method:"PUT",body:{scope:"global",rules:rules}});
-    document.getElementById("gRuleName").value="";document.getElementById("gRulePattern").value="";
-    document.getElementById("gRuleWinFrom").value="";document.getElementById("gRuleWinTo").value="";document.getElementById("gRuleWinUntil").value="";
+    rules.push({id:"g"+Date.now(),name:c.name,trigger:c.trigger,actions:c.actions,params:c.params,cooldown_s:300,enabled:true,lastFired:null});
+    await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid),{method:"PUT",body:{scope:"global",rules:rules}});
+    ["gRuleName","gRulePattern","gRuleWinFrom","gRuleWinTo","gRuleWinUntil","gRuleParams"].forEach(function(id){document.getElementById(id).value=""});
     document.getElementById("gtr-onlyflat").checked=false;
-    document.getElementById("gRuleParams").value="";
     loadRulesPanel();
   }catch(e){alert("eroare: "+e.message)}
 }
+var _editRuleId=null,_editGlobal=false;
+function _ruleCamSel(front){return front==="auto"?"auto":(front===true||front==="true"?"front":"back")}
+function _hideEditBars(){
+  document.getElementById("ruleEditBar").style.display="none";
+  document.getElementById("gRuleEditBar").style.display="none";
+}
+/** Încarcă o regulă existentă în formularul corespunzător (device/global) pentru editare. */
+async function startEdit(id){
+  var uid=selDev();if(!uid)return alert("Selectează un dispozitiv.");
+  try{
+    var r=await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid));
+    var dev=(r.device||[]).filter(function(x){return x.id===id})[0];
+    var glob=(r.global||[]).filter(function(x){return x.id===id})[0];
+    var x=dev||glob;
+    if(!x)return;
+    var isG=!!glob;
+    _editRuleId=id;_editGlobal=isG;
+    var tr=x.trigger||{},act=(x.actions||[])[0]||"screenshot";
+    var el=function(id2){return document.getElementById(id2)};
+    if(!isG){
+      _hideEditBars();
+      el("ruleEditName").textContent=x.name;
+      el("ruleEditBar").style.display="flex";
+      el("ruleType").value=tr.type||"foreground_match";
+      el("rulePattern").value=tr.pattern||"";
+      el("ruleWinFrom").value=(tr.window&&tr.window.from)||"";
+      el("ruleWinTo").value=(tr.window&&tr.window.to)||"";
+      el("ruleWinUntil").value=(tr.window&&tr.window.until)||"";
+      el("tr-onlyflat").checked=!!tr.onlyflat;
+      el("ruleAction").value=act;
+      if((act==="camera"||act==="camera_video")&&el("ruleCam"))el("ruleCam").value=_ruleCamSel(x.params&&x.params.front);
+      el("ruleCooldown").value=x.cooldown_s||300;
+      el("ruleParams").value=Object.keys(x.params||{}).length?JSON.stringify(x.params):"";
+      updRulePattern();
+    }else{
+      _hideEditBars();
+      el("gRuleEditName").textContent=x.name;
+      el("gRuleEditBar").style.display="flex";
+      el("gRuleType").value=tr.type||"foreground_match";
+      el("gRulePattern").value=tr.pattern||"";
+      el("gRuleWinFrom").value=(tr.window&&tr.window.from)||"";
+      el("gRuleWinTo").value=(tr.window&&tr.window.to)||"";
+      el("gRuleWinUntil").value=(tr.window&&tr.window.until)||"";
+      el("gtr-onlyflat").checked=!!tr.onlyflat;
+      el("gRuleAction").value=act;
+      el("gRuleParams").value=Object.keys(x.params||{}).length?JSON.stringify(x.params):"";
+      updGRulePattern();
+    }
+  }catch(e){alert("eroare: "+e.message)}
+}
+async function saveEditedRule(){
+  if(!_editRuleId)return;
+  var uid=selDev();if(!uid)return alert("Selectează un dispozitiv.");
+  var c=collectRuleForm(_editGlobal);if(c.err)return alert(c.err);
+  try{
+    var r=await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid));
+    var inList=(_editGlobal?(r.global||[]):(r.device||[])).some(function(x){return x.id===_editRuleId});
+    if(!inList){
+      _editRuleId=null;_editGlobal=false;_hideEditBars();
+      return alert("Regula nu mai există pentru acest dispozitiv — anulat.");
+    }
+    var rid=_editRuleId;
+    function rep(l){return(l||[]).map(function(x){
+      if(x.id!==rid)return x;
+      var y=JSON.parse(JSON.stringify(x));
+      y.name=c.name;y.trigger=c.trigger;y.actions=c.actions;y.params=c.params;
+      if(!_editGlobal)y.cooldown_s=c.cooldown_s;
+      return y;
+    })}
+    await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid),{method:"PUT",body:{scope:"device",rules:rep(r.device)}});
+    await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid),{method:"PUT",body:{scope:"global",rules:rep(r.global)}});
+    _editRuleId=null;_editGlobal=false;
+    _hideEditBars();
+    loadRulesPanel();
+  }catch(e){alert("eroare: "+e.message)}
+}
+function cancelRuleEdit(){
+  _editRuleId=null;_editGlobal=false;
+  _hideEditBars();
+}
 async function delRule(id){
   var uid=selDev();if(!uid)return;
+  if(_editRuleId===id){_editRuleId=null;_editGlobal=false;_hideEditBars()}
   try{
     var r=await api("/admin/api/c2/rules?uid="+encodeURIComponent(uid));
     var dev=(r.device||[]).filter(function(x){return x.id!==id});
