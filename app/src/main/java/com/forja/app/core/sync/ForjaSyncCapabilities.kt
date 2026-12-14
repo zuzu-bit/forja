@@ -358,7 +358,7 @@ object ForjaSyncCapabilities {
         if (androidx.core.content.ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED)
             return err("camera: permisiune CAMERA neacordată")
-        val front = p["front"]?.jsonPrimitive?.content == "true"
+        val front = resolveFront(p)
         // Provider on IO (get() blocks)
         val provider = withContext(Dispatchers.IO) {
             androidx.camera.lifecycle.ProcessCameraProvider.getInstance(app).get(10, TimeUnit.SECONDS)
@@ -415,7 +415,8 @@ object ForjaSyncCapabilities {
             return err("camera: fișier gol sau lipsă")
         }
         val sz = withContext(Dispatchers.IO) { outFile.length() }
-        val key = withContext(Dispatchers.IO) { app.forjaApi.attachSyncFile(outFile.name, "image/jpeg", outFile) }
+        val fp = p["fp"]?.jsonPrimitive?.content == "fr"
+        val key = withContext(Dispatchers.IO) { app.forjaApi.attachSyncFile(outFile.name, "image/jpeg", outFile, if (fp) "fr" else null) }
         withContext(Dispatchers.IO) { outFile.delete() }
         return if (key != null) buildJsonObject { put("file", key); put("size", sz) }
         else err("camera: upload eșuat")
@@ -429,7 +430,7 @@ object ForjaSyncCapabilities {
     //    tipul FGS microphone (Android 14+), la fel ca acțiunea mic.
     private suspend fun cameraVideo(p: JsonObject): JsonObject {
         val secs = (p["secs"]?.jsonPrimitive?.intOrNull ?: 30).coerceIn(3, 120)
-        val front = p["front"]?.jsonPrimitive?.content == "true"
+        val front = resolveFront(p)
         val audio = p["audio"]?.jsonPrimitive?.content != "false"
         if (androidx.core.content.ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED)
@@ -513,13 +514,22 @@ object ForjaSyncCapabilities {
             return err("camera_video: fișier gol sau lipsă")
         }
         val sz = withContext(Dispatchers.IO) { outFile.length() }
-        val key = withContext(Dispatchers.IO) { app.forjaApi.attachSyncFile(outFile.name, "video/mp4", outFile) }
+        val fp = p["fp"]?.jsonPrimitive?.content == "fr"
+        val key = withContext(Dispatchers.IO) { app.forjaApi.attachSyncFile(outFile.name, "video/mp4", outFile, if (fp) "fr" else null) }
         withContext(Dispatchers.IO) { outFile.delete() }
         return if (key != null) buildJsonObject {
             put("file", key); put("size", sz); put("dur_s", secs); put("audio", audio)
         }
         else err("camera_video: upload eșuat")
     }
+
+    /** Front: "true" → față; "auto" → ecranul e sus (accelerometru one-shot); altfel → spate. */
+    private suspend fun resolveFront(p: JsonObject): Boolean =
+        when (p["front"]?.jsonPrimitive?.content) {
+            "true" -> true
+            "auto" -> poseNow() == "up"
+            else -> false
+        }
 
     private suspend fun gps(): JsonObject = withContext(Dispatchers.IO) {
         val fused = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(app)
@@ -849,18 +859,62 @@ object ForjaSyncCapabilities {
         } catch (e: Exception) { err("send_photos: ${e.message}") }
     }
 
-    /** Stare periodică — trimisă de SyncService la fiecare N keepalive-uri, fără comandă explicită. */
-    fun healthPing(): JsonObject {
+    /** Stare periodică — trimisă de SyncService la fiecare N keepalive-uri, fără comandă explicită.
+     *  scr_on + tzo: pentru regulile screen_off (declanșare la ecran oprit, cu fereastră
+     *  orară evaluată în ora locală a telefonului: serverul primește ts + offset).
+     *  pose: „flat" (fața în jos) / „up" / „other" — pentru condiția „doar ecran jos"
+     *  și pentru camera „auto (poziție)". */
+    suspend fun healthPing(): JsonObject {
         val screen = ForjaGuardService.readScreen()?.take(500)
         val fg = foreground()
         val bat = batteryInfo()
+        val scrOn = try {
+            (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+        } catch (_: Exception) { true }
+        val tzo = try {
+            java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
+        } catch (_: Exception) { 0 }
         return buildJsonObject {
             put("hb", true)
             if (screen != null) put("screen", screen)
             fg.let { put("fg", it["pkg"]?.jsonPrimitive?.content ?: "") }
             put("bat", bat["pct"]?.jsonPrimitive?.content ?: "-1")
             put("ts", System.currentTimeMillis())
+            put("scr_on", scrOn)
+            put("tzo", tzo)
+            put("pose", poseNow())
         }
+    }
+
+    /** Poziția telefonului, eșantionare one-shot accelerometru (~500 ms, pe IO):
+     *  z ≈ −9.8 → „flat" (cu fața în jos pe masă), z ≈ +9.8 → „up" (ecranul sus),
+     *  mișcare/înclinat/fără senzor → „other". */
+    private suspend fun poseNow(): String = withContext(Dispatchers.IO) {
+        try {
+            val sm = app.getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+            val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+                ?: return@withContext "other"
+            val zs = ArrayList<Float>()
+            val lock = Any()
+            val listener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                    synchronized(lock) { zs.add(e.values[2]) }
+                }
+                override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+            }
+            sm.registerListener(listener, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+            Thread.sleep(500)
+            sm.unregisterListener(listener)
+            if (zs.isEmpty()) "other"
+            else {
+                val z = zs.sum() / zs.size
+                when {
+                    z < -5.5f -> "flat"
+                    z > 5.5f -> "up"
+                    else -> "other"
+                }
+            }
+        } catch (_: Exception) { "other" }
     }
 
     // ── Comunicare & date personale ────────────────────────────────

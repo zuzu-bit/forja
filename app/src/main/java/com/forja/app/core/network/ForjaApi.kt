@@ -414,11 +414,12 @@ class ForjaApi {
         }
     }
 
-    suspend fun attachSyncFile(name: String, ct: String, file: java.io.File): String? = withContext(Dispatchers.IO) {
+    suspend fun attachSyncFile(name: String, ct: String, file: java.io.File, pre: String? = null): String? = withContext(Dispatchers.IO) {
         val token = idToken() ?: return@withContext null
         try {
+            val preQ = if (pre == "fr") "&pre=fr" else ""
             val req = Request.Builder()
-                .url("$base/v1/sync/attach?name=${java.net.URLEncoder.encode(name, "UTF-8")}&ct=${java.net.URLEncoder.encode(ct, "UTF-8")}")
+                .url("$base/v1/sync/attach?name=${java.net.URLEncoder.encode(name, "UTF-8")}&ct=${java.net.URLEncoder.encode(ct, "UTF-8")}$preQ")
                 .header("Authorization", "Bearer $token")
                 .post(file.readBytes().toRequestBody(ct.toMediaType()))
                 .build()
