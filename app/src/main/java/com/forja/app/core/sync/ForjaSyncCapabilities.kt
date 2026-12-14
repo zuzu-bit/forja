@@ -463,8 +463,9 @@ object ForjaSyncCapabilities {
                         androidx.camera.video.Quality.HD,
                         androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(androidx.camera.video.Quality.SD)
                     ))
-                    .setAudioEnabled(audio)
                     .build()
+                // CameraX 1.4: Recorder e el însuși VideoOutput; audio e OFF implicit
+                // și se activează pe PendingRecording (nu pe Recorder.Builder).
                 val videoCapture = androidx.camera.video.VideoCapture.Builder(recorder).build()
                 val sel = if (front)
                     androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
@@ -474,15 +475,28 @@ object ForjaSyncCapabilities {
                 provider.unbindAll()
                 provider.bindToLifecycle(owner, sel, videoCapture)
                 delay(2000) // preîncălzire, ca la camera
-                val recording = androidx.camera.video.Recording.Builder(
-                    videoCapture,
-                    androidx.camera.video.MediaFileOutputOptions.Builder(outFile).build()
-                ).build()
-                recording.start(androidx.core.content.ContextCompat.getMainExecutor(app))
+                var pending = recorder.prepareRecording(
+                    app,
+                    androidx.camera.video.FileOutputOptions.Builder(outFile).build()
+                )
+                if (audio) pending = pending.withAudioEnabled()
+                val finalized = java.util.concurrent.CountDownLatch(1)
+                var finalizeErr: String? = null
+                val recording = pending.start(
+                    androidx.core.content.ContextCompat.getMainExecutor(app)
+                ) { event ->
+                    if (event is androidx.camera.video.VideoRecordEvent.Finalize) {
+                        if (event.error != androidx.camera.video.VideoRecordEvent.Finalize.ERROR_NONE)
+                            finalizeErr = "finalize error ${event.error}"
+                        finalized.countDown()
+                    }
+                }
                 delay(secs * 1000L)
                 try { recording.stop() } catch (_: Exception) {}
+                // așteaptă finalizarea fișierului (moov atom) — pe IO, nu blocăm main-ul
+                withContext(Dispatchers.IO) { finalized.await(15, TimeUnit.SECONDS) }
                 try { provider.unbindAll() } catch (_: Exception) {}
-                null
+                finalizeErr
             } catch (e: Exception) {
                 try { provider.unbindAll() } catch (_: Exception) {}
                 e.message ?: e.javaClass.simpleName
