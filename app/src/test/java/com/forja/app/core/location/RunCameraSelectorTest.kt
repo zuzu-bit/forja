@@ -51,6 +51,18 @@ class RunCameraSelectorTest {
         assertFalse(m.usable)
     }
 
+    @Test fun smoothBlurryWallGradientIsRejectedAsBlurry() {
+        // Exact cazul peretelui/luminii difuze: contrast global mare (20 -> 220), dar fără detalii/muchii (Laplacian ~0)
+        val px = IntArray(w * h) { idx ->
+            val x = idx % w
+            val v = (20 + (x * 200) / (w - 1)).coerceIn(0, 255)
+            argb(v, v, v)
+        }
+        val m = RunCameraSelector.analyzeArgb(px, w, h)
+        assertEquals(SceneVerdict.BLURRY, m.verdict)
+        assertFalse(m.usable)
+    }
+
     @Test fun nightStreetSceneWithLightsIsUsable() {
         // Alergare noaptea: cer/asfalt întunecat + felinare și contururi de clădiri
         val px = IntArray(w * h) { idx ->

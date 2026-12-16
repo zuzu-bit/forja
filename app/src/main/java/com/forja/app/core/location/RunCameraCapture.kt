@@ -50,6 +50,8 @@ import java.util.concurrent.TimeUnit
 object RunCameraCapture {
     private const val TAG = "RunCamera"
     private val lock = Mutex()
+    /** Cât timp utilizatorul are deschisă camera manuală în timpul turei, captura automată așteaptă (fără conflict CameraX). */
+    @Volatile var manualCameraBusy = false
 
     data class DraftMoment(
         val kind: String,
@@ -77,6 +79,9 @@ object RunCameraCapture {
         lat: Double?,
         lng: Double?
     ): Outcome = lock.withLock {
+        if (manualCameraBusy) {
+            return@withLock Outcome.Skipped("manual_camera_open")
+        }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             return@withLock Outcome.Skipped("no_camera_permission")
         }
@@ -211,7 +216,8 @@ object RunCameraCapture {
             TAG,
             "probe ${facing.wire}: verdict=${m.verdict} luma=${"%.1f".format(m.meanLuma)} " +
                 "std=${"%.1f".format(m.stdDev)} dr=${m.dynamicRange} edge=${"%.1f".format(m.edgeEnergy)} " +
-                "dark=${"%.2f".format(m.darkRatio)} red=${"%.1f".format(m.redDominance)} score=${"%.1f".format(m.score)}"
+                "sharp=${"%.1f".format(m.sharpness)} dark=${"%.2f".format(m.darkRatio)} " +
+                "red=${"%.1f".format(m.redDominance)} score=${"%.1f".format(m.score)}"
         )
     }
 
@@ -336,7 +342,7 @@ object RunCameraCapture {
     }
 
     /** Redimensionează poza la cel mult `maxDim` px, aplică rotația EXIF și scrie JPEG optimizat. */
-    private fun saveNormalizedPhoto(src: File, dst: File, maxDim: Int, quality: Int): Boolean {
+    internal fun saveNormalizedPhoto(src: File, dst: File, maxDim: Int, quality: Int): Boolean {
         return try {
             val deg = exifDegrees(src)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -385,7 +391,7 @@ object RunCameraCapture {
     } catch (_: Exception) { 0 }
 
     /** Extrage o miniatură JPEG din primul cadru reprezentativ al clipului MP4. */
-    private fun extractVideoThumb(mp4: File, dst: File): Boolean {
+    internal fun extractVideoThumb(mp4: File, dst: File): Boolean {
         val mmr = MediaMetadataRetriever()
         return try {
             mmr.setDataSource(mp4.absolutePath)

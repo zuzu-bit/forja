@@ -152,8 +152,8 @@ class Prefs(private val context: Context) {
     /** Urmărirea zonelor/locurilor — pornită implicit, se oprește din Profil. */
     val exploreOn: Flow<Boolean> = context.dataStore.data.map { it[K.exploreOn] ?: true }
     suspend fun setExploreOn(v: Boolean) = context.dataStore.edit { it[K.exploreOn] = v }
-    /** Un „loc” = ai STAT cel puțin atâtea minute (30 / 60 / 120 / 300). */
-    val placeThresholdMin: Flow<Int> = context.dataStore.data.map { it[K.placeThresholdMin] ?: 300 }
+    /** Un „loc” = ai STAT cel puțin atâtea minute (30 / 60 / 120 / 300). Implicit 60 min (ca o vizită reală la sală/parc/cafenea). */
+    val placeThresholdMin: Flow<Int> = context.dataStore.data.map { it[K.placeThresholdMin] ?: 60 }
     suspend fun setPlaceThresholdMin(v: Int) = context.dataStore.edit { it[K.placeThresholdMin] = v }
     val showExplore: Flow<Boolean> = context.dataStore.data.map { it[K.showExplore] ?: true }
     suspend fun setShowExplore(v: Boolean) = context.dataStore.edit { it[K.showExplore] = v }

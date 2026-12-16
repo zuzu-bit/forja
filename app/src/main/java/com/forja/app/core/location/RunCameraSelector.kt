@@ -38,7 +38,8 @@ object RunCameraSelector {
     enum class SceneVerdict {
         USABLE,
         BLACK,
-        COVERED
+        COVERED,
+        BLURRY
     }
 
     data class SceneMetrics(
@@ -48,6 +49,7 @@ object RunCameraSelector {
         val p95: Int,
         val darkRatio: Float,
         val edgeEnergy: Float,
+        val sharpness: Float,
         val redDominance: Float,
         val verdict: SceneVerdict,
         val score: Float
@@ -61,12 +63,13 @@ object RunCameraSelector {
      *  - `BLACK`: lentilă în întuneric complet (buzunar, palmă la umbră, pus pe masă);
      *  - `COVERED`: suprafață uniformă/neclară lipită de lentilă (material textil, palmă/deget în lumină puternică
      *    care lasă o pată roșiatică fără detalii/muchii);
-     *  - `USABLE`: scenă reală (zi sau noapte — chiar și noaptea cu felinare există contrast și muchii).
+     *  - `BLURRY`: gradient lin fără detalii clare (perete gol, podea blurată în mișcare, lumină difuză — Laplacian mic);
+     *  - `USABLE`: scenă reală cu detalii (zi sau noapte cu felinare).
      */
     fun analyzeArgb(pixels: IntArray, width: Int, height: Int): SceneMetrics {
         val n = width * height
         if (n <= 0 || pixels.size < n) {
-            return SceneMetrics(0f, 0f, 0, 0, 1f, 0f, 0f, SceneVerdict.BLACK, 0f)
+            return SceneMetrics(0f, 0f, 0, 0, 1f, 0f, 0f, 0f, SceneVerdict.BLACK, 0f)
         }
         val luma = IntArray(n)
         val hist = IntArray(256)
@@ -117,13 +120,27 @@ object RunCameraSelector {
         }
         val edgeEnergy = if (edgeCount > 0) edgeSum.toFloat() / edgeCount else 0f
 
+        // Derivata a 2-a (Laplacian): un gradient lin (perete gol / blur de mișcare) are Laplacian ~0 chiar dacă stdDev e mare.
+        var lapSum = 0L
+        var lapCount = 0
+        for (y in 1 until height - 1) {
+            val row = y * width
+            for (x in 1 until width - 1) {
+                val lap = 4 * luma[row + x] - luma[row + x - 1] - luma[row + x + 1] - luma[row - width + x] - luma[row + width + x]
+                lapSum += abs(lap)
+                lapCount++
+            }
+        }
+        val sharpness = if (lapCount > 0) lapSum.toFloat() / lapCount else 0f
+
         val verdict = when {
             (mean < 16f && p95 < 30) || (darkRatio > 0.94f && edgeEnergy < 3.0f) -> SceneVerdict.BLACK
             (edgeEnergy < 3.2f && dynamicRange < 28) || (redDominance > 36f && edgeEnergy < 5.5f && stdDev < 24f) -> SceneVerdict.COVERED
+            sharpness < 3.5f && edgeEnergy < 6.0f -> SceneVerdict.BLURRY
             else -> SceneVerdict.USABLE
         }
         val score = if (verdict == SceneVerdict.USABLE) {
-            edgeEnergy * 2.5f + dynamicRange * 0.4f + stdDev * 0.6f + mean.coerceAtMost(150f) * 0.25f
+            sharpness * 1.8f + edgeEnergy * 2.0f + dynamicRange * 0.35f + stdDev * 0.5f + mean.coerceAtMost(150f) * 0.2f
         } else 0f
 
         return SceneMetrics(
@@ -133,6 +150,7 @@ object RunCameraSelector {
             p95 = p95,
             darkRatio = darkRatio,
             edgeEnergy = edgeEnergy,
+            sharpness = sharpness,
             redDominance = redDominance,
             verdict = verdict,
             score = score

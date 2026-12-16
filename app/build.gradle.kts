@@ -22,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 88 // 88 = Alergări: captură auto foto & video cu detecție inteligentă cameră liberă + Recap galerie/player
+        versionCode = 89 // 89 = Alergări: cameră manuală live, Share Card/Sticker transparent, Filmul turei, Hartă explorată & Locuri 60m
         versionName = "5.5"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).

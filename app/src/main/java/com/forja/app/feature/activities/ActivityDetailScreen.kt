@@ -1,5 +1,10 @@
 package com.forja.app.feature.activities
 
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,22 +22,48 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.forja.app.ForjaApp
 import com.forja.app.core.data.db.ActivityEntity
+import com.forja.app.core.data.db.ActivityMediaEntity
 import com.forja.app.core.designsystem.*
 import com.forja.app.core.designsystem.components.*
+import com.forja.app.core.location.RunCameraCapture
+import com.forja.app.core.location.RunCameraSelector
 import com.forja.app.core.map.ForjaMap
 import com.forja.app.core.map.MapController
 import com.forja.app.core.map.MapGeo
 import com.forja.app.core.map.MapLayers
 import com.forja.app.core.map.MapPrefs
 import com.forja.app.core.util.Fmt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
-/** Detaliul unei activități: traseul desenat + toate cifrele. */
+/** Detaliul unei activități: traseul desenat, cifrele, „Filmul turei”, Share (Strava-style) și galeria de momente. */
 @Composable
 fun ActivityDetailScreen(activityId: Long, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = remember { ForjaApp.from(context) }
+    val scope = rememberCoroutineScope()
+    val toast = LocalToast.current
     var activity by remember { mutableStateOf<ActivityEntity?>(null) }
     val media by app.db.activityMediaDao().observeForActivity(activityId).collectAsState(initial = emptyList())
+    var shareOpen by remember { mutableStateOf(false) }
+    var movieOpen by remember { mutableStateOf(false) }
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris: List<Uri> ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val added = withContext(Dispatchers.IO) {
+                importGalleryMoments(context, app, activityId, uris)
+            }
+            if (added > 0) {
+                toast.show(if (added == 1) "1 moment adăugat din galerie." else "$added momente adăugate din galerie.")
+            }
+        }
+    }
+
     LaunchedEffect(activityId) {
         activity = app.db.activityDao().byId(activityId)
     }
@@ -154,15 +185,123 @@ fun ActivityDetailScreen(activityId: Long, onBack: () -> Unit) {
                 Text("${points.size}", style = heroNumeral(30))
             }
         }
-        if (media.isNotEmpty()) {
-            Spacer(Modifier.height(22.dp))
-            ActivityMediaRecapSection(
-                activity = a,
-                media = media,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
+
+        // Acțiuni principale: „Filmul turei” (Story 9:16 animat) + „Distribuie” (Card / Sticker transparent)
+        Spacer(Modifier.height(20.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PrimaryButton(
+                text = "Filmul turei",
+                onClick = { movieOpen = true },
+                modifier = Modifier.weight(1.15f)
+            )
+            SecondaryButton(
+                text = "Distribuie",
+                onClick = { shareOpen = true },
+                modifier = Modifier.weight(1f)
             )
         }
+
+        Spacer(Modifier.height(20.dp))
+        ActivityMediaRecapSection(
+            activity = a,
+            media = media,
+            onAddFromGallery = {
+                galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            onDeleteMoment = { item ->
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        app.db.activityMediaDao().delete(item.id)
+                        try { File(item.file).delete() } catch (_: Exception) { }
+                        if (item.thumb.isNotBlank()) try { File(item.thumb).delete() } catch (_: Exception) { }
+                    }
+                    toast.show("Captură ștearsă.")
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        )
     }
+
+    val currentActivity = activity
+    if (shareOpen && currentActivity != null) {
+        RunShareSheet(
+            activity = currentActivity,
+            media = media,
+            onClose = { shareOpen = false }
+        )
+    }
+    if (movieOpen && currentActivity != null) {
+        RunMovieDialog(
+            activity = currentActivity,
+            media = media,
+            onShare = { shareOpen = true },
+            onClose = { movieOpen = false }
+        )
+    }
+}
+
+private suspend fun importGalleryMoments(
+    context: android.content.Context,
+    app: ForjaApp,
+    activityId: Long,
+    uris: List<Uri>
+): Int {
+    val dir = File(context.filesDir, RunCameraSelector.DIR_NAME).apply { mkdirs() }
+    val cr = context.contentResolver
+    val inserted = mutableListOf<ActivityMediaEntity>()
+    val baseNow = System.currentTimeMillis()
+    uris.forEachIndexed { idx, uri ->
+        try {
+            val mime = cr.getType(uri).orEmpty()
+            val isVideo = mime.startsWith("video/")
+            val ts = baseNow + idx
+            if (isVideo) {
+                val mp4 = File(dir, "run_pick_${ts}.mp4")
+                cr.openInputStream(uri)?.use { input -> mp4.outputStream().use { input.copyTo(it) } }
+                if (!mp4.exists() || mp4.length() < 1024L) { mp4.delete(); return@forEachIndexed }
+                val thumb = File(dir, "run_pick_${ts}_th.jpg")
+                val hasThumb = RunCameraCapture.extractVideoThumb(mp4, thumb)
+                val durS = try {
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(mp4.absolutePath)
+                        ((mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5000L) / 1000L)
+                            .toInt().coerceIn(1, 60)
+                    } finally { mmr.release() }
+                } catch (_: Exception) { 5 }
+                inserted += ActivityMediaEntity(
+                    activityId = activityId,
+                    kind = "video",
+                    camera = "gallery",
+                    at = ts,
+                    file = mp4.absolutePath,
+                    thumb = if (hasThumb) thumb.absolutePath else "",
+                    durationS = durS
+                )
+            } else {
+                val tmp = File(context.cacheDir, "run_pick_tmp_${ts}.jpg")
+                cr.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                val dst = File(dir, "run_pick_${ts}.jpg")
+                val ok = RunCameraCapture.saveNormalizedPhoto(tmp, dst, maxDim = 1600, quality = 88)
+                tmp.delete()
+                if (!ok || !dst.exists() || dst.length() == 0L) { dst.delete(); return@forEachIndexed }
+                inserted += ActivityMediaEntity(
+                    activityId = activityId,
+                    kind = "photo",
+                    camera = "gallery",
+                    at = ts,
+                    file = dst.absolutePath
+                )
+            }
+        } catch (_: Exception) { }
+    }
+    if (inserted.isNotEmpty()) app.db.activityMediaDao().insertAll(inserted)
+    return inserted.size
 }

@@ -32,7 +32,9 @@ data class ActivityMediaCount(val activityId: Long, val cnt: Int)
 
 @Dao
 interface ActivityMediaDao {
+    @Insert suspend fun insert(item: ActivityMediaEntity): Long
     @Insert suspend fun insertAll(items: List<ActivityMediaEntity>)
+    @Query("DELETE FROM activity_media WHERE id = :id") suspend fun delete(id: Long)
     @Query("SELECT * FROM activity_media WHERE activityId = :activityId ORDER BY at ASC") fun observeForActivity(activityId: Long): Flow<List<ActivityMediaEntity>>
     @Query("SELECT * FROM activity_media WHERE activityId = :activityId ORDER BY at ASC") suspend fun forActivity(activityId: Long): List<ActivityMediaEntity>
     @Query("SELECT activityId, COUNT(*) AS cnt FROM activity_media GROUP BY activityId") fun countsByActivity(): Flow<List<ActivityMediaCount>>

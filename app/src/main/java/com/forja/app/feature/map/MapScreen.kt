@@ -180,7 +180,7 @@ fun MapScreen(
         try { app.friends.recommendedPlacesFlow(uid).collect { recommended = it } } catch (_: Exception) { }
     }
     val map3d by app.prefs.map3d.collectAsState(initial = false)
-    val thresholdMin by app.prefs.placeThresholdMin.collectAsState(initial = 300)
+    val thresholdMin by app.prefs.placeThresholdMin.collectAsState(initial = 60)
     val layers by mapPrefs.layers.collectAsState(initial = MapLayers())
     // „Și pe site”: la deschiderea hărții preluăm editările făcute din laptop (doar cu comutatorul pornit).
     val syncSite by app.prefs.exploreSyncSite.collectAsState(initial = false)
@@ -205,6 +205,7 @@ fun MapScreen(
     var ghostOpen by remember { mutableStateOf(false) }
     var friendsOpen by remember { mutableStateOf(false) }
     var sportOpen by remember { mutableStateOf(false) }
+    var liveCameraOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Friend?>(null) }
     // Cardul prietenului arată selecția LIVE (poziție, stare), nu instantaneul de la atingere.
     val selectedLive = remember(selected, shownFriends) { selected?.let { s -> shownFriends.firstOrNull { it.uid == s.uid } ?: s } }
@@ -543,7 +544,7 @@ fun MapScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MapChip(
-                    text = "▩ ${cells.size} teritorii · $percentLabel",
+                    text = if (cells.isEmpty()) "Explorat · 0 %" else "Explorat · $percentLabel (${cells.size})",
                     color = if (layers.territories) Accent2 else TextDim,
                     active = layers.territories
                 ) { placesOpen = true }
@@ -691,23 +692,42 @@ fun MapScreen(
                                 else "—"
                             )
                         }
-                        Box(
-                            Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(Error)
-                                .pressable({
-                                    val willSave = go.distanceM > 30 || (go.mediaCount > 0 && elapsedS >= 10)
-                                    GoTrackService.stop(context)
-                                    toast.show(
-                                        if (willSave)
-                                            "Tură salvată — deschid recap-ul."
-                                        else "Prea scurt pentru salvare — data viitoare."
-                                    )
-                                }),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.Stop, "Oprește", tint = Color.White, modifier = Modifier.size(22.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Surface2)
+                                    .border(1.dp, Accent2.copy(alpha = 0.7f), CircleShape)
+                                    .pressable({
+                                        if (!hasCamera) {
+                                            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                        } else {
+                                            liveCameraOpen = true
+                                        }
+                                    }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.PhotoCamera, "Fă o poză sau video", tint = Accent2, modifier = Modifier.size(20.dp))
+                            }
+                            Box(
+                                Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(Error)
+                                    .pressable({
+                                        val willSave = go.distanceM > 30 || (go.mediaCount > 0 && elapsedS >= 10)
+                                        GoTrackService.stop(context)
+                                        toast.show(
+                                            if (willSave)
+                                                "Tură salvată — deschid recap-ul."
+                                            else "Prea scurt pentru salvare — data viitoare."
+                                        )
+                                    }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Stop, "Oprește", tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
                         }
                     }
                     if (go.autoMediaOn) {
@@ -1050,10 +1070,58 @@ fun MapScreen(
             },
             territory = TerritorySummary(
                 cells = cells.size, percentLabel = percentLabel, rank = rank,
-                walk = modeCounts.walk, run = modeCounts.run, ride = modeCounts.ride
-            )
+                walk = modeCounts.walk, run = modeCounts.run, ride = modeCounts.ride,
+                percent = ExploreStats.percentOfZone(cells)
+            ),
+            canSaveHere = myFix != null,
+            onSaveHere = {
+                val fix = myFix ?: return@PlacesSheet
+                scope.launch {
+                    val suggested = withContext(Dispatchers.IO) { reversePlaceName(context, fix.lat, fix.lng) }
+                    val now = System.currentTimeMillis()
+                    val entity = PlaceEntity(
+                        lat = fix.lat,
+                        lng = fix.lng,
+                        firstAt = now,
+                        lastAt = now,
+                        stayMs = 0L,
+                        name = suggested,
+                        stars = 0,
+                        note = "",
+                        recommended = false,
+                        cellId = com.forja.app.core.explore.ExploreGrid.cellOf(fix.lat, fix.lng),
+                        updatedAt = now,
+                        visits = 1
+                    )
+                    app.db.exploreDao().insertPlace(entity)
+                    toast.show("Loc salvat: ${suggested.ifBlank { "Loc nou" }} — îi poți schimba numele sau da stele.")
+                }
+            }
         )
     }
+
+    if (liveCameraOpen && go.recording) {
+        val lastPt = go.points.lastOrNull()
+        RunLiveCameraDialog(
+            distanceM = go.distanceM,
+            lat = lastPt?.first ?: myFix?.lat,
+            lng = lastPt?.second ?: myFix?.lng,
+            onCaptured = { msg -> toast.show(msg) },
+            onClose = { liveCameraOpen = false }
+        )
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun reversePlaceName(context: android.content.Context, lat: Double, lng: Double): String = try {
+    val g = android.location.Geocoder(context, Locale.getDefault())
+    val a = g.getFromLocation(lat, lng, 1)?.firstOrNull()
+    listOfNotNull(a?.featureName?.takeIf { !it.all(Char::isDigit) }, a?.thoroughfare, a?.subLocality)
+        .firstOrNull { it.isNotBlank() }
+        ?.take(60)
+        ?: "Loc salvat"
+} catch (_: Exception) {
+    "Loc salvat"
 }
 
 /**

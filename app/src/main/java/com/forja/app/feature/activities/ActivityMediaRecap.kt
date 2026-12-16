@@ -32,7 +32,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
@@ -79,6 +81,7 @@ import com.forja.app.core.designsystem.BodyStrong
 import com.forja.app.core.designsystem.BodyTiny
 import com.forja.app.core.designsystem.ChipShape
 import com.forja.app.core.designsystem.EmberHot
+import com.forja.app.core.designsystem.Error
 import com.forja.app.core.designsystem.Surface0
 import com.forja.app.core.designsystem.Surface1
 import com.forja.app.core.designsystem.Surface2
@@ -103,12 +106,13 @@ private val MomentTileShape = RoundedCornerShape(8.dp)
 internal fun ActivityMediaRecapSection(
     activity: ActivityEntity,
     media: List<ActivityMediaEntity>,
+    onAddFromGallery: () -> Unit,
+    onDeleteMoment: (ActivityMediaEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val existing = remember(media) {
         media.filter { it.file.isNotBlank() && File(it.file).exists() }
     }
-    if (existing.isEmpty()) return
 
     val photos = remember(existing) { existing.count { it.kind == "photo" } }
     val videos = remember(existing) { existing.count { it.kind == "video" } }
@@ -130,49 +134,75 @@ internal fun ActivityMediaRecapSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("RECAP MOMENTE", style = monoLabel(9, 0.16f).copy(color = Accent2))
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
+            if (badgeParts.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .clip(ChipShape)
+                        .background(Color(0x266F855A))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(badgeParts, style = monoLabel(8, 0.12f).copy(color = TextPrimary))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(
+                modifier = Modifier
                     .clip(ChipShape)
-                    .background(Color(0x266F855A))
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .background(Surface2)
+                    .border(1.dp, Color(0x456F855A), ChipShape)
+                    .pressable(onAddFromGallery)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(badgeParts, style = monoLabel(8, 0.12f).copy(color = TextPrimary))
+                Icon(Icons.Rounded.AddPhotoAlternate, "Adaugă din galerie", tint = Accent2, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("ADAUGĂ", style = monoLabel(8, 0.10f).copy(color = TextPrimary))
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text("Surprinse pe traseu", style = TitleModule.copy(fontSize = 21.sp, lineHeight = 24.sp))
+        Text(
+            if (existing.isEmpty()) "Adaugă poze din tură" else "Surprinse pe traseu",
+            style = TitleModule.copy(fontSize = 21.sp, lineHeight = 24.sp)
+        )
         Spacer(Modifier.height(2.dp))
         Text(
-            "Camera liberă aleasă automat · atinge pentru zoom sau redare video.",
+            if (existing.isEmpty()) "Încarcă poze sau clipuri din galerie ca să apară în recap și în filmul turei."
+            else "Camera liberă aleasă automat + pozele tale · atinge pentru zoom, redare sau ștergere.",
             style = BodySmall.copy(color = TextSecondary)
         )
-        Spacer(Modifier.height(12.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            existing.forEachIndexed { idx, item ->
-                MomentTile(
-                    item = item,
-                    index = idx + 1,
-                    onClick = { viewerStart = idx }
-                )
+        if (existing.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                existing.forEachIndexed { idx, item ->
+                    MomentTile(
+                        item = item,
+                        index = idx + 1,
+                        onClick = { viewerStart = idx }
+                    )
+                }
             }
         }
     }
 
     val start = viewerStart
-    if (start != null) {
+    if (start != null && existing.isNotEmpty()) {
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         RunMediaViewerDialog(
             activity = activity,
             items = existing,
             startIndex = start.coerceIn(0, existing.lastIndex),
             bottomInset = navBottom,
+            onDelete = { doomed ->
+                onDeleteMoment(doomed)
+                if (existing.size <= 1) viewerStart = null
+            },
             onClose = { viewerStart = null }
         )
     }
@@ -200,7 +230,11 @@ private fun MomentTile(
                 .build()
         }
     }
-    val camTag = if (item.camera == "front") "FAȚĂ" else "SPATE"
+    val camTag = when (item.camera) {
+        "front" -> "FAȚĂ"
+        "gallery" -> "GALERIE"
+        else -> "SPATE"
+    }
 
     Box(
         modifier = Modifier
@@ -299,6 +333,7 @@ private fun RunMediaViewerDialog(
     items: List<ActivityMediaEntity>,
     startIndex: Int,
     bottomInset: Dp,
+    onDelete: (ActivityMediaEntity) -> Unit,
     onClose: () -> Unit
 ) {
     Dialog(
@@ -308,14 +343,18 @@ private fun RunMediaViewerDialog(
         val pager = rememberPagerState(initialPage = startIndex) { items.size }
         val current = items[pager.currentPage.coerceIn(0, items.lastIndex)]
         val isVideo = current.kind == "video"
-        val camLabel = if (current.camera == "front") "CAMERA FAȚĂ" else "CAMERA SPATE"
+        val camLabel = when (current.camera) {
+            "front" -> "CAMERA FAȚĂ"
+            "gallery" -> "DIN GALERIE"
+            else -> "CAMERA SPATE"
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
         ) {
-            // Bara de sus: închide + camera folosită + contor
+            // Bara de sus: închide + camera folosită + contor + ștergere rapidă
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -356,6 +395,18 @@ private fun RunMediaViewerDialog(
                         "${pager.currentPage + 1} / ${items.size}",
                         style = monoLabel(11, 0.10f).copy(color = TextPrimary)
                     )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Surface1)
+                        .border(1.dp, Color(0x40FF6B57), CircleShape)
+                        .pressable({ onDelete(current) }),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, "Șterge captura", tint = Error, modifier = Modifier.size(18.dp))
                 }
             }
 

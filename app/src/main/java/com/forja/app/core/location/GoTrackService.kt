@@ -116,6 +116,7 @@ class GoTrackService : Service() {
             }
         }
         capturedDrafts.clear()
+        activeInstance = this
         state.value = GoState(
             recording = true,
             sport = sport,
@@ -251,6 +252,15 @@ class GoTrackService : Service() {
         }
     }
 
+    internal fun attachManual(moment: RunCameraCapture.DraftMoment) {
+        if (!state.value.recording) return
+        capturedDrafts.add(moment)
+        state.value = state.value.copy(
+            mediaCount = capturedDrafts.size,
+            activeCamera = moment.camera
+        )
+    }
+
     private fun deleteDraftFiles(drafts: List<RunCameraCapture.DraftMoment>) {
         for (d in drafts) {
             try { File(d.file).delete() } catch (_: Exception) { }
@@ -363,6 +373,7 @@ class GoTrackService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         mediaJob?.cancel()
         mediaJob = null
         val leftover = synchronized(capturedDrafts) { capturedDrafts.toList().also { capturedDrafts.clear() } }
@@ -386,6 +397,15 @@ class GoTrackService : Service() {
 
         /** Emis când o tură tocmai a fost salvată — MapScreen deschide automat Recap-ul (ActivityDetailScreen). */
         val finishedActivity = MutableSharedFlow<Long>(extraBufferCapacity = 1)
+
+        @Volatile private var activeInstance: GoTrackService? = null
+
+        /** Atașează o poză sau un clip filmat manual de utilizator în timpul turei curente. */
+        fun addManualMoment(moment: RunCameraCapture.DraftMoment): Boolean {
+            val svc = activeInstance ?: return false
+            svc.attachManual(moment)
+            return true
+        }
 
         /** Linia live: la cel mult [LIVE_MAX_POINTS] puncte, uniform, cu primul și ultimul păstrate. */
         fun livePolyline(points: List<Pair<Double, Double>>, max: Int = LIVE_MAX_POINTS): String {

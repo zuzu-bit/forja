@@ -53,14 +53,15 @@ private const val LOCURI_DETAILS =
         "Oprit, nimic din explorare nu pleacă din telefon.\n\n" +
         "Un loc cu nume și cel puțin o stea se poate recomanda. Ce recomandă prietenii apare jos și pe hartă, cu punct albastru."
 
-/** Cifrele teritoriului pentru foaie: celule, „41 %” din zona ta, locul între prieteni (null = n-ai prieteni), pe moduri. */
+/** Cifrele explorării pentru foaie: zone deblocate, procent din zona ta, locul între prieteni, pe moduri. */
 data class TerritorySummary(
     val cells: Int,
     val percentLabel: String,
     val rank: Int?,
     val walk: Int,
     val run: Int,
-    val ride: Int
+    val ride: Int,
+    val percent: Int = 0
 )
 
 /**
@@ -93,7 +94,9 @@ fun PlacesSheet(
     onClose: () -> Unit,
     syncSite: Boolean = false,
     onSyncSite: (Boolean) -> Unit = {},
-    territory: TerritorySummary? = null
+    territory: TerritorySummary? = null,
+    canSaveHere: Boolean = false,
+    onSaveHere: () -> Unit = {}
 ) {
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -126,16 +129,43 @@ fun PlacesSheet(
 
                 Spacer(Modifier.height(16.dp))
 
-                // Teritoriile: cum le-ai cucerit. Din mașină nu se pune.
+                // Hartă explorată (stil hartă de răzuit): clar pe înțeles, cu bară de progres.
                 if (territory != null) {
                     ForjaCard(Modifier.coachTarget("locuri.teritorii").fillMaxWidth(), fill = Surface2) {
-                        SectionLabel("Teritorii")
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            SectionLabel("Hartă explorată", modifier = Modifier.weight(1f))
+                            Text(
+                                "${territory.percentLabel} din zona ta",
+                                style = monoLabel(9, 0.10f).copy(color = PlaceAmber)
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Pe măsură ce mergi, alergi sau pedalezi, descoperi zone noi din oraș (din mașină nu se pune).",
+                            style = BodyTiny.copy(color = TextSecondary)
+                        )
                         Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(Surface1)
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth((territory.percent / 100f).coerceIn(if (territory.cells > 0) 0.04f else 0f, 1f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(AccentGradient)
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TerritoryStat("PE JOS", territory.walk, Accent2)
                             TerritoryStat("ALERGARE", territory.run, Positive)
                             TerritoryStat("BICICLETĂ", territory.ride, Color(0xFF4FA3A0))
-                            TerritoryStat("ZONA TA", null, PlaceAmber, text = territory.percentLabel)
+                            TerritoryStat("ZONE", territory.cells, PlaceAmber)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -169,10 +199,24 @@ fun PlacesSheet(
 
                 Spacer(Modifier.height(18.dp))
                 SectionLabel("Locurile mele")
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Locurile unde petreci timp apar singure — sau salvează locul în care ești acum.",
+                    style = BodyTiny.copy(color = TextSecondary)
+                )
+                if (canSaveHere) {
+                    Spacer(Modifier.height(10.dp))
+                    PrimaryButton(
+                        text = "+ Salvează locul de aici",
+                        small = true,
+                        onClick = onSaveHere,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
 
                 if (places.isEmpty()) {
-                    Text("Niciun loc încă.", style = BodySmall.copy(color = TextDim))
+                    Text("Niciun loc salvat încă.", style = BodySmall.copy(color = TextDim))
                 }
 
                 places.forEachIndexed { i, p ->
@@ -303,8 +347,28 @@ private fun PlaceCard(
             value = name,
             onValue = { name = it.take(80) },
             label = "Nume",
-            placeholder = "ex: Cafeneaua de pe colț"
+            placeholder = "ex: Acasă, Sală, Cafenea"
         )
+        if (name.isBlank() || name == "Loc salvat") {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Acasă", "Sală", "Muncă", "Cafenea").forEach { preset ->
+                    Box(
+                        Modifier
+                            .clip(ChipShape)
+                            .background(Surface1)
+                            .border(1.dp, StrokeCardStrong, ChipShape)
+                            .pressable({
+                                name = preset
+                                onSave(place.copy(name = preset, note = note.trim(), stars = stars))
+                            })
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(preset, style = BodyTiny.copy(color = TextSecondary))
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         StarRow(stars = stars, size = 24.dp, tint = PlaceAmber) { s ->
             stars = s
