@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.History
@@ -94,7 +95,10 @@ private data class MyFix(val lat: Double, val lng: Double, val bearing: Float, v
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("MissingPermission")
 @Composable
-fun MapScreen(onOpenActivities: () -> Unit = {}) {
+fun MapScreen(
+    onOpenActivities: () -> Unit = {},
+    onOpenActivityDetail: (Long) -> Unit = {}
+) {
     val context = LocalContext.current
     val app = remember { ForjaApp.from(context) }
     val scope = rememberCoroutineScope()
@@ -106,11 +110,25 @@ fun MapScreen(onOpenActivities: () -> Unit = {}) {
     var hasLocation by remember {
         mutableStateOf(BgLocation.hasFine(context) || BgLocation.hasCoarse(context))
     }
+    var hasCamera by remember {
+        mutableStateOf(
+            androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+    }
     var hasBackground by remember { mutableStateOf(BgLocation.hasBackground(context)) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         hasLocation = res[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             res[Manifest.permission.ACCESS_COARSE_LOCATION] == true
     }
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCamera = granted
+        if (granted) {
+            scope.launch { app.prefs.setRunAutoMedia(true) }
+            toast.show("Amintirile auto foto & video sunt gata pentru alergări.")
+        }
+    }
+    val runAutoMedia by app.prefs.runAutoMedia.collectAsState(initial = true)
     val bgPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasBackground = granted
         if (granted) {
@@ -205,6 +223,12 @@ fun MapScreen(onOpenActivities: () -> Unit = {}) {
     }
 
     val go by GoTrackService.state.collectAsState()
+    // La finalul unei ture salvate, deschidem direct Recap-ul (harta traseului + poze & videoclipuri).
+    LaunchedEffect(Unit) {
+        GoTrackService.finishedActivity.collect { id ->
+            onOpenActivityDetail(id)
+        }
+    }
 
     // ── Motorul hărții ──
     var styleReady by remember { mutableStateOf(false) }
@@ -673,16 +697,46 @@ fun MapScreen(onOpenActivities: () -> Unit = {}) {
                                 .clip(CircleShape)
                                 .background(Error)
                                 .pressable({
+                                    val willSave = go.distanceM > 30 || (go.mediaCount > 0 && elapsedS >= 10)
                                     GoTrackService.stop(context)
                                     toast.show(
-                                        if (go.distanceM > 30)
-                                            "Tură salvată: ${Fmt.km(go.distanceM)} km. Bravo."
+                                        if (willSave)
+                                            "Tură salvată — deschid recap-ul."
                                         else "Prea scurt pentru salvare — data viitoare."
                                     )
                                 }),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Filled.Stop, "Oprește", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    if (go.autoMediaOn) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(ChipShape)
+                                .background(Color(0x1FFFFFFF))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.PhotoCamera,
+                                contentDescription = null,
+                                tint = Accent2,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            val camText = when (go.activeCamera) {
+                                "front" -> " · FAȚĂ"
+                                "back" -> " · SPATE"
+                                else -> " · AUTO SPATE/FAȚĂ"
+                            }
+                            val cntWord = if (go.mediaCount == 1) "MOMENT" else "MOMENTE"
+                            Text(
+                                "AMINTIRI AUTO · ${go.mediaCount} $cntWord$camText",
+                                style = monoLabel(8, 0.12f).copy(color = TextSecondary)
+                            )
                         }
                     }
                 }
@@ -789,7 +843,32 @@ fun MapScreen(onOpenActivities: () -> Unit = {}) {
                 Text("Ce faci acum?", style = TitleModule.copy(fontSize = 20.sp))
                 Spacer(Modifier.height(4.dp))
                 Text("Consola și caloriile se adaptează sportului.", style = BodySmall)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
+                ForjaCard(Modifier.fillMaxWidth().padding(bottom = 12.dp), fill = Surface2, padding = 12.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.PhotoCamera, null, tint = if (runAutoMedia && hasCamera) Accent2 else TextDim, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Amintiri auto (foto & video)", style = BodyStrong.copy(fontSize = 14.sp))
+                            Text(
+                                if (hasCamera) "Alege singur camera liberă (spate/față) și sare cadrele negre."
+                                else "Activează permisiunea Camerei pentru recap foto & video.",
+                                style = BodyTiny.copy(color = TextSecondary)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ForjaSwitch(
+                            checked = runAutoMedia && hasCamera,
+                            onCheckedChange = { want ->
+                                if (want && !hasCamera) {
+                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                } else {
+                                    scope.launch { app.prefs.setRunAutoMedia(want) }
+                                }
+                            }
+                        )
+                    }
+                }
                 @Composable
                 fun sportOption(label: String, sub: String, sport: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
                     ForjaCard(
@@ -798,7 +877,7 @@ fun MapScreen(onOpenActivities: () -> Unit = {}) {
                             .padding(bottom = 8.dp)
                             .pressable({
                                 sportOpen = false
-                                GoTrackService.start(context, sport)
+                                GoTrackService.start(context, sport, autoMedia = runAutoMedia && hasCamera)
                                 toast.show("GO. Fiecare metru se vede.")
                             }),
                         fill = Surface2, padding = 14.dp

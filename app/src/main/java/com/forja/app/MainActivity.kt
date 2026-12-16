@@ -519,7 +519,10 @@ private fun MainNav(app: ForjaApp, startRoute: String, toast: ToastState) {
             }
             composable(Route.SLEEP) { SleepScreen() }
             composable(Route.MAP) {
-                MapScreen(onOpenActivities = { nav.navigate(Route.ACTIVITIES) })
+                MapScreen(
+                    onOpenActivities = { nav.navigate(Route.ACTIVITIES) },
+                    onOpenActivityDetail = { id -> nav.navigate(Route.activityDetail(id)) }
+                )
             }
             composable(Route.ACTIVITIES) {
                 com.forja.app.feature.activities.ActivitiesScreen(

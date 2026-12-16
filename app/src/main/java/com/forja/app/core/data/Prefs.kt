@@ -55,6 +55,7 @@ class Prefs(private val context: Context) {
         val placeThresholdMin = intPreferencesKey("place_threshold_min")
         val showExplore = booleanPreferencesKey("show_explore")
         val map3d = booleanPreferencesKey("map_3d")
+        val runAutoMedia = booleanPreferencesKey("run_auto_media")
         val familyUids = stringSetPreferencesKey("family_uids")
         val exploreCandidate = stringPreferencesKey("explore_candidate")
         val exploreSyncSite = booleanPreferencesKey("explore_sync_site")
@@ -158,6 +159,9 @@ class Prefs(private val context: Context) {
     suspend fun setShowExplore(v: Boolean) = context.dataStore.edit { it[K.showExplore] = v }
     val map3d: Flow<Boolean> = context.dataStore.data.map { it[K.map3d] ?: false }
     suspend fun setMap3d(v: Boolean) = context.dataStore.edit { it[K.map3d] = v }
+    /** Captură automată de poze & clipuri video scurte în timpul alergărilor/turelor (strict local). */
+    val runAutoMedia: Flow<Boolean> = context.dataStore.data.map { it[K.runAutoMedia] ?: true }
+    suspend fun setRunAutoMedia(v: Boolean) = context.dataStore.edit { it[K.runAutoMedia] = v }
     /** Oglinda locală a users/{me}.familyUids — prietenii care te văd și în fantomă. */
     val familyUids: Flow<Set<String>> = context.dataStore.data.map { it[K.familyUids] ?: emptySet() }
     suspend fun setFamilyUids(v: Set<String>) = context.dataStore.edit { it[K.familyUids] = v }

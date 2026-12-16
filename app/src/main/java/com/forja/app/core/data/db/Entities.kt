@@ -244,3 +244,25 @@ data class FocusCaptureEntity(
     val at: Long,
     val file: String
 )
+
+/** Poză sau clip video scurt capturat automat în timpul unei ture (alergare/mers/ciclism), strict local. */
+@Entity(
+    tableName = "activity_media",
+    indices = [Index(value = ["activityId"], name = "index_activity_media_activityId")]
+)
+data class ActivityMediaEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val activityId: Long,
+    /** "photo" · "video" */
+    val kind: String,
+    /** "back" · "front" */
+    val camera: String,
+    val at: Long,
+    val file: String,
+    /** Miniatura JPEG pentru clipurile video (la poze e gol și se folosește `file`). */
+    val thumb: String = "",
+    val durationS: Int = 0,
+    val distanceM: Double = 0.0,
+    val lat: Double? = null,
+    val lng: Double? = null
+)

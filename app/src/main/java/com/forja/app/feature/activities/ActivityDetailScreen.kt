@@ -32,6 +32,7 @@ fun ActivityDetailScreen(activityId: Long, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = remember { ForjaApp.from(context) }
     var activity by remember { mutableStateOf<ActivityEntity?>(null) }
+    val media by app.db.activityMediaDao().observeForActivity(activityId).collectAsState(initial = emptyList())
     LaunchedEffect(activityId) {
         activity = app.db.activityDao().byId(activityId)
     }
@@ -152,6 +153,16 @@ fun ActivityDetailScreen(activityId: Long, onBack: () -> Unit) {
                 SectionLabel("Puncte GPS")
                 Text("${points.size}", style = heroNumeral(30))
             }
+        }
+        if (media.isNotEmpty()) {
+            Spacer(Modifier.height(22.dp))
+            ActivityMediaRecapSection(
+                activity = a,
+                media = media,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
         }
     }
 }

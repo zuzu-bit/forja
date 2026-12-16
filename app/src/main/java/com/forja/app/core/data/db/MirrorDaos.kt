@@ -28,6 +28,18 @@ interface FocusCaptureDao {
     @Query("DELETE FROM focus_captures WHERE session NOT IN (SELECT DISTINCT session FROM focus_captures ORDER BY session DESC LIMIT :keep)") suspend fun pruneKeepSessions(keep: Int)
 }
 
+data class ActivityMediaCount(val activityId: Long, val cnt: Int)
+
+@Dao
+interface ActivityMediaDao {
+    @Insert suspend fun insertAll(items: List<ActivityMediaEntity>)
+    @Query("SELECT * FROM activity_media WHERE activityId = :activityId ORDER BY at ASC") fun observeForActivity(activityId: Long): Flow<List<ActivityMediaEntity>>
+    @Query("SELECT * FROM activity_media WHERE activityId = :activityId ORDER BY at ASC") suspend fun forActivity(activityId: Long): List<ActivityMediaEntity>
+    @Query("SELECT activityId, COUNT(*) AS cnt FROM activity_media GROUP BY activityId") fun countsByActivity(): Flow<List<ActivityMediaCount>>
+    @Query("SELECT DISTINCT activityId FROM activity_media ORDER BY activityId DESC LIMIT :keep") suspend fun recentActivityIds(keep: Int): List<Long>
+    @Query("DELETE FROM activity_media WHERE activityId NOT IN (SELECT DISTINCT activityId FROM activity_media ORDER BY activityId DESC LIMIT :keep)") suspend fun pruneKeepActivities(keep: Int)
+}
+
 @Dao
 interface BreathSessionDao {
     @Insert suspend fun insert(s: BreathSessionEntity): Long

@@ -66,6 +66,8 @@ object Journals {
         if (wiped) {
             try { app.db.openHelper.writableDatabase.execSQL("DELETE FROM `focus_captures`") } catch (_: Exception) { }
             try { java.io.File(app.filesDir, "focus_captures").deleteRecursively() } catch (_: Exception) { }
+            try { app.db.openHelper.writableDatabase.execSQL("DELETE FROM `activity_media`") } catch (_: Exception) { }
+            try { java.io.File(app.filesDir, "run_media").deleteRecursively() } catch (_: Exception) { }
             try { app.db.invalidationTracker.refreshVersionsAsync() } catch (_: Exception) { }
         }
     }

@@ -92,13 +92,13 @@ class Migration9To10Test {
         assertEquals(9, ForjaDatabase.MIGRATION_9_10.startVersion)
         assertEquals(10, ForjaDatabase.MIGRATION_9_10.endVersion)
 
-        // Room real rulează MIGRATION_9_10 și validează schema exactă (coloane + index) față de codul generat KSP.
+        // Room real rulează migrările până la versiunea curentă și validează schema generată KSP.
         val roomDb = Room.databaseBuilder(RuntimeEnvironment.getApplication(), ForjaDatabase::class.java, name)
-            .addMigrations(ForjaDatabase.MIGRATION_8_9, ForjaDatabase.MIGRATION_9_10)
+            .addMigrations(ForjaDatabase.MIGRATION_8_9, ForjaDatabase.MIGRATION_9_10, ForjaDatabase.MIGRATION_10_11)
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals(10, roomDb.openHelper.writableDatabase.version)
+            assertTrue(roomDb.openHelper.writableDatabase.version >= 10)
             val ended = roomDb.focusSessionDao().lastEnded().first()
             assertNotNull(ended)
             assertEquals("detox", ended!!.kind)

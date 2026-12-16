@@ -1,20 +1,24 @@
 package com.forja.app.core.location
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.forja.app.ForjaApp
 import com.forja.app.MainActivity
 import com.forja.app.core.data.db.ActivityEntity
+import com.forja.app.core.data.db.ActivityMediaEntity
 import com.forja.app.core.util.Fmt
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -25,11 +29,16 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Collections
 import kotlin.math.roundToInt
 
 data class GoState(
@@ -38,7 +47,10 @@ data class GoState(
     val startedAt: Long = 0L,
     val distanceM: Double = 0.0,
     val points: List<Pair<Double, Double>> = emptyList(),
-    val lastSpeedMps: Double = 0.0
+    val lastSpeedMps: Double = 0.0,
+    val autoMediaOn: Boolean = false,
+    val mediaCount: Int = 0,
+    val activeCamera: String = ""        // "" · "back" · "front"
 )
 
 /**
@@ -50,6 +62,8 @@ class GoTrackService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var callback: LocationCallback? = null
+    private var mediaJob: Job? = null
+    private val capturedDrafts = Collections.synchronizedList(mutableListOf<RunCameraCapture.DraftMoment>())
     private var lastFirestorePush = 0L
     private var lastLivePush = 0L
     private var liveUid: String? = null
@@ -64,27 +78,51 @@ class GoTrackService : Service() {
         }
         when (intent.action) {
             ACTION_STOP -> finish()
-            else -> begin(intent.getStringExtra(EXTRA_SPORT) ?: "run")
+            else -> begin(
+                sport = intent.getStringExtra(EXTRA_SPORT) ?: "run",
+                autoMedia = intent.getBooleanExtra(EXTRA_AUTO_MEDIA, true)
+            )
         }
         return START_NOT_STICKY
     }
 
     @SuppressLint("MissingPermission")
-    private fun begin(sport: String) {
+    private fun begin(sport: String, autoMedia: Boolean) {
         if (state.value.recording) return
         // Fără permisiune de locație nu avem ce înregistra — și Android 14+ ar refuza startForeground.
         if (!(BgLocation.hasFine(this) || BgLocation.hasCoarse(this))) {
             stopSelf()
             return
         }
+        val hasCam = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        var mediaActive = autoMedia && hasCam
         try {
-            val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+            var type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+            if (Build.VERSION.SDK_INT >= 30 && mediaActive) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                if (hasMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
             ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(sport), type)
         } catch (_: Exception) {
-            stopSelf()
-            return
+            // Fallback curat doar pe locație (ex. pornire din fundal unde Android 14+ restricționează FGS camera).
+            mediaActive = false
+            try {
+                val locType = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+                ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(sport), locType)
+            } catch (_: Exception) {
+                stopSelf()
+                return
+            }
         }
-        state.value = GoState(recording = true, sport = sport, startedAt = System.currentTimeMillis())
+        capturedDrafts.clear()
+        state.value = GoState(
+            recording = true,
+            sport = sport,
+            startedAt = System.currentTimeMillis(),
+            autoMediaOn = mediaActive
+        )
+        if (mediaActive) startMediaLoop()
         val app = ForjaApp.from(this)
         val client = LocationServices.getFusedLocationProviderClient(this)
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
@@ -177,7 +215,52 @@ class GoTrackService : Service() {
         try { FirebaseFirestore.getInstance().collection("users").document(uid).collection("live").document("go").delete() } catch (_: Exception) { }
     }
 
+    /** Bucla de captură automată (foto + video scurt 5s) cu detecție inteligentă spate vs față. */
+    private fun startMediaLoop() {
+        mediaJob?.cancel()
+        mediaJob = scope.launch {
+            var preferred = RunCameraSelector.Facing.BACK
+            var attempt = 0
+            while (state.value.recording && capturedDrafts.size < RunCameraSelector.MAX_ITEMS_PER_RUN) {
+                delay(RunCameraSelector.delayBeforeNextMs(attempt))
+                attempt++
+                val snap = state.value
+                if (!snap.recording) break
+                val kind = RunCameraSelector.nextKind(capturedDrafts.size)
+                val lastPt = snap.points.lastOrNull()
+                when (val outcome = RunCameraCapture.captureMoment(
+                    context = this@GoTrackService,
+                    preferred = preferred,
+                    kind = kind,
+                    distanceM = snap.distanceM,
+                    lat = lastPt?.first,
+                    lng = lastPt?.second
+                )) {
+                    is RunCameraCapture.Outcome.Saved -> {
+                        preferred = outcome.usedFacing
+                        capturedDrafts.add(outcome.moment)
+                        state.value = state.value.copy(
+                            mediaCount = capturedDrafts.size,
+                            activeCamera = outcome.usedFacing.wire
+                        )
+                    }
+                    is RunCameraCapture.Outcome.Obstructed -> Unit
+                    is RunCameraCapture.Outcome.Skipped -> Unit
+                }
+            }
+        }
+    }
+
+    private fun deleteDraftFiles(drafts: List<RunCameraCapture.DraftMoment>) {
+        for (d in drafts) {
+            try { File(d.file).delete() } catch (_: Exception) { }
+            if (d.thumb.isNotBlank()) try { File(d.thumb).delete() } catch (_: Exception) { }
+        }
+    }
+
     private fun finish() {
+        mediaJob?.cancel()
+        mediaJob = null
         callback?.let {
             LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(it)
         }
@@ -185,9 +268,11 @@ class GoTrackService : Service() {
         clearLive()
         val s = state.value
         val app = ForjaApp.from(this)
-        if (s.recording && s.distanceM > 30) {
-            val end = System.currentTimeMillis()
-            val durS = (end - s.startedAt) / 1000
+        val drafts = synchronized(capturedDrafts) { capturedDrafts.toList().also { capturedDrafts.clear() } }
+        val end = System.currentTimeMillis()
+        val durS = ((end - s.startedAt) / 1000L).coerceAtLeast(0L)
+        val shouldSave = s.recording && (s.distanceM > 30 || (drafts.isNotEmpty() && durS >= 10L))
+        if (shouldSave) {
             scope.launch {
                 val activity = ActivityEntity(
                     startAt = s.startedAt, endAt = end,
@@ -197,6 +282,38 @@ class GoTrackService : Service() {
                     type = s.sport
                 )
                 val newId = app.db.activityDao().insert(activity)
+                if (drafts.isNotEmpty()) {
+                    try {
+                        val mediaDao = app.db.activityMediaDao()
+                        mediaDao.insertAll(
+                            drafts.map { d ->
+                                ActivityMediaEntity(
+                                    activityId = newId,
+                                    kind = d.kind,
+                                    camera = d.camera,
+                                    at = d.at,
+                                    file = d.file,
+                                    thumb = d.thumb,
+                                    durationS = d.durationS,
+                                    distanceM = d.distanceM,
+                                    lat = d.lat,
+                                    lng = d.lng
+                                )
+                            }
+                        )
+                        mediaDao.pruneKeepActivities(RunCameraSelector.KEEP_ACTIVITIES)
+                        val keepIds = mediaDao.recentActivityIds(RunCameraSelector.KEEP_ACTIVITIES)
+                        val keepPaths = mutableSetOf<String>()
+                        for (aid in keepIds) {
+                            for (m in mediaDao.forActivity(aid)) {
+                                keepPaths.add(m.file)
+                                if (m.thumb.isNotBlank()) keepPaths.add(m.thumb)
+                            }
+                        }
+                        val dir = File(app.filesDir, RunCameraSelector.DIR_NAME)
+                        RunCameraSelector.pruneOrphanFiles(dir, keepPaths)
+                    } catch (_: Exception) { }
+                }
                 com.forja.app.core.data.CloudSync.activity(app.auth.currentUid, activity.copy(id = newId))
                 // Publică rezumatul către prieteni: km-ii reali ai săptămânii + ultima activitate.
                 app.auth.currentUid?.let { uid ->
@@ -215,10 +332,12 @@ class GoTrackService : Service() {
                     } catch (_: Exception) { }
                 }
                 state.value = GoState(sport = s.sport)
+                finishedActivity.tryEmit(newId)
                 ServiceCompat.stopForeground(this@GoTrackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         } else {
+            if (drafts.isNotEmpty()) scope.launch(Dispatchers.IO) { deleteDraftFiles(drafts) }
             state.value = GoState(sport = s.sport)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -244,6 +363,10 @@ class GoTrackService : Service() {
     }
 
     override fun onDestroy() {
+        mediaJob?.cancel()
+        mediaJob = null
+        val leftover = synchronized(capturedDrafts) { capturedDrafts.toList().also { capturedDrafts.clear() } }
+        if (leftover.isNotEmpty()) deleteDraftFiles(leftover)
         clearLive()
         callback?.let {
             LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(it)
@@ -257,8 +380,12 @@ class GoTrackService : Service() {
         const val NOTIF_ID = 32
         const val ACTION_STOP = "com.forja.app.go.STOP"
         const val EXTRA_SPORT = "sport"
+        const val EXTRA_AUTO_MEDIA = "auto_media"
         const val LIVE_EVERY_MS = 30_000L
         const val LIVE_MAX_POINTS = 500
+
+        /** Emis când o tură tocmai a fost salvată — MapScreen deschide automat Recap-ul (ActivityDetailScreen). */
+        val finishedActivity = MutableSharedFlow<Long>(extraBufferCapacity = 1)
 
         /** Linia live: la cel mult [LIVE_MAX_POINTS] puncte, uniform, cu primul și ultimul păstrate. */
         fun livePolyline(points: List<Pair<Double, Double>>, max: Int = LIVE_MAX_POINTS): String {
@@ -280,10 +407,12 @@ class GoTrackService : Service() {
             return (distanceM / 1000.0 * perKm).roundToInt()
         }
 
-        fun start(context: Context, sport: String = "run") {
+        fun start(context: Context, sport: String = "run", autoMedia: Boolean = true) {
             try {
                 context.startForegroundService(
-                    Intent(context, GoTrackService::class.java).putExtra(EXTRA_SPORT, sport)
+                    Intent(context, GoTrackService::class.java)
+                        .putExtra(EXTRA_SPORT, sport)
+                        .putExtra(EXTRA_AUTO_MEDIA, autoMedia)
                 )
             } catch (_: Exception) { }
         }

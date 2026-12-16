@@ -45,6 +45,8 @@ fun ActivitiesScreen(onOpenDetail: (Long) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = remember { ForjaApp.from(context) }
     val activities by app.db.activityDao().all().collectAsState(initial = emptyList())
+    val mediaCountsList by app.db.activityMediaDao().countsByActivity().collectAsState(initial = emptyList())
+    val mediaCounts = remember(mediaCountsList) { mediaCountsList.associate { it.activityId to it.cnt } }
     val weekM by app.db.activityDao().distanceSince(Fmt.startOfWeekMillis()).collectAsState(initial = 0.0)
 
     Column(
@@ -101,7 +103,7 @@ fun ActivitiesScreen(onOpenDetail: (Long) -> Unit, onBack: () -> Unit) {
                         Spacer(Modifier.height(8.dp))
                     }
                     items(dayActivities, key = { it.id }) { a ->
-                        ActivityRow(a) { onOpenDetail(a.id) }
+                        ActivityRow(a, mediaCount = mediaCounts[a.id] ?: 0) { onOpenDetail(a.id) }
                     }
                 }
             }
@@ -119,7 +121,7 @@ private fun dayLabel(date: LocalDate): String {
 }
 
 @Composable
-private fun ActivityRow(a: ActivityEntity, onClick: () -> Unit) {
+private fun ActivityRow(a: ActivityEntity, mediaCount: Int = 0, onClick: () -> Unit) {
     ForjaCard(
         Modifier
             .fillMaxWidth()
@@ -142,8 +144,9 @@ private fun ActivityRow(a: ActivityEntity, onClick: () -> Unit) {
                 } else {
                     "ritm ${Fmt.pace(if (a.distanceM >= 50) (a.durationS / (a.distanceM / 1000.0)).toLong() else 0)} /km"
                 }
+                val mediaPart = if (mediaCount > 0) " · $mediaCount ${if (mediaCount == 1) "moment" else "momente"}" else ""
                 Text(
-                    "${Fmt.durationMs(a.durationS)} · $metric · ${a.kcal} kcal",
+                    "${Fmt.durationMs(a.durationS)} · $metric · ${a.kcal} kcal$mediaPart",
                     style = BodySmall.copy(color = TextSecondary)
                 )
             }
