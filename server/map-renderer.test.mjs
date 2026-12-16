@@ -236,3 +236,36 @@ test('mirror: the day is drawn in pieces (no line across a gap), stops grow with
   r.setMode('teren'); r.setLayers({day: false});
   assert.equal(map.layout['forja-stops'].visibility, 'none'); assert.equal(map.layout['forja-go-line'].visibility, 'visible', 'the run in progress stays');
 });
+
+test('FORJA Viu map: fog of war cutouts + island, gap-bridging nextTarget, setFog and flyRoute', () => {
+  const f = fixture({reduced: true}), r = f.api.create(f.container, {}), map = f.maps[0];
+  map.emit('load');
+  // 3x3 ring without center (1,1) → one outer hole + one fogged courtyard island, and nextTarget picks (1,1) with adj=4
+  const ringCells = {type: 'FeatureCollection', features: [
+    cell(0, 0, 'walk'), cell(1, 0, 'walk'), cell(2, 0, 'walk'),
+    cell(0, 1, 'run'), cell(2, 1, 'run'),
+    cell(0, 2, 'ride'), cell(1, 2, 'ride'), cell(2, 2, 'ride')
+  ]};
+  const fog = f.api.geo.fog(ringCells);
+  assert.equal(fog.features.length, 2, 'world polygon with hole + unexplored center island');
+  assert.equal(fog.features[0].geometry.coordinates.length, 2, 'world ring + 1 cutout ring');
+  assert.equal(fog.features[1].properties.kind, 'island');
+
+  const target = f.api.geo.nextTarget(ringCells, {lat: 44.003, lng: 26.003});
+  assert.equal(target.id, '1_1', 'prefers the cell surrounded by 4 conquered neighbors');
+  assert.equal(target.adj, 4);
+  assert.match(target.dir, /^(N|NE|E|SE|S|SV|V|NV)$/);
+
+  r.setData({cells: ringCells, quest: target});
+  assert.equal(map.layout['forja-fog-fill'].visibility, 'none', 'fog is off by default');
+  assert.equal(r.setFog(true), true);
+  assert.equal(map.layout['forja-fog-fill'].visibility, 'visible');
+  assert.equal(map.sources['forja-quest'].data.features.length, 1);
+
+  let done = false;
+  assert.equal(r.flyRoute('44.40,26.10;44.41,26.11;44.42,26.12', {onDone: () => { done = true; }}), true);
+  assert.equal(done, true);
+  assert.equal(map.sources['forja-focus'].data.features[0].geometry.coordinates.length, 3);
+  assert.equal(map.sources['forja-fly'].data.features.length, 1);
+  r.stopFly();
+});

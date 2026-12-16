@@ -970,6 +970,140 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
  .ecran-phone{max-height:62svh;min-height:300px;margin:0 auto;width:min(100%,360px);aspect-ratio:9/18}
  .ecran-out{height:200px}
 }
+
+/* ── FORJA Viu · Teme de accent, HUD tactic, Pregătire, Heatmap, Embleme, Hartă-joc și Arena HiDPI ── */
+body[data-accent=ember]{--viu:#F3B952;--viu-dim:rgba(243,185,82,.14);--viu-edge:rgba(243,185,82,.34)}
+body[data-accent=emerald]{--viu:#2FBE71;--viu-dim:rgba(47,190,113,.14);--viu-edge:rgba(47,190,113,.36)}
+body[data-accent=night]{--viu:#7FB2F0;--viu-dim:rgba(127,178,240,.14);--viu-edge:rgba(127,178,240,.36)}
+body[data-accent=solar]{--viu:#FF6B57;--viu-dim:rgba(255,107,87,.14);--viu-edge:rgba(255,107,87,.38)}
+:root{--viu:#F3B952;--viu-dim:rgba(243,185,82,.14);--viu-edge:rgba(243,185,82,.34)}
+
+.rail-hud{margin:-4px 0 2px}
+.hud-card{display:flex;flex-direction:column;gap:8px;padding:10px 11px;border-radius:var(--r-card);background:linear-gradient(160deg,#14161A,#0D0E11);border:1px solid var(--viu-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.hud-row{display:flex;align-items:center;gap:10px;min-width:0}
+.hud-id{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+.hud-top{display:flex;align-items:center;gap:6px;min-width:0}
+.hud-lvl{padding:2px 5px;border-radius:2px;background:var(--viu-dim);color:var(--viu);font:700 9.5px/1.1 var(--mono);letter-spacing:.08em;flex:none}
+.hud-rank{font:700 14px/1 var(--display);letter-spacing:.03em;text-transform:uppercase;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.hud-streak{display:inline-flex;align-items:center;gap:4px;font:600 11px/1 var(--mono);color:var(--viu);flex:none}
+.hud-streak b{color:var(--text);font-weight:700}
+.hud-bar .bar{height:4px}
+.hud-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hud-sfx{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:3px;border:1px solid var(--stroke2);background:rgba(10,10,11,.6);color:var(--text2);font:600 9.5px/1 var(--mono);text-transform:uppercase;letter-spacing:.08em}
+.hud-sfx[aria-pressed=true]{color:var(--viu);border-color:var(--viu-edge)}
+.hud-sfx:hover{color:var(--text)}
+
+.vatra-banner{position:relative;overflow:hidden;margin-bottom:18px;padding:20px 22px;background:linear-gradient(135deg,#121418 0%,#0E1013 65%,#131210 100%);border-color:var(--viu-edge);box-shadow:inset 0 2px 0 var(--viu)}
+.vatra-grid{display:grid;grid-template-columns:minmax(0,1fr) 170px;gap:20px;align-items:center}
+.vatra-left{display:flex;flex-direction:column;gap:14px;min-width:0}
+.vatra-id{display:flex;align-items:center;gap:16px;min-width:0}
+.emblem-btn{background:none;border:0;padding:0;flex:none;display:inline-flex;border-radius:8px;transition:transform .16s}
+.emblem-btn:hover{transform:scale(1.05)}
+.emblem-svg{display:block;flex:none}
+.vatra-id-text{display:flex;flex-direction:column;gap:9px;min-width:0;flex:1}
+.vatra-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.streak-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:3px;background:var(--viu-dim);border:1px solid var(--viu-edge);font:700 12px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--viu)}
+.vatra-xp{display:flex;flex-direction:column;gap:6px;max-width:600px}
+.vatra-xp-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.vatra-xp-num{font:600 12px/1 var(--mono);color:var(--text2);letter-spacing:.06em}
+.vatra-xp-num b{font:800 30px/1 var(--display);color:var(--text);letter-spacing:.01em;margin-right:4px}
+.readiness-box{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;border-radius:var(--r-card);background:rgba(10,10,12,.65);border:1px solid var(--stroke2)}
+.buff-row{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.buff-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:3px;font:600 10.5px/1 var(--mono);letter-spacing:.05em;border:1px solid var(--stroke2);background:rgba(255,255,255,.03);color:var(--text2)}
+.buff-chip.amber{color:var(--amber);border-color:rgba(243,185,82,.32);background:rgba(243,185,82,.07)}
+.buff-chip.night{color:var(--blue);border-color:rgba(157,191,232,.32);background:rgba(157,191,232,.07)}
+.buff-chip.pos{color:var(--pos);border-color:rgba(47,190,113,.32);background:rgba(47,190,113,.07)}
+.buff-chip.olive{color:var(--olive2);border-color:rgba(111,133,90,.36);background:rgba(111,133,90,.1)}
+.vatra-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.vatra-actions .btn{min-height:38px;padding:0 15px;font-size:15px}
+.card.tile-hero{transition:border-color .16s,transform .16s,box-shadow .16s}
+.card.tile-hero:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(0,0,0,.35)}
+
+.vatra-mid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:16px;margin-top:18px}
+.quest-list{display:flex;flex-direction:column;gap:10px}
+.quest-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--r-card);background:#141519;border:1px solid var(--stroke)}
+.quest-row.ready{border-color:var(--viu-edge);background:linear-gradient(90deg,var(--viu-dim),#141519 60%)}
+.quest-row.done{opacity:.76;border-color:rgba(47,190,113,.24)}
+.quest-ic{width:34px;height:34px;border-radius:4px;display:flex;align-items:center;justify-content:center;background:var(--viu-dim);color:var(--viu)}
+.quest-row.done .quest-ic{background:rgba(47,190,113,.14);color:var(--pos)}
+.quest-body{display:flex;flex-direction:column;gap:5px;min-width:0}
+.quest-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.quest-top b{font:700 14px/1.15 var(--body)}
+.quest-sub{font-size:12px;color:var(--dim)}
+.claim-btn{border-color:var(--viu-edge);background:var(--viu-dim);color:var(--viu)}
+.claim-btn:hover{filter:brightness(1.2);color:#FFF}
+
+.rhythm-card{display:flex;flex-direction:column;gap:12px}
+.viu-heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,14px);grid-auto-columns:minmax(10px,1fr);gap:4px}
+.vh-cell{border:0;padding:0;border-radius:2px;background:#17191E;transition:transform .12s}
+.vh-cell:hover{transform:scale(1.22);outline:1px solid var(--viu)}
+.vh-cell.l1,.vh-sq.l1{background:#243320}.vh-cell.l2,.vh-sq.l2{background:#4A5D3A}.vh-cell.l3,.vh-sq.l3{background:#B86A28}.vh-cell.l4,.vh-sq.l4{background:var(--viu)}
+.vh-sq{display:inline-block;width:10px;height:10px;border-radius:2px;background:#17191E}
+.heat-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.heat-tip{color:var(--text2);letter-spacing:.06em}
+.heat-legend{display:inline-flex;align-items:center;gap:4px}
+.rhythm-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+
+/* Embleme tactice, teme și Cartea de Onoare */
+.wardrobe,.badges-sheet{display:flex;flex-direction:column;gap:14px}
+.ward-preview{display:flex;align-items:center;gap:16px;padding:14px;border-radius:var(--r-card);background:linear-gradient(135deg,var(--viu-dim),#121418 65%);border:1px solid var(--viu-edge)}
+.ward-meta{display:flex;flex-direction:column;gap:4px}
+.ward-title{font:700 22px/1.05 var(--display);letter-spacing:.02em}
+.ward-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ward-item{display:flex;flex-direction:column;align-items:center;gap:6px;padding:11px 8px;border-radius:var(--r-card);border:1px solid var(--stroke2);background:#131519;text-align:center}
+.ward-item b{font:700 13px/1.15 var(--body)}
+.ward-item.active{border-color:var(--viu);background:var(--viu-dim)}
+.ward-item.locked{opacity:.44}
+.ward-rule{font-size:11px;color:var(--dim);line-height:1.25}
+.aura-swatch{width:38px;height:14px;border-radius:2px;margin:10px 0}
+.badges-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.badge-card{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:12px;border-radius:var(--r-card);background:#131519;border:1px solid var(--stroke);opacity:.58}
+.badge-card.earned{opacity:1;border-color:var(--viu-edge);background:linear-gradient(180deg,var(--viu-dim),#131519)}
+.badge-ic{width:32px;height:32px;border-radius:4px;display:flex;align-items:center;justify-content:center;background:var(--viu-dim);color:var(--viu)}
+.badge-card .stamp{margin-top:auto;font-size:9px;padding:3px 7px}
+
+/* Teren: Ținta următoare, Liga, Flyover 3D și Marș */
+.quest-target{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:var(--r-card);background:linear-gradient(135deg,var(--viu-dim),rgba(18,20,24,.9));border:1px solid var(--viu-edge)}
+.qt-top{display:flex;align-items:center;gap:7px}
+.qt-main{font-size:13.5px;color:var(--text2)}
+.qt-main b{font:700 16px/1 var(--display);color:var(--text)}
+.qt-actions{display:flex;gap:8px;flex-wrap:wrap}
+.board-row.leader .board-rank{color:var(--viu)}
+.fly-hud{position:absolute;left:14px;bottom:56px;z-index:5;width:min(320px,calc(100% - 400px));padding:11px 13px;border-radius:var(--r-card);background:rgba(12,13,16,.95);border:1px solid var(--viu-edge);display:flex;flex-direction:column;gap:8px;backdrop-filter:blur(8px)}
+.fly-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fly-top .stamp{font-size:9px;padding:3px 7px}
+.act-btns{display:inline-flex;gap:6px;flex-wrap:wrap}
+
+/* Arena · Console tactice HiDPI */
+.arena-tabs{display:flex;gap:4px;border-bottom:1px solid var(--stroke2);margin-bottom:14px;overflow-x:auto}
+.arena-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;padding:0 16px;height:44px;white-space:nowrap}
+.arena-tab.active{border-bottom-color:var(--viu);color:var(--text)}
+.arena-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;margin-bottom:14px}
+.arena-bests{display:flex;gap:14px;color:var(--viu)}
+.game-card{display:flex;flex-direction:column;gap:14px;padding:18px;background:#101216;border-color:var(--viu-edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.game-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.game-stats{display:flex;gap:22px;flex-wrap:wrap}
+.g-stat{display:flex;flex-direction:column;gap:3px}
+.g-stat b{font:800 28px/1 var(--display);color:var(--text);font-variant-numeric:tabular-nums}
+.game-btns{display:flex;gap:8px;flex-wrap:wrap}
+.game-canvas{width:100%;height:auto;max-height:420px;display:block;border-radius:4px;border:1px solid rgba(255,255,255,.12);background:#080A0D;cursor:crosshair;touch-action:manipulation;user-select:none}
+.game-msg{color:var(--text2);font-size:13.5px}
+.geo-layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:14px;align-items:start}
+.geo-clue{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:var(--r-card);background:#13161B;border:1px solid var(--stroke2)}
+.geo-target-name{font:700 24px/1.05 var(--display);color:var(--text)}
+.geo-canvas{max-height:420px}
+
+/* Scântei fine la confirmare */
+.spark-layer{position:fixed;inset:0;pointer-events:none;z-index:120;overflow:hidden}
+.spark-dot{position:fixed;border-radius:50%;animation:spark-fly .6s cubic-bezier(.15,.85,.35,1) forwards}
+@keyframes spark-fly{0%{transform:translate(-50%,-50%) scale(1.1);opacity:1}100%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(0);opacity:0}}
+
+@media (max-width:1023px){
+ .vatra-grid,.vatra-mid,.geo-layout{grid-template-columns:1fr}
+ .ward-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .badges-grid{grid-template-columns:1fr}
+ .fly-hud{width:calc(100% - 28px);bottom:14px}
+}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation:none!important;transition:none!important}
 }
@@ -1011,11 +1145,13 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <div id="app" class="app" hidden>
  <aside class="rail" aria-label="Secțiuni">
   <div class="brand"><div id="rail-brand-mascot"></div><span class="wordmark">FORJA</span></div>
+  <div id="rail-hud" class="rail-hud"></div>
   <nav id="rail-nav" aria-label="Secțiuni"></nav>
   <div class="rail-foot"><div id="rail-cont"></div><span id="rail-email" class="rail-email"></span></div>
  </aside>
  <div class="stage">
   <section id="s-azi" class="section" aria-labelledby="t-azi" hidden></section>
+  <section id="s-arena" class="section" aria-labelledby="t-arena" hidden></section>
   <section id="s-teren" class="section" aria-labelledby="t-teren" hidden></section>
   <section id="s-camarazi" class="section" aria-labelledby="t-camarazi" hidden></section>
   <section id="s-gasire" class="section" aria-labelledby="t-gasire" hidden></section>

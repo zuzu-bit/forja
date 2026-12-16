@@ -105,6 +105,112 @@
       });
       return lines.length ? fc([{type: 'Feature', geometry: {type: 'MultiLineString', coordinates: lines}, properties: {}}]) : fc([]);
     },
+    /** Ceața de război: poligonul lumii cu găuri exact pe contururile celulelor cucerite (fără auto-intersecții). */
+    fog(cells) {
+      const list = cells?.features || [];
+      const world = [[-179.9, -84.9], [179.9, -84.9], [179.9, 84.9], [-179.9, 84.9], [-179.9, -84.9]];
+      if (!list.length) return fc([]);
+      const occ = new Map(), vPos = new Map();
+      const setV = (gx, gy, lng, lat) => { const k = gx + ',' + gy; if (!vPos.has(k)) vPos.set(k, [lng, lat]); };
+      for (const f of list) {
+        const m = /^(-?\d+)_(-?\d+)$/.exec(f.properties?.id || '');
+        if (!m) continue;
+        const x = Number(m[1]), y = Number(m[2]), ring = f.geometry?.coordinates?.[0];
+        if (!ring || ring.length < 4) continue;
+        let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+        for (const [lng, lat] of ring) { minLng = Math.min(minLng, lng); maxLng = Math.max(maxLng, lng); minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat); }
+        occ.set(x + '_' + y, {x, y, minLng, minLat, maxLng, maxLat});
+        setV(x, y, minLng, minLat); setV(x + 1, y, maxLng, minLat); setV(x + 1, y + 1, maxLng, maxLat); setV(x, y + 1, minLng, maxLat);
+      }
+      if (!occ.size) return fc([]);
+      // Muchii orientate în sens orar (CW) în jurul celulelor cucerite: N(→), E(↓), S(←), V(↑).
+      const out = new Map();
+      const addE = (x1, y1, x2, y2, dir) => {
+        const k = x1 + ',' + y1;
+        if (!out.has(k)) out.set(k, []);
+        out.get(k).push({to: x2 + ',' + y2, x2, y2, dir, used: false});
+      };
+      for (const {x, y} of occ.values()) {
+        if (!occ.has(x + '_' + (y + 1))) addE(x, y + 1, x + 1, y + 1, 0);
+        if (!occ.has((x + 1) + '_' + y)) addE(x + 1, y + 1, x + 1, y, 1);
+        if (!occ.has(x + '_' + (y - 1))) addE(x + 1, y, x, y, 2);
+        if (!occ.has((x - 1) + '_' + y)) addE(x, y, x, y + 1, 3);
+      }
+      const holes = [], islands = [];
+      const area2 = r => { let a = 0; for (let i = 0; i < r.length - 1; i++) a += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1]; return a; };
+      for (const [startK, edges] of out.entries()) {
+        for (const first of edges) {
+          if (first.used) continue;
+          const loop = [];
+          let curK = startK, curE = first, guard = 0;
+          while (curE && !curE.used && guard++ < 40000) {
+            curE.used = true;
+            const pt = vPos.get(curK); if (pt) loop.push(pt);
+            curK = curE.to;
+            if (curK === startK) break;
+            const cands = (out.get(curK) || []).filter(e => !e.used);
+            if (!cands.length) break;
+            if (cands.length === 1) { curE = cands[0]; continue; }
+            // La un colț diagonal, virăm cât mai strâns la dreapta pentru a păstra bucle simple.
+            const pref = [(curE.dir + 1) % 4, curE.dir, (curE.dir + 3) % 4, (curE.dir + 2) % 4];
+            curE = pref.map(d => cands.find(e => e.dir === d)).find(Boolean) || cands[0];
+          }
+          if (loop.length >= 3) {
+            loop.push(loop[0]);
+            if (area2(loop) < 0) holes.push(loop);
+            else islands.push({type: 'Feature', geometry: {type: 'Polygon', coordinates: [loop]}, properties: {kind: 'island'}});
+          }
+        }
+      }
+      const feats = [{type: 'Feature', geometry: {type: 'Polygon', coordinates: [world, ...holes]}, properties: {kind: 'fog'}}];
+      feats.push(...islands);
+      return fc(feats);
+    },
+    /** Cea mai satisfăcătoare celulă vecină necucerită: aproape de tine și cu cât mai mulți vecini deja cuceriți. */
+    nextTarget(cells, me) {
+      const list = cells?.features || [];
+      if (!list.length) return null;
+      const occ = new Map();
+      let sumLat = 0, sumLng = 0, n = 0;
+      for (const f of list) {
+        const m = /^(-?\d+)_(-?\d+)$/.exec(f.properties?.id || '');
+        if (!m) continue;
+        const x = Number(m[1]), y = Number(m[2]), ring = f.geometry?.coordinates?.[0];
+        if (!ring || ring.length < 4) continue;
+        let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+        for (const [lng, lat] of ring) { minLng = Math.min(minLng, lng); maxLng = Math.max(maxLng, lng); minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat); }
+        occ.set(x + '_' + y, {x, y, minLng, minLat, maxLng, maxLat, w: maxLng - minLng, hh: maxLat - minLat});
+        sumLng += (minLng + maxLng) / 2; sumLat += (minLat + maxLat) / 2; n++;
+      }
+      if (!occ.size) return null;
+      const origin = me && isNum(me.lat) && isNum(me.lng) ? [me.lng, me.lat] : [sumLng / n, sumLat / n];
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      const cands = new Map();
+      for (const c of occ.values()) {
+        for (const [dx, dy] of dirs) {
+          const nx = c.x + dx, ny = c.y + dy, k = nx + '_' + ny;
+          if (occ.has(k)) continue;
+          const prev = cands.get(k);
+          if (prev) { prev.adj++; continue; }
+          const minLng = c.minLng + dx * c.w, maxLng = c.maxLng + dx * c.w;
+          const minLat = c.minLat + dy * c.hh, maxLat = c.maxLat + dy * c.hh;
+          const lng = (minLng + maxLng) / 2, lat = (minLat + maxLat) / 2;
+          const distM = distanceM(origin, [lng, lat]);
+          cands.set(k, {id: k, x: nx, y: ny, lat, lng, distM, adj: 1,
+            polygon: {type: 'Feature', geometry: {type: 'Polygon', coordinates: [[[minLng, minLat], [maxLng, minLat], [maxLng, maxLat], [minLng, maxLat], [minLng, minLat]]]}, properties: {id: k}}});
+        }
+      }
+      let best = null, bestScore = Infinity;
+      for (const cand of cands.values()) {
+        const score = cand.distM - cand.adj * 140;
+        if (score < bestScore) { bestScore = score; best = cand; }
+      }
+      if (!best) return null;
+      const dLat = best.lat - origin[1], dLng = (best.lng - origin[0]) * Math.cos(origin[1] * Math.PI / 180);
+      const deg = ((Math.atan2(dLng, dLat) * 180 / Math.PI) + 360) % 360;
+      const compass = ['N', 'NE', 'E', 'SE', 'S', 'SV', 'V', 'NV'][Math.round(deg / 45) % 8];
+      return {id: best.id, lat: best.lat, lng: best.lng, distM: Math.round(best.distM), dir: compass, adj: best.adj, polygon: best.polygon};
+    },
     heat(cells) {
       return fc(cells.features.map(f => {
         const ring = f.geometry.coordinates[0];
@@ -282,11 +388,11 @@
   }
 
   // ───────────────────────── Harta ─────────────────────────
-  const SRC = ['forja-heat', 'forja-cells', 'forja-cells-edge', 'forja-streets', 'forja-day', 'forja-go', 'forja-trail', 'forja-focus', 'forja-accuracy', 'forja-places', 'forja-rec', 'forja-stops', 'forja-devices', 'forja-friends', 'forja-me', 'forja-pin'];
-  const TOGGLES = {heat: ['forja-heat'], territories: ['forja-cells-fill', 'forja-cells-line'], streets: ['forja-streets-casing', 'forja-streets'], places: ['forja-halos', 'forja-places', 'forja-places-label', 'forja-rec', 'forja-rec-label'], friends: ['forja-friends', 'forja-friends-label'],
+  const SRC = ['forja-heat', 'forja-cells', 'forja-fog', 'forja-cells-edge', 'forja-quest', 'forja-streets', 'forja-day', 'forja-go', 'forja-trail', 'forja-focus', 'forja-fly', 'forja-accuracy', 'forja-places', 'forja-rec', 'forja-stops', 'forja-devices', 'forja-friends', 'forja-me', 'forja-pin'];
+  const TOGGLES = {heat: ['forja-heat'], territories: ['forja-cells-fill', 'forja-cells-line'], fog: ['forja-fog-fill'], quest: ['forja-quest-fill', 'forja-quest-line'], streets: ['forja-streets-casing', 'forja-streets'], places: ['forja-halos', 'forja-places', 'forja-places-label', 'forja-rec', 'forja-rec-label'], friends: ['forja-friends', 'forja-friends-label'],
     day: ['forja-day-line', 'forja-stops', 'forja-stops-label']};
   const DAY_LAYERS = ['forja-day-line', 'forja-stops', 'forja-stops-label', 'forja-go-line'];
-  const GASIRE_HIDDEN = ['forja-heat', 'forja-cells-fill', 'forja-cells-line', 'forja-streets-casing', 'forja-streets', 'forja-halos', 'forja-places', 'forja-places-label', 'forja-rec', 'forja-rec-label', 'forja-friends', 'forja-friends-label', 'forja-focus-glow', 'forja-focus', ...DAY_LAYERS];
+  const GASIRE_HIDDEN = ['forja-heat', 'forja-cells-fill', 'forja-fog-fill', 'forja-cells-line', 'forja-quest-fill', 'forja-quest-line', 'forja-streets-casing', 'forja-streets', 'forja-halos', 'forja-places', 'forja-places-label', 'forja-rec', 'forja-rec-label', 'forja-friends', 'forja-friends-label', 'forja-focus-glow', 'forja-focus', 'forja-fly-glow', 'forja-fly-dot', ...DAY_LAYERS];
   const TRAIL_LAYERS = ['forja-trail-line'];
   const PICKABLE = ['forja-places', 'forja-rec', 'forja-friends', 'forja-devices', 'forja-me', 'forja-stops'];
   const HALO_PX_Z13 = 100 / (78271.517 * Math.cos(45 * Math.PI / 180) / 2 ** 13);
@@ -298,9 +404,9 @@
     if (!supported(gl)) throw Error('Harta nu este disponibilă în acest browser.');
     const reduced = opts.reduced !== undefined ? !!opts.reduced : (() => { try { return root.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
     const map = new gl.Map({container, style: opts.style || STYLE_URL, center: [25.0, 45.9], zoom: 5.6, maxPitch: 70, attributionControl: {compact: true}, fadeDuration: reduced ? 0 : 300, dragRotate: true, touchPitch: true});
-    const state = {ready: false, failed: false, theme: opts.theme || 'night', mode: 'teren', threeD: false, layers: {heat: true, territories: true, streets: true, places: true, friends: true, day: true},
-      raw: {}, fc: {}, images: new Map(), me: null, pulse: null, destroyed: false};
-    const api = {map, get ready() { return state.ready; }, get threeD() { return state.threeD; }, get mode() { return state.mode; }};
+    const state = {ready: false, failed: false, theme: opts.theme || 'night', mode: 'teren', threeD: false, layers: {heat: true, territories: true, fog: false, quest: true, streets: true, places: true, friends: true, day: true},
+      raw: {}, fc: {}, images: new Map(), me: null, pulse: null, fly: null, destroyed: false};
+    const api = {map, get ready() { return state.ready; }, get threeD() { return state.threeD; }, get fog() { return !!state.layers.fog; }, get flying() { return !!state.fly; }, get mode() { return state.mode; }};
     const duration = ms => reduced ? 0 : ms;
     let timeout = setTimeout(() => { if (!state.ready) fail(Error('Harta nu a răspuns la timp.'), false); }, opts.timeoutMs || 20000);
 
@@ -342,7 +448,10 @@
         ground({id: 'forja-cells-fill', type: 'fill', source: 'forja-cells', minzoom: 10.5, paint: {
           'fill-color': ['match', ['get', 'mode'], 'run', C.green, 'ride', C.teal, C.olive], 'fill-antialias': false,
           'fill-opacity': ['interpolate', ['linear'], ['zoom'], 10.5, 0, 12.2, 0.4]}});
+        ground({id: 'forja-fog-fill', type: 'fill', source: 'forja-fog', paint: {'fill-color': '#06070A', 'fill-opacity': 0.74, 'fill-antialias': false}});
         ground({id: 'forja-cells-line', type: 'line', source: 'forja-cells-edge', minzoom: 11, paint: {'line-color': C.olive2, 'line-width': 1, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 11, 0, 12.5, 0.6]}});
+        ground({id: 'forja-quest-fill', type: 'fill', source: 'forja-quest', paint: {'fill-color': C.amber, 'fill-opacity': 0.22}});
+        ground({id: 'forja-quest-line', type: 'line', source: 'forja-quest', paint: {'line-color': C.amber, 'line-width': 2.5, 'line-dasharray': [2, 1.4], 'line-opacity': 0.95}});
         const width = base => ['interpolate', ['linear'], ['zoom'], 12, base * 0.45, 16, base, 20, base * 1.8];
         ground({id: 'forja-streets-casing', type: 'line', source: 'forja-streets', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': '#1A1A1E', 'line-opacity': 0.5, 'line-width': width(7)}});
         ground({id: 'forja-streets', type: 'line', source: 'forja-streets', layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-color': C.amber, 'line-width': width(5), 'line-opacity': 0.92}});
@@ -367,6 +476,8 @@
         symbol('forja-devices', 'forja-devices');
         symbol('forja-friends', 'forja-friends'); label('forja-friends-label', 'forja-friends', 0);
         symbol('forja-me', 'forja-me'); label('forja-me-label', 'forja-me', 0);
+        top({id: 'forja-fly-glow', type: 'circle', source: 'forja-fly', paint: {'circle-radius': 18, 'circle-color': C.amber, 'circle-opacity': 0.32, 'circle-pitch-alignment': 'map'}});
+        top({id: 'forja-fly-dot', type: 'circle', source: 'forja-fly', paint: {'circle-radius': 7, 'circle-color': '#FFE39A', 'circle-stroke-color': C.ink, 'circle-stroke-width': 2.5, 'circle-pitch-alignment': 'map'}});
         symbol('forja-pin', 'forja-pin');
         if (!state.picking) for (const id of PICKABLE) {
           state.picking = true;
@@ -396,7 +507,8 @@
 
     function build(kind) {
       const r = state.raw;
-      if (kind === 'cells') { const cells = geo.cells(r.cells); state.fc.cells = cells; return {'forja-cells': cells, 'forja-cells-edge': geo.edges(cells), 'forja-heat': geo.heat(cells)}; }
+      if (kind === 'cells') { const cells = geo.cells(r.cells); state.fc.cells = cells; return {'forja-cells': cells, 'forja-cells-edge': geo.edges(cells), 'forja-fog': geo.fog(cells), 'forja-heat': geo.heat(cells)}; }
+      if (kind === 'quest') { return {'forja-quest': r.quest?.polygon ? fc([r.quest.polygon]) : EMPTY}; }
       if (kind === 'routes') { const streets = geo.streets(r.routes); state.fc.streets = streets; return {'forja-streets': streets}; }
       if (kind === 'focusRoute') return {'forja-focus': r.focusRoute ? geo.streets([r.focusRoute]) : EMPTY};
       if (kind === 'day') {
@@ -465,7 +577,7 @@
     }
     function render(kinds) {
       if (!state.ready) return;
-      const order = ['me', 'cells', 'routes', 'day', 'go', 'focusRoute', 'places', 'recommended', 'friends', 'devices', 'pin'];
+      const order = ['me', 'cells', 'quest', 'routes', 'day', 'go', 'focusRoute', 'places', 'recommended', 'friends', 'devices', 'pin'];
       const wanted = new Set(kinds.map(k => k === 'family' ? 'friends' : k === 'selected' ? ['places', 'recommended', 'friends'] : k).flat());
       if (wanted.has('me')) wanted.add('friends');
       for (const kind of order) {
@@ -523,6 +635,84 @@
       },
       setMode(mode) { state.mode = mode === 'gasire' ? 'gasire' : 'teren'; applyVisibility(); },
       setLayers(layers) { Object.assign(state.layers, layers || {}); applyVisibility(); return {...state.layers}; },
+      setFog(on) {
+        state.layers.fog = !!on;
+        applyVisibility();
+        if (state.ready) {
+          try {
+            map.setPaintProperty('forja-cells-line', 'line-color', state.layers.fog ? C.amber : C.olive2);
+            map.setPaintProperty('forja-cells-line', 'line-width', state.layers.fog ? 2 : 1);
+          } catch { /* strat lipsă */ }
+        }
+        return state.layers.fog;
+      },
+      stopFly() {
+        if (state.fly) {
+          if (state.fly.raf && root.cancelAnimationFrame) root.cancelAnimationFrame(state.fly.raf);
+          const done = state.fly.onStop;
+          state.fly = null;
+          try { map.getSource('forja-fly')?.setData(EMPTY); } catch { /* oprită */ }
+          try { done && done(); } catch { /* callback */ }
+        }
+      },
+      /** Zbor 3D cinematografic de-a lungul unei polilinii: înclină harta, trasează ruta progresiv și mișcă beacon-ul. */
+      flyRoute(polyline, opts = {}) {
+        api.stopFly();
+        if (!state.ready) return false;
+        const pts = geo.parsePolyline(polyline).map(([lat, lng]) => [lng, lat]);
+        if (pts.length < 2) return false;
+        const cum = [0];
+        for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distanceM(pts[i - 1], pts[i]));
+        const totalM = cum.at(-1) || 1;
+        const durMs = Math.max(4500, Math.min(12000, opts.durationMs || 7000));
+        state.threeD = true; setBuildings();
+        const heading = (a, b) => ((Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI) + 360) % 360;
+        if (reduced || typeof root.requestAnimationFrame !== 'function') {
+          try {
+            map.getSource('forja-focus')?.setData(fc([{type: 'Feature', geometry: {type: 'LineString', coordinates: pts}, properties: {}}]));
+            map.getSource('forja-fly')?.setData(fc([{type: 'Feature', geometry: {type: 'Point', coordinates: pts.at(-1)}, properties: {}}]));
+          } catch { /* fără sursă */ }
+          fitTo(pts, 16, opts.padding || 72);
+          opts.onProgress?.({pct: 1, km: totalM / 1000, totalKm: totalM / 1000});
+          opts.onDone?.();
+          return true;
+        }
+        const job = {raf: 0, t0: 0, onStop: opts.onStop};
+        state.fly = job;
+        const sample = targetM => {
+          let i = 1;
+          while (i < cum.length - 1 && cum[i] < targetM) i++;
+          const seg = Math.max(1e-6, cum[i] - cum[i - 1]);
+          const f = Math.max(0, Math.min(1, (targetM - cum[i - 1]) / seg));
+          const p = [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f];
+          return {idx: i, pt: p, bearing: heading(pts[i - 1], pts[i])};
+        };
+        let smoothBearing = heading(pts[0], pts[1]);
+        const step = ts => {
+          if (state.destroyed || state.fly !== job) return;
+          if (!job.t0) job.t0 = ts;
+          const pct = Math.min(1, (ts - job.t0) / durMs);
+          const curM = pct * totalM;
+          const {idx, pt, bearing} = sample(curM);
+          let diff = ((bearing - smoothBearing + 540) % 360) - 180;
+          smoothBearing = (smoothBearing + diff * 0.08 + 360) % 360;
+          const partial = [...pts.slice(0, idx), pt];
+          try {
+            map.getSource('forja-focus')?.setData(fc([{type: 'Feature', geometry: {type: 'LineString', coordinates: partial}, properties: {}}]));
+            map.getSource('forja-fly')?.setData(fc([{type: 'Feature', geometry: {type: 'Point', coordinates: pt}, properties: {}}]));
+            map.jumpTo({center: pt, zoom: 16.2, pitch: 58, bearing: smoothBearing, ...(opts.padding ? {padding: opts.padding} : {})});
+          } catch { /* mapă oprită */ }
+          opts.onProgress?.({pct, km: curM / 1000, totalKm: totalM / 1000});
+          if (pct < 1) { job.raf = root.requestAnimationFrame(step); }
+          else {
+            state.fly = null;
+            fitTo(pts, 16, opts.padding || 72);
+            opts.onDone?.();
+          }
+        };
+        job.raf = root.requestAnimationFrame(step);
+        return true;
+      },
       get layers() { return {...state.layers}; },
       setTheme(theme) { state.theme = theme === 'day' ? 'day' : 'night'; if (state.ready) { applyPalette(map, state.theme); setBuildings(); } return state.theme; },
       get theme() { return state.theme; },
@@ -549,7 +739,7 @@
       focus(point, zoom = 16, padding) { if (!state.ready || !point) return false; const c = pointOf(point.lat, isNum(point.lng) ? point.lng : point.lon); if (!c) return false; map.easeTo({center: c, zoom: Math.max(map.getZoom(), zoom), duration: duration(700), ...(padding ? {padding} : {})}); return true; },
       fitLine(polyline, padding = 72) { if (!state.ready) return false; const pts = geo.parsePolyline(polyline).map(([lat, lng]) => [lng, lat]); return pts.length ? fitTo(pts, 16, padding) : false; },
       resize() { try { map.resize(); } catch { /* container ascuns */ } },
-      destroy() { state.destroyed = true; clearTimeout(timeout); if (state.pulse && root.cancelAnimationFrame) root.cancelAnimationFrame(state.pulse); try { map.remove(); } catch { /* deja eliminată */ } }
+      destroy() { api.stopFly(); state.destroyed = true; clearTimeout(timeout); if (state.pulse && root.cancelAnimationFrame) root.cancelAnimationFrame(state.pulse); try { map.remove(); } catch { /* deja eliminată */ } }
     });
     return api;
   }

@@ -1,0 +1,573 @@
+// FORJA Viu — motor tactic de telemetrie, progresie, embleme metalice, teme de accent și sunete WebAudio.
+//  · Sfx: efecte sonore discrete sintetizate prin WebAudio (fără fișiere externe, comutator pornit/oprit);
+//  · Sparks: scântei fine de jar la confirmări și lovituri critice (respectă prefers-reduced-motion);
+//  · Viu: Indice de pregătire (Readiness 0–100), XP din date reale + Arena, 10 grade, serie, 3 Ordine de zi,
+//    6 embleme metalice vectoriale, 4 teme de accent, Cartea de Onoare, hartă de ritm pe 12 săptămâni și Card PNG.
+const VIU_LOCAL_PREFIX = 'forja.viu.v1.';
+
+// ───────────────────────── Sunete WebAudio (tactile, discrete) ─────────────────────────
+const Sfx = {
+  ctx: null,
+  on() { return Viu.state.sfx !== false && !reducedMotion(); },
+  ensure() {
+    if (!Sfx.on()) return null;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!Sfx.ctx) Sfx.ctx = new AC();
+      if (Sfx.ctx.state === 'suspended') Sfx.ctx.resume().catch(() => {});
+      return Sfx.ctx;
+    } catch { return null; }
+  },
+  tone(freq, endFreq, dur, type = 'triangle', gain = 0.055, delay = 0) {
+    const c = Sfx.ensure(); if (!c) return;
+    try {
+      const t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, t);
+      if (endFreq && endFreq !== freq) o.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(c.destination);
+      o.start(t); o.stop(t + dur + 0.02);
+    } catch { /* fără audio */ }
+  },
+  tap() { Sfx.tone(360, 180, 0.038, 'triangle', 0.04); },
+  stamp() { Sfx.tone(135, 48, 0.13, 'triangle', 0.11); Sfx.tone(480, 720, 0.1, 'sine', 0.045, 0.045); },
+  spark() { Sfx.tone(440, 587, 0.1, 'sine', 0.05, 0); Sfx.tone(587, 880, 0.15, 'triangle', 0.05, 0.06); },
+  anvil(q) {
+    if (q === 'perfect') { Sfx.tone(180, 58, 0.14, 'triangle', 0.12); Sfx.tone(980, 1480, 0.28, 'triangle', 0.08, 0.01); Sfx.tone(1480, 1960, 0.32, 'sine', 0.045, 0.02); }
+    else if (q === 'good') { Sfx.tone(160, 72, 0.11, 'triangle', 0.09); Sfx.tone(620, 480, 0.16, 'triangle', 0.06, 0.01); }
+    else { Sfx.tone(130, 54, 0.18, 'sawtooth', 0.055); }
+  },
+  shield() { Sfx.tone(260, 620, 0.09, 'sine', 0.055); Sfx.tone(620, 1120, 0.07, 'triangle', 0.035, 0.02); },
+  emp() { Sfx.tone(190, 48, 0.35, 'sawtooth', 0.07); Sfx.tone(520, 140, 0.32, 'sine', 0.06, 0.03); },
+  beep(hi = false) { Sfx.tone(hi ? 1040 : 520, hi ? 1040 : 520, hi ? 0.16 : 0.07, 'sine', hi ? 0.075 : 0.05); }
+};
+
+// ───────────────────────── Scântei fine ─────────────────────────
+const Sparks = {
+  burst(x, y, color = '#F3B952', count = 12) {
+    if (reducedMotion() || typeof document === 'undefined') return;
+    const host = document.body; if (!host) return;
+    const cx = Number.isFinite(x) ? x : window.innerWidth / 2;
+    const cy = Number.isFinite(y) ? y : window.innerHeight / 3;
+    const box = h('div', {class: 'spark-layer', 'aria-hidden': 'true'});
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const dist = 26 + Math.random() * 48;
+      const dx = Math.cos(a) * dist, dy = Math.sin(a) * dist - 10;
+      const size = 2.5 + Math.random() * 3;
+      box.append(h('i', {class: 'spark-dot', style: {
+        left: cx + 'px', top: cy + 'px', width: size + 'px', height: size + 'px',
+        background: i % 3 === 0 ? '#FFE39A' : color,
+        '--dx': dx.toFixed(1) + 'px', '--dy': dy.toFixed(1) + 'px'
+      }}));
+    }
+    host.append(box);
+    setTimeout(() => box.remove(), 660);
+  }
+};
+
+// ───────────────────────── Cataloage: grade, embleme metalice, teme, insigne ─────────────────────────
+const VIU_RANKS = [
+  {lvl: 1, min: 0, name: 'Recrut'},
+  {lvl: 2, min: 250, name: 'Cercetaș'},
+  {lvl: 3, min: 600, name: 'Avangardă'},
+  {lvl: 4, min: 1100, name: 'Călăuză'},
+  {lvl: 5, min: 1800, name: 'Operator'},
+  {lvl: 6, min: 2800, name: 'Străjer'},
+  {lvl: 7, min: 4200, name: 'Fierar'},
+  {lvl: 8, min: 6000, name: 'Vârf de Lance'},
+  {lvl: 9, min: 8500, name: 'Comandant'},
+  {lvl: 10, min: 12000, name: 'Maestru FORJA'}
+];
+const VIU_EMBLEMS = [
+  {id: 'helmet', name: 'Scut FORJA', rule: 'Insignă de bază', unlock: () => true},
+  {id: 'scout', name: 'Busolă Recon', rule: 'Nivel 2 sau 10 zone pe hartă', unlock: (m, info) => info.level >= 2 || m.cells >= 10},
+  {id: 'shades', name: 'Vizor Tactic', rule: 'Nivel 3 sau 400 pct în Arena', unlock: (m, info, st) => info.level >= 3 || (st.scores.forge || 0) >= 400 || (st.scores.forest || 0) >= 400},
+  {id: 'headband', name: 'Vârf de Lance', rule: 'Tură, antrenament sau Nivel 4', unlock: (m, info) => info.level >= 4 || m.weekKm > 0 || m.moveMin > 0 || m.acts > 0},
+  {id: 'halo', name: 'Radar Nocturn', rule: 'Somn ≥ 80 sau test Reflex', unlock: (m, _i, st) => (m.sleepScore || 0) >= 80 || (st.scores.breath || 0) >= 1},
+  {id: 'crown', name: 'Apex Damasc', rule: 'Nivel 6 sau 900 pct în Forjă', unlock: (_m, info, st) => info.level >= 6 || (st.scores.forge || 0) >= 900}
+];
+const VIU_THEMES = [
+  {id: 'ember', name: 'Oțel și Jar', color: '#F3B952', dim: 'rgba(243,185,82,.16)', rule: 'Implicit', unlock: () => true},
+  {id: 'emerald', name: 'Tactic Emerald', color: '#2FBE71', dim: 'rgba(47,190,113,.16)', rule: 'Focus activ sau 300 pct Interceptor', unlock: (m, _i, st) => m.trees >= 1 || (st.scores.forest || 0) >= 300},
+  {id: 'night', name: 'Cobalt Nocturn', color: '#7FB2F0', dim: 'rgba(127,178,240,.16)', rule: 'Noapte consemnată sau Reflex', unlock: (m, _i, st) => m.sleepScore > 0 || (st.scores.breath || 0) >= 1},
+  {id: 'solar', name: 'Carbon și Titan', color: '#FF6B57', dim: 'rgba(255,107,87,.16)', rule: 'Nivel 5 sau serie 5 zile', unlock: (_m, info) => info.level >= 5 || info.streak >= 5}
+];
+const VIU_BADGES = [
+  {id: 'spark', name: 'Activ pe Front', desc: 'Prima zi activă în panoul FORJA', icon: 'flame', done: (_m, _i, st) => (st.checkins || []).length >= 1},
+  {id: 'wolf', name: 'Kilometri Reali', desc: 'Tură GPS sau antrenament consemnat', icon: 'run', done: m => m.acts > 0 || m.moveMin > 0 || m.weekKm > 0},
+  {id: 'conqueror', name: 'Cuceritor Sector', desc: 'Cel puțin 25 de zone pe hartă', icon: 'teren', done: m => m.cells >= 25},
+  {id: 'iron_sleep', name: 'Recuperare 80+', desc: 'Noapte cu scor cel puțin 80', icon: 'somn', done: m => (m.sleepScore || 0) >= 80},
+  {id: 'keeper', name: 'Perimetru Curat', desc: '3 copaci Focus sau 500 pct Interceptor', icon: 'paza', done: (m, _i, st) => m.trees >= 3 || (st.scores.forest || 0) >= 500},
+  {id: 'smith', name: 'Oțel Damasc', desc: 'Scor de 600+ în Forja de Oțel', icon: 'spark', done: (_m, _i, st) => (st.scores.forge || 0) >= 600},
+  {id: 'compass', name: 'Precizie Recon', desc: 'Scor de 3 000+ în Radar Recon', icon: 'target', done: (_m, _i, st) => (st.scores.geo || 0) >= 3000},
+  {id: 'squad', name: 'Unitate', desc: 'Cel puțin 2 camarazi în FORJA', icon: 'camarazi', done: m => m.friends >= 2}
+];
+
+let emblemSerial = 0;
+/** Emblemă metalică geometrică SVG (hexagonală, curată, cu relief de oțel și accentul temei). */
+function tacticalEmblem(id = 'helmet', size = 48, themeKey = null) {
+  const th = VIU_THEMES.find(x => x.id === (themeKey || Viu.state.aura)) || VIU_THEMES[0];
+  const gid = 'em' + (++emblemSerial), ac = th.color;
+  let glyph;
+  if (id === 'scout') {
+    glyph = s('g', {fill: 'none', stroke: ac, 'stroke-width': 2.8, 'stroke-linecap': 'round'},
+      s('circle', {cx: 50, cy: 50, r: 22}),
+      s('path', {d: 'M50 20v10M50 70v10M20 50h10M70 50h10'}),
+      s('polygon', {points: '50,31 56,50 50,69 44,50', fill: ac, stroke: 'none'}));
+  } else if (id === 'shades') {
+    glyph = s('g', {fill: 'none', stroke: ac, 'stroke-width': 2.8, 'stroke-linejoin': 'round'},
+      s('polygon', {points: '22,42 50,34 78,42 70,58 50,53 30,58', fill: 'rgba(255,255,255,.06)'}),
+      s('path', {d: 'M50 24v46M30 50h40', opacity: 0.65}),
+      s('circle', {cx: 50, cy: 48, r: 4, fill: ac, stroke: 'none'}));
+  } else if (id === 'headband') {
+    glyph = s('g', {fill: 'none', stroke: ac, 'stroke-width': 4.2, 'stroke-linecap': 'square', 'stroke-linejoin': 'miter'},
+      s('path', {d: 'M28 58 L50 36 L72 58'}),
+      s('path', {d: 'M28 43 L50 21 L72 43', opacity: 0.65}),
+      s('path', {d: 'M36 70 H64', 'stroke-width': 3}));
+  } else if (id === 'halo') {
+    glyph = s('g', {fill: 'none', stroke: ac, 'stroke-width': 2.6, 'stroke-linecap': 'round'},
+      s('circle', {cx: 50, cy: 50, r: 24, 'stroke-dasharray': '10 6'}),
+      s('circle', {cx: 50, cy: 50, r: 13}),
+      s('path', {d: 'M50 50 L68 32', 'stroke-width': 3}),
+      s('circle', {cx: 50, cy: 50, r: 3.5, fill: ac, stroke: 'none'}));
+  } else if (id === 'crown') {
+    glyph = s('g', null,
+      s('polygon', {points: '24,66 22,38 38,50 50,26 62,50 78,38 76,66', fill: ac, opacity: 0.9}),
+      s('rect', {x: 24, y: 70, width: 52, height: 5, rx: 1, fill: '#E4E2DC'}),
+      s('polygon', {points: '50,42 54,54 50,60 46,54', fill: '#0A0A0B'}));
+  } else {
+    // Scut FORJA (implicit)
+    glyph = s('g', null,
+      s('path', {d: 'M50 24 L72 34 V52 C72 65 62 73 50 78 C38 73 28 65 28 52 V34 Z', fill: 'rgba(255,255,255,.05)', stroke: ac, 'stroke-width': 3}),
+      s('path', {d: 'M39 51 L50 40 L61 51 M39 61 L50 50 L61 61', fill: 'none', stroke: ac, 'stroke-width': 3.5, 'stroke-linecap': 'square'}));
+  }
+  return s('svg', {class: 'emblem-svg', width: size, height: size, viewBox: '0 0 100 100', 'aria-hidden': 'true'},
+    s('defs', null,
+      s('linearGradient', {id: gid + '-bg', x1: 0, y1: 0, x2: 1, y2: 1},
+        s('stop', {offset: 0, 'stop-color': '#23252B'}), s('stop', {offset: 1, 'stop-color': '#101114'})),
+      s('linearGradient', {id: gid + '-rim', x1: 0, y1: 0, x2: 1, y2: 1},
+        s('stop', {offset: 0, 'stop-color': ac}), s('stop', {offset: 0.5, 'stop-color': '#4A4E58'}), s('stop', {offset: 1, 'stop-color': ac}))),
+    s('polygon', {points: '50,4 90,27 90,73 50,96 10,73 10,27', fill: `url(#${gid}-bg)`, stroke: `url(#${gid}-rim)`, 'stroke-width': 3.5}),
+    s('polygon', {points: '50,11 83,30 83,70 50,89 17,70 17,30', fill: 'none', stroke: 'rgba(255,255,255,.08)', 'stroke-width': 1}),
+    glyph);
+}
+
+function defaultViuLocal() {
+  return {v: 1, bonusXp: 0, hat: 'helmet', aura: 'ember', sfx: true, fog: false, shields: 0, claims: {}, unlocked: ['helmet', 'ember'], scores: {forge: 0, geo: 0, forest: 0, breath: 0}, daily: {}, checkins: [], updatedAt: 0};
+}
+
+// ───────────────────────── Motorul Viu ─────────────────────────
+const Viu = {
+  state: defaultViuLocal(),
+  saveTimer: null,
+  synced: false,
+  dayScores: new Map(),
+  storageKey() { return VIU_LOCAL_PREFIX + (Auth.session?.uid || 'anon'); },
+  applyTheme() {
+    if (typeof document !== 'undefined' && document.body) document.body.dataset.accent = Viu.state.aura || 'ember';
+  },
+  init() {
+    Viu.state = Viu.readLocal();
+    Viu.applyTheme();
+    Viu.markCheckin();
+    Viu.renderHud();
+    Viu.sync();
+  },
+  readLocal() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(Viu.storageKey()) || 'null');
+      if (raw && typeof raw === 'object') return {...defaultViuLocal(), ...raw, scores: {...defaultViuLocal().scores, ...(raw.scores || {})}, claims: {...(raw.claims || {})}, daily: {...(raw.daily || {})}, unlocked: Array.isArray(raw.unlocked) ? raw.unlocked : ['helmet', 'ember'], checkins: Array.isArray(raw.checkins) ? raw.checkins : []};
+    } catch { /* navigare privată */ }
+    return defaultViuLocal();
+  },
+  writeLocal() {
+    try { localStorage.setItem(Viu.storageKey(), JSON.stringify(Viu.state)); } catch { /* fără storage */ }
+  },
+  save(immediate = false) {
+    Viu.state.updatedAt = Date.now();
+    Viu.applyTheme();
+    Viu.writeLocal();
+    Viu.renderHud();
+    clearTimeout(Viu.saveTimer);
+    if (!Auth.session) return;
+    const push = () => { api('/v2/viu/state', {method: 'PUT', body: Viu.state}).catch(() => {}); };
+    if (immediate) push(); else Viu.saveTimer = setTimeout(push, 700);
+  },
+  async sync() {
+    if (!Auth.session || Viu.synced) return;
+    Viu.synced = true;
+    try {
+      const remote = await api('/v2/viu/state');
+      if (!remote || typeof remote !== 'object') return;
+      const loc = Viu.state;
+      const merged = {
+        ...defaultViuLocal(),
+        ...(remote.updatedAt >= loc.updatedAt ? remote : loc),
+        bonusXp: Math.max(loc.bonusXp || 0, remote.bonusXp || 0),
+        shields: Math.max(loc.shields || 0, remote.shields || 0),
+        claims: {...(remote.claims || {}), ...(loc.claims || {})},
+        daily: {...(remote.daily || {}), ...(loc.daily || {})},
+        unlocked: [...new Set([...(remote.unlocked || []), ...(loc.unlocked || []), 'helmet', 'ember'])],
+        checkins: [...new Set([...(remote.checkins || []), ...(loc.checkins || [])])].sort().slice(-120),
+        scores: {
+          forge: Math.max(loc.scores.forge || 0, remote.scores?.forge || 0),
+          geo: Math.max(loc.scores.geo || 0, remote.scores?.geo || 0),
+          forest: Math.max(loc.scores.forest || 0, remote.scores?.forest || 0),
+          breath: Math.max(loc.scores.breath || 0, remote.scores?.breath || 0)
+        }
+      };
+      Viu.state = merged;
+      Viu.applyTheme();
+      Viu.markCheckin(false);
+      Viu.writeLocal();
+      Viu.renderHud();
+      if (Site.current === 'azi' && Azi.data) Azi.render(Azi.data);
+    } catch { /* offline sau neautentificat */ }
+  },
+  markCheckin(doSave = true) {
+    const today = fmt.keyOf(Date.now());
+    if (!Viu.state.checkins.includes(today)) {
+      Viu.state.checkins.push(today);
+      Viu.state.checkins = [...new Set(Viu.state.checkins)].sort().slice(-120);
+      if (doSave) Viu.save();
+    }
+  },
+  metrics() {
+    const a = Azi.data || {}, t = a.today || {}, n = a.night || null;
+    const links = new Map((a.links || []).map(l => [l.key, l]));
+    const cells = Explore.data?.cells?.features?.length ?? (num(Circle.data?.me?.exploreCells) ?? (num(links.get('teren')?.count) ?? 0));
+    const places = Explore.data?.places?.length ?? (num(Circle.data?.me?.placesCount) ?? 0);
+    const friends = Circle.data?.friends?.length ?? (num(links.get('camarazi')?.count) ?? 0);
+    const marsActs = Mars.data?.activities || [], marsWorks = Mars.data?.workouts || [];
+    const acts = marsActs.length + marsWorks.length || (num(links.get('mars')?.count) ?? 0);
+    const weekKm = num(Mars.data?.week?.km) ?? (num(Circle.data?.me?.weekKm) ?? (num(t.km) ?? 0));
+    const concDays = Concentrare.data?.days || [];
+    const trees = concDays.reduce((s, d) => s + (d.grown || 0), 0);
+    const focusMin = concDays.reduce((s, d) => s + (d.focusMin || 0), 0);
+    const detoxDays = Concentrare.data?.detox?.streakStart ? Math.max(0, Math.floor((Date.now() - Concentrare.data.detox.streakStart) / DAY)) : 0;
+    const nights = Somn.data?.nights || [];
+    const goodNights = nights.filter(x => (x.score || 0) >= 75).length || ((n?.score || 0) >= 75 ? 1 : 0);
+    const sleepScore = n?.score ?? nights[0]?.score ?? 0;
+    const onPosts = (a.links || []).filter(l => l.state === 'on').length;
+    return {
+      cells, places, friends, acts, weekKm,
+      moveMin: t.moveMin || 0, kmToday: t.km || 0, workoutsToday: t.workouts || 0,
+      kcal: t.kcal || 0, kcalTarget: num(t.kcalTarget) || 0, meals: t.meals || 0,
+      sleepScore, sleepMin: n?.minutes || 0, goodNights,
+      trees, focusMin, detoxDays, onPosts
+    };
+  },
+  ingestDays() {
+    const add = (key, pts, note) => {
+      if (!key) return;
+      const cur = Viu.dayScores.get(key) || {pts: 0, notes: []};
+      cur.pts += pts;
+      if (note && !cur.notes.includes(note)) cur.notes.push(note);
+      Viu.dayScores.set(key, cur);
+    };
+    Viu.dayScores.clear();
+    const today = fmt.keyOf(Date.now());
+    const a = Azi.data;
+    if (a?.today) {
+      const t = a.today;
+      if (t.moveMin > 0) add(today, 2, fmt.int(t.moveMin) + ' min mișcare');
+      if (t.meals > 0) add(today, 1, plural(t.meals, 'masă', 'mese'));
+      if (a.night?.score) add(today, a.night.score >= 75 ? 2 : 1, 'somn ' + fmt.int(a.night.score));
+    }
+    for (const act of Mars.data?.activities || []) if (act.startAt) add(fmt.keyOf(act.startAt), 2, fmt.dec((act.distanceM || 0) / 1000, 1) + ' km');
+    for (const w of Mars.data?.workouts || []) if (w.startAt) add(fmt.keyOf(w.startAt), 2, w.title || 'antrenament');
+    for (const n of Somn.data?.nights || []) if (n.endAt || n.startAt) add(fmt.keyOf(n.endAt || n.startAt), (n.score || 0) >= 75 ? 2 : 1, 'somn ' + fmt.int(n.score || 0));
+    for (const d of Concentrare.data?.days || []) if (d.date && (d.focusMin > 0 || d.grown > 0)) add(d.date, d.grown > 0 ? 2 : 1, d.grown ? plural(d.grown, 'sesiune', 'sesiuni') : fmt.dur(d.focusMin));
+    for (const c of Explore.data?.cells?.features || []) { const at = c.properties?.first_at; if (num(at)) add(fmt.keyOf(at), 1, 'sector nou'); }
+    for (const d of Viu.state.checkins || []) add(d, 1, 'prezent');
+  },
+  /** Indice de pregătire 0–100 (stil WHOOP/Garmin) din somn, mișcare, nutriție și disciplină. */
+  readiness(m) {
+    const sleepPart = m.sleepScore > 0 ? Math.min(45, Math.round(m.sleepScore * 0.45)) : 0;
+    const movePart = Math.min(30, Math.round(Math.min(1, m.moveMin / 45) * 30));
+    const fuelPart = m.kcalTarget > 0 ? Math.min(15, Math.round(Math.min(1, m.kcal / m.kcalTarget) * 15)) : (m.meals > 0 ? Math.min(15, m.meals * 5) : 0);
+    const focusPart = Math.min(10, (m.trees > 0 ? 5 : 0) + (m.onPosts >= 5 ? 5 : Math.min(5, m.onPosts)));
+    const score = Math.min(100, sleepPart + movePart + fuelPart + focusPart);
+    const state = score >= 75 ? 'OPTIM' : score >= 45 ? 'STABIL' : score > 0 ? 'RECUPERARE' : 'FĂRĂ DATE';
+    return {score, state};
+  },
+  xpInfo() {
+    Viu.ingestDays();
+    const m = Viu.metrics(), st = Viu.state;
+    const realXp = Math.round(
+      m.cells * 8 + m.places * 25 + m.weekKm * 15 + m.acts * 45 +
+      m.goodNights * 35 + m.trees * 30 + m.detoxDays * 20 + m.friends * 20 + m.meals * 10
+    );
+    const xp = realXp + (st.bonusXp || 0);
+    let rank = VIU_RANKS[0], nextRank = VIU_RANKS[1];
+    for (let i = 0; i < VIU_RANKS.length; i++) {
+      if (xp >= VIU_RANKS[i].min) { rank = VIU_RANKS[i]; nextRank = VIU_RANKS[i + 1] || null; }
+    }
+    const span = nextRank ? Math.max(1, nextRank.min - rank.min) : 1;
+    const pct = nextRank ? Math.max(0, Math.min(1, (xp - rank.min) / span)) : 1;
+    const toNext = nextRank ? Math.max(0, nextRank.min - xp) : 0;
+    let streak = 0;
+    const now = Date.now();
+    for (let i = 0; i < 120; i++) {
+      const k = fmt.keyOf(now - i * DAY);
+      const entry = Viu.dayScores.get(k);
+      if (entry && entry.pts > 0) streak++;
+      else if (i === 0) continue;
+      else break;
+    }
+    const buffs = [];
+    if (m.sleepScore >= 75) buffs.push({id: 'rested', label: 'Somn optim · +20% precizie', tone: 'night', tip: 'Somn bun: zonă critică mai largă în Forja de Oțel.'});
+    if (m.moveMin >= 15 || m.kmToday >= 1) buffs.push({id: 'fired', label: 'Motor cald · ×1,2 XP', tone: 'amber', tip: 'Mișcare consemnată azi: bonus de XP în Arena.'});
+    if (m.trees > 0 || m.detoxDays > 0) buffs.push({id: 'shield', label: 'Scut Focus activ', tone: 'pos', tip: 'Focus activ: absoarbe o greșeală în Forjă și dă un EMP în plus.'});
+    if (m.cells >= 10) buffs.push({id: 'scout', label: fmt.int(m.cells) + ' sectoare', tone: 'olive', tip: plural(m.cells, 'zonă cucerită', 'zone cucerite') + ' pe hartă.'});
+    return {xp, realXp, level: rank.lvl, rank, nextRank, pct, toNext, streak, buffs, shields: st.shields || 0, readiness: Viu.readiness(m), metrics: m};
+  },
+  isUnlocked(item, m, info) {
+    if (Viu.state.unlocked.includes(item.id)) return true;
+    return item.unlock(m, info, Viu.state);
+  },
+  quests() {
+    const info = Viu.xpInfo(), m = info.metrics, today = fmt.keyOf(Date.now());
+    const playedToday = !!(Viu.state.daily['play:' + today]);
+    const list = [
+      {
+        id: 'move:' + today,
+        title: 'Volum de mișcare',
+        sub: m.moveMin >= 20 ? fmt.int(m.moveMin) + ' min azi' : fmt.int(m.moveMin) + ' din 20 min azi',
+        progress: Math.min(1, m.moveMin / 20),
+        ready: m.moveMin >= 20 || m.kmToday >= 1.5,
+        xp: 80,
+        icon: 'mars'
+      },
+      {
+        id: 'fuel:' + today,
+        title: m.sleepScore >= 75 ? 'Recuperare nocturnă' : 'Combustibil și odihnă',
+        sub: m.sleepScore >= 75 ? 'Scor somn ' + fmt.int(m.sleepScore) + ' / 100' : (m.meals ? plural(m.meals, 'masă', 'mese') + ' azi (țintă 2)' : '2 mese sau somn ≥ 75'),
+        progress: m.sleepScore >= 75 ? 1 : Math.min(1, m.meals / 2),
+        ready: m.sleepScore >= 75 || m.meals >= 2,
+        xp: 70,
+        icon: m.sleepScore >= 75 ? 'somn' : 'ratie'
+      },
+      {
+        id: 'arena:' + today,
+        title: 'Test tactic în Arena',
+        sub: playedToday ? 'Sesiune încheiată azi' : 'Forjă, Radar, Interceptor sau Reflex',
+        progress: playedToday ? 1 : 0,
+        ready: playedToday,
+        xp: 90,
+        icon: 'arena',
+        action: playedToday ? null : () => go('arena')
+      }
+    ];
+    return list.map(q => ({...q, claimed: !!Viu.state.claims[q.id]}));
+  },
+  claimQuest(id, ev) {
+    const q = Viu.quests().find(x => x.id === id);
+    if (!q || !q.ready || q.claimed) return false;
+    const beforeLvl = Viu.xpInfo().level;
+    Viu.state.claims[id] = Date.now();
+    Viu.state.bonusXp = (Viu.state.bonusXp || 0) + q.xp;
+    Viu.save();
+    Sfx.stamp();
+    const r = ev?.currentTarget?.getBoundingClientRect?.();
+    Sparks.burst(r ? r.left + r.width / 2 : undefined, r ? r.top + r.height / 2 : undefined, '#F3B952', 14);
+    const after = Viu.xpInfo();
+    if (after.level > beforeLvl) { Sfx.spark(); toast('Grad nou · Nivel ' + after.level + ' · ' + after.rank.name, true); }
+    else toast('+' + q.xp + ' XP confirmați.', true);
+    if (Site.current === 'azi' && Azi.data) Azi.render(Azi.data);
+    return true;
+  },
+  recordGame(game, score, opts = {}) {
+    const today = fmt.keyOf(Date.now());
+    const prevBest = Viu.state.scores[game] || 0;
+    const isBest = score > prevBest;
+    if (isBest) Viu.state.scores[game] = score;
+    Viu.state.daily['play:' + today] = (Viu.state.daily['play:' + today] || 0) + 1;
+    if (opts.dailyKey) Viu.state.daily[opts.dailyKey] = Math.max(Viu.state.daily[opts.dailyKey] || 0, score);
+    const info = Viu.xpInfo();
+    const mult = info.buffs.some(b => b.id === 'fired') ? 1.2 : 1;
+    const gain = Math.round((opts.xp || 35) * mult);
+    const beforeLvl = info.level;
+    Viu.state.bonusXp = (Viu.state.bonusXp || 0) + gain;
+    if (opts.unlock && !Viu.state.unlocked.includes(opts.unlock)) Viu.state.unlocked.push(opts.unlock);
+    if (opts.shield) Viu.state.shields = Math.min(5, (Viu.state.shields || 0) + 1);
+    Viu.markCheckin(false);
+    Viu.save();
+    const after = Viu.xpInfo();
+    if (after.level > beforeLvl) { Sfx.spark(); toast('Grad nou: ' + after.rank.name, true); }
+    return {gain, isBest, best: Viu.state.scores[game], levelUp: after.level > beforeLvl ? after.rank : null};
+  },
+  badges() {
+    const info = Viu.xpInfo(), m = info.metrics;
+    return VIU_BADGES.map(b => ({...b, earned: b.done(m, info, Viu.state)}));
+  },
+  heatmapDays(weeks = 12) {
+    Viu.ingestDays();
+    const total = weeks * 7, now = Date.now(), out = [];
+    for (let i = total - 1; i >= 0; i--) {
+      const ms = now - i * DAY, key = fmt.keyOf(ms);
+      const entry = Viu.dayScores.get(key);
+      const pts = entry ? entry.pts : 0;
+      const lvl = pts === 0 ? 0 : pts === 1 ? 1 : pts <= 2 ? 2 : pts <= 4 ? 3 : 4;
+      out.push({key, ms, lvl, notes: entry ? entry.notes : []});
+    }
+    return out;
+  },
+  toggleSfx() {
+    Viu.state.sfx = Viu.state.sfx === false;
+    Viu.save();
+    if (Viu.state.sfx) Sfx.tap();
+    toast(Viu.state.sfx ? 'Sunete tactice pornite.' : 'Sunete oprite.', true);
+  },
+  equip(kind, id) {
+    const info = Viu.xpInfo(), m = info.metrics;
+    const list = kind === 'hat' ? VIU_EMBLEMS : VIU_THEMES;
+    const item = list.find(x => x.id === id);
+    if (!item || !Viu.isUnlocked(item, m, info)) return false;
+    if (kind === 'hat') Viu.state.hat = id; else Viu.state.aura = id;
+    Viu.save();
+    Sfx.tap();
+    if (Site.current === 'azi' && Azi.data) Azi.render(Azi.data);
+    return true;
+  },
+  /** HUD-ul compact din bara laterală: Emblemă metalică, Grad, XP, Serie și Sunet. */
+  renderHud() {
+    const host = $('rail-hud');
+    if (!host) return;
+    if (!Auth.session) { host.replaceChildren(); return; }
+    const info = Viu.xpInfo();
+    const sfxOn = Viu.state.sfx !== false;
+    fill(host,
+      h('div', {class: 'hud-card'},
+        h('div', {class: 'hud-row'},
+          tacticalEmblem(Viu.state.hat, 34, Viu.state.aura),
+          h('div', {class: 'hud-id'},
+            h('div', {class: 'hud-top'},
+              h('span', {class: 'hud-lvl', text: 'G' + info.level}),
+              h('span', {class: 'hud-rank', text: info.rank.name})),
+            h('div', {class: 'hud-bar'}, bar(info.pct, 'amber')))),
+        h('div', {class: 'hud-foot'},
+          h('span', {class: 'hud-streak', title: 'Zile active la rând'}, icon('flame', 13, 'amber'), h('b', {text: info.streak + 'z'}), h('span', {class: 'mono', text: '· ' + fmt.int(info.xp) + ' XP'})),
+          h('button', {type: 'button', class: 'hud-sfx', 'aria-pressed': String(sfxOn), title: sfxOn ? 'Oprește sunetele' : 'Pornește sunetele', onclick: () => Viu.toggleSfx()},
+            icon(sfxOn ? 'soundOn' : 'soundOff', 13), h('span', {text: sfxOn ? 'Sunet' : 'Mut'})))));
+  },
+  /** Foaia de profil tactic: Embleme metalice și Teme de accent ale panoului. */
+  openWardrobe() {
+    Sfx.tap();
+    const box = h('div', {class: 'wardrobe'});
+    const draw = () => {
+      const info = Viu.xpInfo(), m = info.metrics;
+      const preview = h('div', {class: 'ward-preview'},
+        tacticalEmblem(Viu.state.hat, 84, Viu.state.aura),
+        h('div', {class: 'ward-meta'},
+          monoLabel('GRAD ' + info.level + ' · ' + info.rank.name.toUpperCase(), 'accent'),
+          h('b', {class: 'ward-title', text: (VIU_EMBLEMS.find(x => x.id === Viu.state.hat) || VIU_EMBLEMS[0]).name}),
+          h('p', {class: 'muted', text: 'Deblochezi embleme și teme din teren, somn și Arena.'})));
+      const grid = (title, kind, items) => [
+        h('div', {class: 'block-head tight'}, monoLabel(title)),
+        h('div', {class: 'ward-grid'}, items.map(it => {
+          const open = Viu.isUnlocked(it, m, info);
+          const on = (kind === 'hat' ? Viu.state.hat : Viu.state.aura) === it.id;
+          return h('button', {type: 'button', class: 'ward-item' + (on ? ' active' : '') + (!open ? ' locked' : ''), disabled: !open,
+            onclick: () => { if (Viu.equip(kind, it.id)) draw(); }},
+            kind === 'hat'
+              ? tacticalEmblem(it.id, 46, Viu.state.aura)
+              : h('span', {class: 'aura-swatch', style: {background: it.color, boxShadow: '0 0 14px ' + it.dim}}),
+            h('b', {text: it.name}),
+            h('span', {class: 'ward-rule', text: on ? 'Activ' : open ? 'Deblocat' : it.rule}));
+        }))
+      ];
+      fill(box, preview, ...grid('EMBLEME TACTICE', 'hat', VIU_EMBLEMS), ...grid('TEMĂ DE ACCENT', 'aura', VIU_THEMES));
+    };
+    draw();
+    sheet('Emblemă și temă', box, {stamp: 'PROFIL'});
+  },
+  openBadges() {
+    Sfx.tap();
+    const list = Viu.badges(), earned = list.filter(b => b.earned).length;
+    const box = h('div', {class: 'badges-sheet'},
+      h('p', {class: 'muted', text: earned + ' din ' + list.length + ' realizări confirmate.'}),
+      h('div', {class: 'badges-grid'}, list.map(b =>
+        h('div', {class: 'badge-card' + (b.earned ? ' earned' : '')},
+          h('span', {class: 'badge-ic'}, icon(b.icon, 20)),
+          h('b', {text: b.name}),
+          h('span', {class: 'muted', text: b.desc}),
+          b.earned ? stamp('CONFIRMAT', 'amber') : monoLabel('BLOCAT')))));
+    sheet('Cartea de Onoare', box, {stamp: 'INSIGNE'});
+  },
+  /** Card PNG tactic de profil (1080×1350) în stil industrial carbon-oțel. */
+  shareCard() {
+    Sfx.stamp();
+    const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+    let g; try { g = c.getContext('2d'); } catch { g = null; }
+    if (!g) { toast('Exportul PNG nu este disponibil aici.'); return; }
+    const info = Viu.xpInfo(), m = info.metrics, name = Site.me?.name || 'Operator FORJA';
+    const th = VIU_THEMES.find(x => x.id === Viu.state.aura) || VIU_THEMES[0];
+    const ac = th.color;
+    g.fillStyle = '#090A0C'; g.fillRect(0, 0, 1080, 1350);
+    // Grilă tehnică discretă
+    g.strokeStyle = 'rgba(255,255,255,0.035)'; g.lineWidth = 1;
+    for (let x = 60; x < 1080; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 1350); g.stroke(); }
+    for (let y = 60; y < 1350; y += 60) { g.beginPath(); g.moveTo(0, y); g.lineTo(1080, y); g.stroke(); }
+    // Lumină direcțională
+    const glow = g.createRadialGradient(840, 220, 20, 840, 220, 480);
+    glow.addColorStop(0, th.dim); glow.addColorStop(1, 'rgba(9,10,12,0)');
+    g.fillStyle = glow; g.fillRect(0, 0, 1080, 1350);
+    // Ramă de oțel
+    g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 2; g.strokeRect(44, 44, 992, 1262);
+    g.fillStyle = ac; g.fillRect(44, 44, 992, 6);
+    // Antet
+    g.fillStyle = '#7A7D83'; g.font = '700 24px "JetBrains Mono", monospace'; g.fillText('FORJA // FIȘĂ DE TELEMETRIE', 92, 118);
+    g.fillStyle = ac; g.font = '700 26px "JetBrains Mono", monospace'; g.fillText('GRAD ' + info.level + ' · ' + info.rank.name.toUpperCase(), 92, 162);
+    g.fillStyle = '#F4F2EE'; g.font = '800 84px "Barlow Condensed", sans-serif'; g.fillText(name.slice(0, 22).toUpperCase(), 92, 276);
+    g.fillStyle = '#A7A9AE'; g.font = '600 26px "JetBrains Mono", monospace'; g.fillText(fmt.int(info.xp) + ' XP · SERIE ' + info.streak + ' ZILE · PREGĂTIRE ' + info.readiness.score + '/100', 92, 330);
+    // Bară XP
+    g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(92, 366, 896, 12);
+    g.fillStyle = ac; g.fillRect(92, 366, Math.max(24, Math.round(896 * info.pct)), 12);
+    // 4 carduri cifre
+    const reflexMs = Viu.state.daily['reflex_ms'];
+    const boxes = [
+      ['SECTOARE CUCERITE', fmt.int(m.cells), '#2FBE71'],
+      ['DISTANȚĂ 7 ZILE', fmt.dec(m.weekKm, 1) + ' KM', ac],
+      ['SOMN / PREGĂTIRE', (m.sleepScore ? fmt.int(m.sleepScore) : '—') + ' / ' + info.readiness.score, '#7FB2F0'],
+      [reflexMs ? 'REFLEX MEDIU' : 'RECORD ARENA', reflexMs ? reflexMs + ' MS' : fmt.int(Math.max(Viu.state.scores.forge, Viu.state.scores.geo, Viu.state.scores.forest)), '#FF6B57']
+    ];
+    boxes.forEach(([lbl, val, col], idx) => {
+      const bx = 92 + (idx % 2) * 462, by = 436 + Math.floor(idx / 2) * 206;
+      g.fillStyle = '#111317'; g.fillRect(bx, by, 434, 178);
+      g.strokeStyle = 'rgba(255,255,255,0.1)'; g.lineWidth = 1.5; g.strokeRect(bx, by, 434, 178);
+      g.fillStyle = col; g.fillRect(bx, by, 6, 178);
+      g.fillStyle = '#7A7D83'; g.font = '600 20px "JetBrains Mono", monospace'; g.fillText(lbl, bx + 30, by + 54);
+      g.fillStyle = '#F4F2EE'; g.font = '800 66px "Barlow Condensed", sans-serif'; g.fillText(val, bx + 30, by + 134);
+    });
+    g.fillStyle = '#7A7D83'; g.font = '600 20px "JetBrains Mono", monospace'; g.fillText('ACTIVITATE · 12 SĂPTĂMÂNI', 92, 922);
+    const days = Viu.heatmapDays(12), pal = ['#17191E', '#253322', '#4A5D3A', '#B86A28', ac];
+    days.forEach((d, i) => {
+      const col = Math.floor(i / 7), row = i % 7;
+      g.fillStyle = pal[d.lvl] || pal[0];
+      g.fillRect(92 + col * 74, 952 + row * 34, 62, 24);
+    });
+    g.fillStyle = '#5A5D63'; g.font = '600 20px "JetBrains Mono", monospace';
+    g.fillText('FORJA · REAL & VIU · ' + fmt.day(Date.now()).toUpperCase(), 92, 1260);
+    c.toBlob(blob => {
+      if (!blob) { toast('Exportul PNG nu a reușit.'); return; }
+      const url = URL.createObjectURL(blob);
+      const a = h('a', {href: url, download: 'forja-profil.png'});
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast('Cardul PNG s-a descărcat.', true);
+    }, 'image/png');
+  },
+  reset() {
+    clearTimeout(Viu.saveTimer);
+    Viu.synced = false;
+    Viu.dayScores.clear();
+    Viu.state = defaultViuLocal();
+    if (typeof document !== 'undefined' && document.body) delete document.body.dataset.accent;
+    const host = $('rail-hud'); if (host) host.replaceChildren();
+  }
+};

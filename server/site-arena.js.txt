@@ -1,0 +1,982 @@
+// ARENA TACTICĂ · 4 module de precizie HiDPI legate direct de datele tale reale din FORJA:
+//  1. Forja de Oțel — metalurgie / sincronizare pe nicovală cu ciocan animat, scântei cu ricoșeu și temperatură °C;
+//  2. Radar Recon   — radar topografic cu baleiaj, telemetrie LAT/LNG, relief Carpați/Dunăre și hărțile tale reale;
+//  3. Interceptor   — apărare radar 360° contra vectorilor de distragere din Focus/Pază, cu fascicul și undă EMP;
+//  4. Reflex ms     — benchmark de reacție tip start F1 (ms reali corelați cu somnul) + grilă de ținte 25 s.
+const ARENA_GAMES = [
+  {id: 'forge', title: 'Forja de Oțel', sub: 'Sincronizare industrială · temperatură și aliaje', icon: 'spark'},
+  {id: 'geo', title: 'Radar Recon', sub: 'Coordonate, relief și recunoaștere pe terenul tău', icon: 'target'},
+  {id: 'forest', title: 'Interceptor', sub: 'Radar 360° contra aplicațiilor care te distrag', icon: 'radar'},
+  {id: 'breath', title: 'Reflex ms', sub: 'Test de reacție în milisecunde și ținte de precizie', icon: 'bolt'}
+];
+const RO_OUTLINE = [
+  [20.26, 46.12], [20.75, 45.75], [21.35, 45.2], [21.5, 44.7], [22.4, 44.65], [22.9, 44.0],
+  [23.9, 43.75], [25.4, 43.7], [26.8, 44.1], [27.9, 44.2], [28.6, 43.75], [28.85, 44.5],
+  [29.65, 45.15], [29.1, 45.45], [28.2, 45.5], [28.15, 46.5], [27.6, 47.4], [26.6, 48.2],
+  [25.2, 47.95], [24.2, 47.9], [23.1, 48.05], [22.1, 47.6], [21.5, 46.9], [20.9, 46.3], [20.26, 46.12]
+];
+// Arcul Carpatic și cursul Dunării (reper topografic realist pe radar)
+const RO_CARPATHIANS = [
+  [24.9, 47.7], [25.6, 47.1], [26.1, 46.4], [26.3, 45.6], [25.5, 45.45],
+  [24.5, 45.55], [23.4, 45.35], [22.4, 45.15]
+];
+const RO_DANUBE = [
+  [21.45, 44.8], [22.65, 44.6], [23.1, 43.95], [24.6, 43.75], [26.0, 43.9],
+  [27.3, 44.2], [28.0, 45.15], [28.75, 45.25], [29.55, 45.15]
+];
+const RO_SPOTS = [
+  {name: 'București · Herăstrău', lat: 44.471, lng: 26.082, clue: 'Sector sudic · lac și parc urban major'},
+  {name: 'Brașov · Tâmpa', lat: 45.639, lng: 25.592, clue: 'Curbura Carpaților · altitudine ~600 m'},
+  {name: 'Cluj-Napoca · Cetățuia', lat: 46.774, lng: 23.582, clue: 'Podișul Transilvaniei · valea Someșului'},
+  {name: 'Sibiu · Piața Mare', lat: 45.797, lng: 24.152, clue: 'La nord de Făgăraș · nod rutier central'},
+  {name: 'Timișoara · Bega', lat: 45.754, lng: 21.226, clue: 'Câmpia de Vest · canalul Bega'},
+  {name: 'Iași · Copou', lat: 47.176, lng: 27.568, clue: 'Nord-est · podișul Moldovei'},
+  {name: 'Constanța · Port', lat: 44.173, lng: 28.663, clue: 'Litoralul Mării Negre · port maritim'},
+  {name: 'Sinaia · Bucegi', lat: 45.360, lng: 25.542, clue: 'Valea Prahovei · creasta Bucegilor'},
+  {name: 'Oradea · Crișul Repede', lat: 47.055, lng: 21.930, clue: 'Sector nord-vest · granița de vest'},
+  {name: 'Transfăgărășan · Bâlea', lat: 45.603, lng: 24.617, clue: 'Creasta Făgărașului · 2 034 m altitudine'}
+];
+const DEFAULT_DISTRACTIONS = ['TIKTOK', 'INSTAGRAM', 'YOUTUBE', 'REELS', 'SHORTS', 'REDDIT', 'X / FEED'];
+
+/** Configurare Canvas HiDPI (Retina) pentru grafică clară pe orice ecran. */
+function setupHiDPI(cv, logicalW, logicalH) {
+  let g = null; try { g = cv.getContext('2d'); } catch { return null; }
+  if (!g) return null;
+  const dpr = Math.max(1, Math.min(2.5, window.devicePixelRatio || 1));
+  const tw = Math.round(logicalW * dpr), th = Math.round(logicalH * dpr);
+  if (cv.width !== tw || cv.height !== th) { cv.width = tw; cv.height = th; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return g;
+}
+function arenaAccent() {
+  return (VIU_THEMES.find(x => x.id === Viu.state.aura) || VIU_THEMES[0]).color;
+}
+function pointerLogical(e, cv, logicalW, logicalH) {
+  const r = cv.getBoundingClientRect();
+  return [((e.clientX - r.left) / Math.max(1, r.width)) * logicalW, ((e.clientY - r.top) / Math.max(1, r.height)) * logicalH];
+}
+
+const Arena = {
+  body: null, active: 'forge', stopGame: null, ownChip: true,
+  mount(body) { Arena.body = body; },
+  enter(detail) {
+    if (detail && ARENA_GAMES.some(g => g.id === detail)) Arena.active = detail;
+    Arena.render();
+    if (!Circle.data) Circle.load().then(() => { if (Site.current === 'arena' && Arena.active === 'geo') Arena.render(); }).catch(() => {});
+    if (!Explore.data) Explore.load().then(() => { if (Site.current === 'arena' && Arena.active === 'geo') Arena.render(); }).catch(() => {});
+  },
+  leave() { Arena.cleanup(); },
+  cleanup() { Arena.stopGame?.(); Arena.stopGame = null; },
+  pick(id) {
+    if (Arena.active === id) return;
+    Sfx.tap();
+    Arena.cleanup();
+    Arena.active = id;
+    Arena.render();
+  },
+  render() {
+    Arena.cleanup();
+    const info = Viu.xpInfo(), sc = Viu.state.scores, bestMs = Viu.state.daily['reflex_ms'];
+    setLine('arena', 'Teste de precizie, radar și reacție conectate la telemetria ta reală.');
+    setChip('arena', {state: 'on'}, 'GRAD ' + info.level + ' · ' + fmt.int(info.xp) + ' XP');
+
+    const tabs = h('div', {class: 'arena-tabs', role: 'tablist', 'aria-label': 'Module Arena'},
+      ARENA_GAMES.map(g => h('button', {
+        type: 'button', role: 'tab', class: 'tab arena-tab' + (Arena.active === g.id ? ' active' : ''),
+        id: 'arena-tab-' + g.id, 'aria-selected': String(Arena.active === g.id),
+        onclick: () => Arena.pick(g.id)
+      }, icon(g.icon, 16), h('span', {text: g.title}))));
+
+    const buffs = h('div', {class: 'arena-bar'},
+      h('div', {class: 'buff-row'},
+        info.buffs.length
+          ? info.buffs.map(b => h('span', {class: 'buff-chip ' + b.tone, title: b.tip}, icon('spark', 12), h('span', {text: b.label})))
+          : h('span', {class: 'mono dim', text: 'SOMNUL ȘI MIȘCAREA DEBLOCHEAZĂ BONUSURI TACTICE'})),
+      h('div', {class: 'arena-bests mono'},
+        h('span', {text: 'OȚEL ' + fmt.int(sc.forge || 0)}),
+        h('span', {text: 'RECON ' + fmt.int(sc.geo || 0)}),
+        h('span', {text: 'RADAR ' + fmt.int(sc.forest || 0)}),
+        bestMs ? h('span', {text: 'REFLEX ' + bestMs + ' MS'}) : null));
+
+    const stage = h('div', {class: 'arena-stage', id: 'arena-stage'});
+    fill(Arena.body, tabs, buffs, stage);
+
+    if (Arena.active === 'forge') Arena.stopGame = mountForgeGame(stage, info);
+    else if (Arena.active === 'geo') Arena.stopGame = mountGeoGame(stage);
+    else if (Arena.active === 'forest') Arena.stopGame = mountInterceptorGame(stage, info);
+    else Arena.stopGame = mountReflexGame(stage, info);
+  },
+  reset() { Arena.cleanup(); Arena.active = 'forge'; if (Arena.body) delete Arena.body.dataset.loaded; }
+};
+
+// ───────────────────────── 1. FORJA DE OȚEL (Metalurgie HiDPI cu ciocan și fizică de scântei) ─────────────────────────
+function mountForgeGame(stage, info) {
+  const W = 780, H = 380;
+  const rested = info.buffs.some(b => b.id === 'rested');
+  const hasShield = info.buffs.some(b => b.id === 'shield') || info.shields > 0;
+  let running = false, score = 0, combo = 0, strikes = 0, hearts = 3, shieldLeft = hasShield ? 1 : 0;
+  let pos = 0.14, dir = 1, speed = 0.76, target = 0.5, zoneW = rested ? 0.18 : 0.145;
+  let hammerY = 0, shake = 0, shock = 0, shockCol = '#F3B952', tempC = 720;
+  let verdict = 'STAND-BY · APASĂ PORNEȘTE SAU SPACE', raf = 0, lastT = 0;
+  const sparks = [], trail = [];
+
+  const cv = h('canvas', {class: 'game-canvas', id: 'forge-canvas', width: W, height: H});
+  const scoreEl = h('b', {text: '0'}), comboEl = h('b', {text: '×1'}), tempEl = h('b', {text: '720 °C'}), heartsEl = h('b', {text: '3 / 3'});
+  const msgEl = h('p', {class: 'game-msg', id: 'forge-msg', text: rested ? 'Bonus somn activ: toleranță de precizie +20%.' : 'Lovește bara de oțel exact când fasciculul intră în zona critică.'});
+  const hitBtn = h('button', {type: 'button', class: 'btn', id: 'forge-hit'}, icon('spark', 17), h('span', {text: 'Pornește'}));
+
+  const alloyOf = s => s >= 1200 ? 'Titan FORJA' : s >= 750 ? 'Oțel Damasc' : s >= 380 ? 'Oțel Carbon' : 'Fier Brut';
+  const updateHud = () => {
+    scoreEl.textContent = fmt.int(score);
+    comboEl.textContent = '×' + Math.max(1, combo + 1);
+    tempEl.textContent = fmt.int(tempC) + ' °C';
+    heartsEl.textContent = hearts + ' / 3' + (shieldLeft ? ' · scut' : '');
+  };
+  const resetTarget = () => {
+    target = 0.2 + Math.random() * 0.6;
+    zoneW = Math.max(0.08, (rested ? 0.18 : 0.145) - strikes * 0.0055);
+    speed = Math.min(1.95, 0.76 + strikes * 0.1);
+  };
+  const emitSparks = (x, y, col, n) => {
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI * 0.96 + Math.random() * Math.PI * 0.92;
+      const spd = 120 + Math.random() * 340;
+      sparks.push({x, y, px: x, py: y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd - 60, life: 1, col: i % 3 === 0 ? '#FFF3C4' : col});
+    }
+  };
+  const start = () => {
+    running = true; score = 0; combo = 0; strikes = 0; hearts = 3; shieldLeft = hasShield ? 1 : 0; tempC = 820;
+    pos = 0.1; dir = 1; resetTarget(); verdict = 'CALIBRARE ACTIVĂ · LOVEȘTE';
+    hitBtn.querySelector('span').textContent = 'Lovește';
+    msgEl.textContent = '12 lovituri pentru forjare completă. Fiecare lovitură critică urcă temperatura.';
+    Sfx.tap(); updateHud();
+  };
+  const finish = () => {
+    running = false;
+    hitBtn.querySelector('span').textContent = 'Joacă iar';
+    const alloy = alloyOf(score);
+    const unlock = score >= 900 ? 'crown' : score >= 400 ? 'shades' : null;
+    const res = Viu.recordGame('forge', score, {xp: Math.max(30, Math.round(score / 12)), unlock, shield: score >= 800});
+    Sfx.spark();
+    verdict = 'FINAL · ' + alloy.toUpperCase();
+    msgEl.textContent = 'Aliaj obținut: ' + alloy + ' · ' + fmt.int(score) + ' pct · +' + res.gain + ' XP' + (res.isBest ? ' · Record personal.' : '.');
+    Viu.renderHud();
+  };
+  const strike = () => {
+    if (!running) { start(); return; }
+    hammerY = 1;
+    const dist = Math.abs(pos - target), perf = zoneW * 0.33, good = zoneW * 0.62;
+    const impactX = W / 2 + (pos - 0.5) * 140, impactY = 194;
+    if (dist <= perf) {
+      combo++; strikes++;
+      const pts = 120 * Math.min(5, combo);
+      score += pts; tempC = Math.min(1480, tempC + 65);
+      shake = 9; shock = 1; shockCol = '#F3B952'; verdict = 'CRITIC · +' + pts + ' · ' + alloyOf(score).toUpperCase();
+      Sfx.anvil('perfect'); emitSparks(impactX, impactY, '#F3B952', 42); resetTarget();
+    } else if (dist <= good) {
+      combo = Math.max(1, combo); strikes++;
+      const pts = 60 * Math.min(4, combo);
+      score += pts; tempC = Math.min(1480, tempC + 30);
+      shake = 4; shock = 0.65; shockCol = '#8AA373'; verdict = 'PRECIS · +' + pts;
+      Sfx.anvil('good'); emitSparks(impactX, impactY, '#8AA373', 20); resetTarget();
+    } else if (shieldLeft > 0) {
+      shieldLeft--; shake = 3; shock = 0.65; shockCol = '#4FA3A0'; verdict = 'SCUT FOCUS · IMPACT ABSORBIT';
+      Sfx.shield(); emitSparks(impactX, impactY, '#4FA3A0', 18);
+    } else {
+      combo = 0; hearts--; tempC = Math.max(680, tempC - 90);
+      shake = 7; shock = 0.85; shockCol = '#FF6B57'; verdict = 'DECALAT · FĂRĂ FUZIUNE';
+      Sfx.anvil('miss'); emitSparks(impactX, impactY, '#FF6B57', 12);
+    }
+    updateHud();
+    if (hearts <= 0 || strikes >= 12) finish();
+  };
+
+  hitBtn.addEventListener('click', strike);
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); strike(); });
+  const onKey = e => {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); strike(); }
+  };
+  document.addEventListener('keydown', onKey);
+
+  const draw = ts => {
+    raf = requestAnimationFrame(draw);
+    const dt = lastT ? Math.min(0.05, (ts - lastT) / 1000) : 0.016;
+    lastT = ts;
+    if (running) {
+      pos += dir * speed * dt;
+      if (pos >= 1) { pos = 1; dir = -1; }
+      if (pos <= 0) { pos = 0; dir = 1; }
+      trail.push(pos); if (trail.length > 9) trail.shift();
+    }
+    hammerY = Math.max(0, hammerY - dt * 5.2);
+    shake = Math.max(0, shake - dt * 36);
+    shock = Math.max(0, shock - dt * 2.6);
+
+    const g = setupHiDPI(cv, W, H); if (!g) return;
+    g.save();
+    if (shake > 0.2) g.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+
+    // Fundal atelier industrial oțel-carbon
+    const bg = g.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#090A0D'); bg.addColorStop(0.65, '#111216'); bg.addColorStop(1, '#191310');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    // Grilă fină + colțuri HUD
+    g.strokeStyle = 'rgba(255,255,255,0.035)'; g.lineWidth = 1;
+    for (let x = 30; x < W; x += 30) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+    for (let y = 30; y < H; y += 30) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    // Halo de cuptor sub nicovală
+    const heat = Math.max(0, Math.min(1, (tempC - 700) / 760));
+    const furnace = g.createRadialGradient(W / 2, 196, 16, W / 2, 196, 280);
+    furnace.addColorStop(0, `rgba(243,185,82,${(0.14 + heat * 0.34 + shock * 0.22).toFixed(2)})`);
+    furnace.addColorStop(0.45, `rgba(224,118,46,${(0.06 + heat * 0.14).toFixed(2)})`);
+    furnace.addColorStop(1, 'rgba(9,10,13,0)');
+    g.fillStyle = furnace; g.fillRect(0, 0, W, H);
+
+    // Telemetrie colțuri
+    g.fillStyle = '#6E727A'; g.font = '600 10.5px "JetBrains Mono", monospace';
+    g.textAlign = 'left'; g.fillText('FORJĂ // SECȚIE METALURGIE', 22, 26);
+    g.fillText('ALIAJ: ' + alloyOf(score).toUpperCase(), 22, 44);
+    g.textAlign = 'right'; g.fillText('CICLU ' + String(Math.min(12, strikes)).padStart(2, '0') + ' / 12', W - 22, 26);
+    g.fillStyle = heat > 0.65 ? '#F3B952' : '#8A8E96';
+    g.fillText('TEMP ' + fmt.int(tempC) + ' °C', W - 22, 44);
+
+    // Presa / Ciocanul pneumatic de sus
+    const drop = Math.sin(hammerY * Math.PI) * 58;
+    const hx = W / 2, hy = 72 + drop;
+    const piston = g.createLinearGradient(hx - 24, 0, hx + 24, 0);
+    piston.addColorStop(0, '#1D1F24'); piston.addColorStop(0.5, '#3E424C'); piston.addColorStop(1, '#1A1C20');
+    g.fillStyle = piston; g.fillRect(hx - 16, 0, 32, hy);
+    const headGrad = g.createLinearGradient(hx - 76, hy, hx + 76, hy + 34);
+    headGrad.addColorStop(0, '#2A2D34'); headGrad.addColorStop(0.5, '#4A4E5A'); headGrad.addColorStop(1, '#1E2026');
+    g.fillStyle = headGrad; g.fillRect(hx - 74, hy, 148, 34);
+    g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 1; g.strokeRect(hx - 74, hy, 148, 34);
+    g.fillStyle = shock > 0.2 ? shockCol : '#F3B952'; g.fillRect(hx - 62, hy + 29, 124, 3);
+
+    // Nicovală industrială stratificată (bevel metalic)
+    const anvilGrad = g.createLinearGradient(W / 2 - 170, 200, W / 2 + 170, 250);
+    anvilGrad.addColorStop(0, '#1C1E23'); anvilGrad.addColorStop(0.5, '#30343D'); anvilGrad.addColorStop(1, '#16181C');
+    g.fillStyle = anvilGrad;
+    g.beginPath();
+    g.moveTo(W / 2 - 168, 202); g.lineTo(W / 2 + 168, 202);
+    g.lineTo(W / 2 + 132, 224); g.lineTo(W / 2 + 64, 224);
+    g.lineTo(W / 2 + 88, 254); g.lineTo(W / 2 - 88, 254);
+    g.lineTo(W / 2 - 64, 224); g.lineTo(W / 2 - 132, 224);
+    g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.16)'; g.lineWidth = 1.2; g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.22)'; g.fillRect(W / 2 - 166, 202, 332, 2);
+
+    // Bara de oțel incandescentă pe nicovală
+    const bw = 224, bh = 16, bx0 = W / 2 - bw / 2, by0 = 186;
+    const metal = g.createLinearGradient(bx0, by0, bx0 + bw, by0);
+    if (heat > 0.65) { metal.addColorStop(0, '#D95D24'); metal.addColorStop(0.5, '#FFF1BA'); metal.addColorStop(1, '#D95D24'); }
+    else if (heat > 0.3) { metal.addColorStop(0, '#6E3219'); metal.addColorStop(0.5, '#F3A640'); metal.addColorStop(1, '#6E3219'); }
+    else { metal.addColorStop(0, '#3C4048'); metal.addColorStop(0.5, '#C47132'); metal.addColorStop(1, '#3C4048'); }
+    g.shadowColor = heat > 0.3 ? 'rgba(243,185,82,0.75)' : 'transparent';
+    g.shadowBlur = 18 * heat;
+    g.fillStyle = metal; g.fillRect(bx0, by0, bw, bh);
+    g.shadowBlur = 0;
+
+    // Undă de șoc la impact
+    if (shock > 0) {
+      g.strokeStyle = shockCol; g.globalAlpha = shock * 0.7; g.lineWidth = 2.5;
+      g.beginPath(); g.ellipse(W / 2, 196, (1 - shock) * 230 + 28, (1 - shock) * 44 + 8, 0, 0, Math.PI * 2); g.stroke();
+      g.globalAlpha = 1;
+    }
+
+    // Verdict
+    g.fillStyle = shock > 0.15 ? shockCol : '#F4F2EE';
+    g.font = '800 22px "Barlow Condensed", sans-serif'; g.textAlign = 'center';
+    g.fillText(verdict, W / 2, 286);
+
+    // Șina de calibrare cu gradații milimetrice
+    const rx = 64, rw = W - 128, ry = 308, rh = 34;
+    g.fillStyle = '#0D0E12'; g.fillRect(rx, ry, rw, rh);
+    g.strokeStyle = 'rgba(255,255,255,0.16)'; g.lineWidth = 1.2; g.strokeRect(rx, ry, rw, rh);
+    g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 1;
+    for (let i = 1; i < 40; i++) {
+      const tx = rx + (rw / 40) * i;
+      g.beginPath(); g.moveTo(tx, ry); g.lineTo(tx, ry + (i % 5 === 0 ? 11 : 6)); g.stroke();
+    }
+    const gx = Math.max(rx, rx + (target - zoneW * 0.62) * rw), gw = Math.min(rx + rw - gx, zoneW * 1.24 * rw);
+    g.fillStyle = 'rgba(111,133,90,0.36)'; g.fillRect(gx, ry + 2, gw, rh - 4);
+    const px = Math.max(rx, rx + (target - zoneW * 0.33) * rw), pw = Math.min(rx + rw - px, zoneW * 0.66 * rw);
+    const pGrad = g.createLinearGradient(px, ry, px + pw, ry);
+    pGrad.addColorStop(0, 'rgba(224,118,46,0.75)'); pGrad.addColorStop(0.5, 'rgba(255,227,154,0.95)'); pGrad.addColorStop(1, 'rgba(224,118,46,0.75)');
+    g.fillStyle = pGrad; g.fillRect(px, ry + 2, pw, rh - 4);
+    // Marcaj centru critic
+    const tx0 = rx + target * rw;
+    g.strokeStyle = '#0A0A0B'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(tx0, ry); g.lineTo(tx0, ry + rh); g.stroke();
+
+    // Urma fosforescentă a cursorului + acul laser
+    trail.forEach((tp, idx) => {
+      g.fillStyle = `rgba(255,235,180,${((idx + 1) / trail.length * 0.28).toFixed(2)})`;
+      g.fillRect(rx + tp * rw - 2, ry + 2, 4, rh - 4);
+    });
+    const cx = rx + pos * rw;
+    g.shadowColor = '#FFF3C4'; g.shadowBlur = 12;
+    g.fillStyle = '#FFFFFF'; g.fillRect(cx - 2.5, ry - 7, 5, rh + 14);
+    g.shadowBlur = 0;
+
+    // Scântei cu urmă de viteză și ricoșeu pe nicovală
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const sp = sparks[i];
+      sp.px = sp.x; sp.py = sp.y;
+      sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.vy += 620 * dt;
+      if (sp.y > 202 && sp.x > W / 2 - 165 && sp.x < W / 2 + 165 && sp.vy > 0) { sp.y = 202; sp.vy *= -0.45; sp.vx *= 0.82; }
+      sp.life -= dt * 1.45;
+      if (sp.life <= 0) { sparks.splice(i, 1); continue; }
+      g.strokeStyle = sp.col; g.globalAlpha = Math.max(0, sp.life); g.lineWidth = 2;
+      g.beginPath(); g.moveTo(sp.px, sp.py); g.lineTo(sp.x, sp.y); g.stroke();
+    }
+    g.globalAlpha = 1;
+    g.restore();
+  };
+  if (typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(draw);
+
+  fill(stage,
+    h('div', {class: 'card game-card'},
+      h('div', {class: 'game-head'},
+        h('div', {class: 'game-stats'},
+          h('span', {class: 'g-stat'}, monoLabel('SCOR'), scoreEl),
+          h('span', {class: 'g-stat'}, monoLabel('MULTIPLICATOR'), comboEl),
+          h('span', {class: 'g-stat'}, monoLabel('TEMPERATURĂ'), tempEl),
+          h('span', {class: 'g-stat'}, monoLabel('INTEGRITATE'), heartsEl)),
+        hitBtn),
+      cv,
+      msgEl));
+
+  return () => { cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); };
+}
+
+// ───────────────────────── 2. RADAR RECON (Geo-Radar HiDPI cu relief, baleiaj și telemetrie) ─────────────────────────
+function mountGeoGame(stage) {
+  const W = 680, H = 400;
+  const realPlaces = (Explore.data?.places || []).filter(p => num(p.lat) !== null && num(p.lng ?? p.lon) !== null).map(p => ({
+    name: p.name || 'Sector salvat', lat: p.lat, lng: p.lng ?? p.lon,
+    clue: [num(p.visits) ? plural(p.visits, 'vizită', 'vizite') : null, p.stars ? p.stars + ' stele' : null, p.note ? p.note.slice(0, 42) : null].filter(Boolean).join(' · ') || 'Punct consemnat din terenul tău'
+  }));
+  const realRoutes = (Circle.data?.routes || []).map(r => {
+    const pts = (window.ForjaMapRenderer?.geo?.parsePolyline ? window.ForjaMapRenderer.geo.parsePolyline(r.polyline) : geoPoints(r.polyline));
+    if (pts.length < 3) return null;
+    const mid = pts[Math.floor(pts.length / 2)];
+    return {name: 'Sector tură ' + (SPORT_WORD[r.type] || 'GPS'), lat: mid[0], lng: mid[1], pts, clue: 'Identifică zona după amprenta traseului tău'};
+  }).filter(Boolean);
+  const ownPool = [...realPlaces, ...realRoutes];
+  let mode = ownPool.length >= 3 ? 'own' : 'ro';
+  let rounds = [], rIdx = 0, total = 0, guess = null, hoverPt = null, revealed = false, bounds = null, sweep = 0, raf = 0;
+
+  const cv = h('canvas', {class: 'game-canvas geo-canvas', id: 'geo-canvas', width: W, height: H});
+  const clueBox = h('div', {class: 'geo-clue', id: 'geo-clue'});
+  const scoreEl = h('b', {text: '0'}), roundEl = h('b', {text: '1 / 3'});
+  const actBtn = h('button', {type: 'button', class: 'btn', id: 'geo-action', disabled: true}, icon('target', 17), h('span', {text: 'Confirmă'}));
+  const msgEl = h('p', {class: 'game-msg', id: 'geo-msg', text: 'Poziționează reticulul pe radar și confirmă coordonatele.'});
+
+  const pickRounds = () => {
+    const src = mode === 'own' && ownPool.length >= 3 ? [...ownPool] : [...RO_SPOTS];
+    for (let i = src.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [src[i], src[j]] = [src[j], src[i]]; }
+    rounds = src.slice(0, 3);
+    rIdx = 0; total = 0; guess = null; revealed = false;
+    if (mode === 'own' && ownPool.length >= 3) {
+      const lats = ownPool.map(p => p.lat), lngs = ownPool.map(p => p.lng);
+      const padLat = Math.max(0.015, (Math.max(...lats) - Math.min(...lats)) * 0.36);
+      const padLng = Math.max(0.024, (Math.max(...lngs) - Math.min(...lngs)) * 0.36);
+      bounds = {minLat: Math.min(...lats) - padLat, maxLat: Math.max(...lats) + padLat, minLng: Math.min(...lngs) - padLng, maxLng: Math.max(...lngs) + padLng};
+    } else {
+      bounds = {minLat: 43.35, maxLat: 48.55, minLng: 19.9, maxLng: 30.1};
+    }
+    paintClue();
+  };
+  const toXY = (lat, lng) => {
+    const pad = 38, pw = W - 2 * pad, ph = H - 2 * pad;
+    return [pad + ((lng - bounds.minLng) / Math.max(1e-6, bounds.maxLng - bounds.minLng)) * pw,
+      pad + (1 - (lat - bounds.minLat) / Math.max(1e-6, bounds.maxLat - bounds.minLat)) * ph];
+  };
+  const fromXY = (x, y) => {
+    const pad = 38, pw = W - 2 * pad, ph = H - 2 * pad;
+    return {lng: bounds.minLng + ((x - pad) / pw) * (bounds.maxLng - bounds.minLng), lat: bounds.minLat + (1 - (y - pad) / ph) * (bounds.maxLat - bounds.minLat)};
+  };
+  const paintClue = () => {
+    const cur = rounds[rIdx];
+    scoreEl.textContent = fmt.int(total);
+    roundEl.textContent = Math.min(rIdx + 1, 3) + ' / 3';
+    if (cur) {
+      fill(clueBox,
+        monoLabel(mode === 'own' ? 'DOSAR TEREN · ȚINTA ' + (rIdx + 1) : 'DOSAR ROMÂNIA · ȚINTA ' + (rIdx + 1), 'accent'),
+        h('h3', {class: 'geo-target-name', text: cur.name}),
+        h('p', {class: 'muted', text: cur.clue}),
+        cur.pts ? routeSketch(cur.pts, 'run') : null);
+    }
+  };
+  const renderCanvas = ts => {
+    raf = requestAnimationFrame(renderCanvas);
+    sweep = ((ts || 0) * 0.00055) % (Math.PI * 2);
+    const g = setupHiDPI(cv, W, H); if (!g || !bounds) return;
+    const ac = arenaAccent(), cur = rounds[rIdx];
+    g.fillStyle = '#080B0F'; g.fillRect(0, 0, W, H);
+    // Grilă topografică + etichete sectoare
+    g.strokeStyle = 'rgba(111,133,90,0.11)'; g.lineWidth = 1;
+    for (let i = 1; i < 8; i++) { const x = (W / 8) * i; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+    for (let i = 1; i < 5; i++) { const y = (H / 5) * i; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    // Cercuri radar concentrice + fascicul rotativ discret
+    const cx = W / 2, cy = H / 2, rad = Math.min(W, H) * 0.46;
+    for (const f of [0.35, 0.68, 1]) {
+      g.strokeStyle = 'rgba(111,133,90,0.14)'; g.beginPath(); g.arc(cx, cy, rad * f, 0, Math.PI * 2); g.stroke();
+    }
+    if (!reducedMotion()) {
+      const swg = g.createRadialGradient(cx, cy, 8, cx, cy, rad);
+      swg.addColorStop(0, 'rgba(47,190,113,0.12)'); swg.addColorStop(1, 'rgba(47,190,113,0)');
+      g.fillStyle = swg; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, rad, sweep - 0.35, sweep); g.closePath(); g.fill();
+    }
+    // Contur România + Carpați + Dunăre, sau ecourile reale ale terenului tău
+    if (mode === 'ro') {
+      g.beginPath();
+      RO_OUTLINE.forEach(([lng, lat], i) => { const [x, y] = toXY(lat, lng); if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
+      g.closePath();
+      g.fillStyle = 'rgba(74,93,58,0.18)'; g.fill();
+      g.strokeStyle = '#6F855A'; g.lineWidth = 2; g.stroke();
+      // Arcul Carpatic (relief punctat)
+      g.strokeStyle = 'rgba(243,185,82,0.28)'; g.lineWidth = 3; g.setLineDash([4, 5]);
+      g.beginPath();
+      RO_CARPATHIANS.forEach(([lng, lat], i) => { const [x, y] = toXY(lat, lng); if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
+      g.stroke(); g.setLineDash([]);
+      // Dunărea
+      g.strokeStyle = 'rgba(127,178,240,0.42)'; g.lineWidth = 2;
+      g.beginPath();
+      RO_DANUBE.forEach(([lng, lat], i) => { const [x, y] = toXY(lat, lng); if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
+      g.stroke();
+    } else {
+      // Poliliniile tale reale ca ecouri discrete pe radar
+      g.strokeStyle = 'rgba(111,133,90,0.25)'; g.lineWidth = 1.4;
+      for (const r of realRoutes) {
+        g.beginPath();
+        r.pts.forEach(([lat, lng], i) => { const [x, y] = toXY(lat, lng); if (i === 0) g.moveTo(x, y); else g.lineTo(x, y); });
+        g.stroke();
+      }
+      for (const p of ownPool) {
+        const [x, y] = toXY(p.lat, p.lng);
+        g.strokeStyle = 'rgba(111,133,90,0.42)'; g.lineWidth = 1;
+        g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.stroke();
+      }
+    }
+    // Reticul cursor live
+    if (hoverPt && !revealed) {
+      g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(hoverPt.x, 0); g.lineTo(hoverPt.x, H); g.moveTo(0, hoverPt.y); g.lineTo(W, hoverPt.y); g.stroke();
+    }
+    // Pin-ul plasat și vectorul de verificare
+    if (guess) {
+      const [gx, gy] = toXY(guess.lat, guess.lng);
+      if (revealed && cur) {
+        const [tx, ty] = toXY(cur.lat, cur.lng);
+        g.strokeStyle = ac; g.lineWidth = 2; g.setLineDash([7, 4]);
+        g.beginPath(); g.moveTo(gx, gy); g.lineTo(tx, ty); g.stroke(); g.setLineDash([]);
+        g.strokeStyle = '#2FBE71'; g.lineWidth = 2; g.beginPath(); g.arc(tx, ty, 13, 0, Math.PI * 2); g.stroke();
+        g.fillStyle = '#2FBE71'; g.beginPath(); g.arc(tx, ty, 5, 0, Math.PI * 2); g.fill();
+      }
+      g.strokeStyle = '#FF6B57'; g.lineWidth = 2;
+      g.beginPath(); g.arc(gx, gy, 11, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.moveTo(gx - 16, gy); g.lineTo(gx - 6, gy); g.moveTo(gx + 6, gy); g.lineTo(gx + 16, gy);
+      g.moveTo(gx, gy - 16); g.lineTo(gx, gy - 6); g.moveTo(gx, gy + 6); g.lineTo(gx, gy + 16); g.stroke();
+      g.fillStyle = '#FF6B57'; g.beginPath(); g.arc(gx, gy, 3, 0, Math.PI * 2); g.fill();
+    }
+    // Telemetrie colțuri
+    const coord = hoverPt ? fromXY(hoverPt.x, hoverPt.y) : guess;
+    g.fillStyle = '#7E848E'; g.font = '600 10.5px "JetBrains Mono", monospace';
+    g.textAlign = 'left';
+    g.fillText(coord ? `LAT ${coord.lat.toFixed(3)}° N  ·  LNG ${coord.lng.toFixed(3)}° E` : 'RECON // AȘTEAPTĂ COORDONATE', 16, H - 14);
+    g.textAlign = 'right'; g.fillText('N 000° ↑', W - 16, 22);
+  };
+  if (typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(renderCanvas);
+
+  cv.addEventListener('pointermove', e => { const [x, y] = pointerLogical(e, cv, W, H); hoverPt = {x, y}; });
+  cv.addEventListener('pointerleave', () => { hoverPt = null; });
+  cv.addEventListener('pointerdown', e => {
+    if (revealed) return;
+    const [x, y] = pointerLogical(e, cv, W, H);
+    guess = fromXY(x, y);
+    actBtn.disabled = false;
+    Sfx.tap();
+  });
+  actBtn.addEventListener('click', () => {
+    const cur = rounds[rIdx];
+    if (!cur) { pickRounds(); return; }
+    if (!revealed) {
+      if (!guess) return;
+      revealed = true;
+      const distM = distanceM(guess, cur) || 0;
+      const scale = mode === 'own' ? 3500 : 180000;
+      const pts = Math.round(1500 * Math.exp(-distM / scale));
+      total += pts;
+      Sfx.stamp();
+      const grade = pts >= 1200 ? 'LOCK EXACT' : pts >= 700 ? 'SECTOR BUN' : 'DEVIAȚIE';
+      msgEl.textContent = grade + ' · Eroare ' + fmt.km(distM) + ' · +' + fmt.int(pts) + ' pct.';
+      if (rIdx === 2) {
+        const res = Viu.recordGame('geo', total, {xp: Math.max(35, Math.round(total / 45)), dailyKey: 'geo:' + fmt.keyOf(Date.now())});
+        msgEl.textContent = 'Misiune încheiată · ' + fmt.int(total) + ' / 4 500 pct · +' + res.gain + ' XP' + (res.isBest ? ' · Record nou.' : '.');
+        actBtn.querySelector('span').textContent = 'Joacă iar';
+      } else {
+        actBtn.querySelector('span').textContent = 'Următoarea';
+      }
+      paintClue();
+    } else if (rIdx < 2) {
+      rIdx++; guess = null; revealed = false; actBtn.disabled = true;
+      actBtn.querySelector('span').textContent = 'Confirmă';
+      msgEl.textContent = 'Fixează ținta următoare pe radar.';
+      Sfx.tap(); paintClue();
+    } else {
+      actBtn.disabled = true; actBtn.querySelector('span').textContent = 'Confirmă';
+      msgEl.textContent = 'Poziționează reticulul pe radar și confirmă coordonatele.';
+      pickRounds();
+    }
+  });
+
+  const modeSeg = h('div', {class: 'seg'},
+    ownPool.length >= 3 ? h('button', {type: 'button', class: 'seg-btn' + (mode === 'own' ? ' active' : ''), onclick: e => { mode = 'own'; for (const b of e.currentTarget.parentNode.children) b.classList.remove('active'); e.currentTarget.classList.add('active'); actBtn.disabled = true; actBtn.querySelector('span').textContent = 'Confirmă'; pickRounds(); }}, 'Terenul tău') : null,
+    h('button', {type: 'button', class: 'seg-btn' + (mode === 'ro' ? ' active' : ''), onclick: e => { mode = 'ro'; for (const b of e.currentTarget.parentNode.children) b.classList.remove('active'); e.currentTarget.classList.add('active'); actBtn.disabled = true; actBtn.querySelector('span').textContent = 'Confirmă'; pickRounds(); }}, 'România'));
+
+  fill(stage,
+    h('div', {class: 'card game-card'},
+      h('div', {class: 'game-head'},
+        h('div', {class: 'game-stats'},
+          h('span', {class: 'g-stat'}, monoLabel('SCOR'), scoreEl),
+          h('span', {class: 'g-stat'}, monoLabel('ȚINTA'), roundEl)),
+        modeSeg,
+        actBtn),
+      h('div', {class: 'geo-layout'}, clueBox, cv),
+      msgEl));
+  pickRounds();
+  return () => { cancelAnimationFrame(raf); };
+}
+
+// ───────────────────────── 3. INTERCEPTOR 360° (Apărare radar contra distragerilor) ─────────────────────────
+function mountInterceptorGame(stage, info) {
+  const W = 780, H = 400, CX = W / 2, CY = H / 2, CORE_R = 30;
+  const realApps = (Concentrare.data?.blocked || []).map(a => String(a.label || '').toUpperCase()).filter(Boolean).slice(0, 8);
+  const apps = realApps.length >= 3 ? realApps : DEFAULT_DISTRACTIONS;
+  const maxArmor = 5;
+  let running = false, score = 0, combo = 0, timeLeft = 45, armor = maxArmor, empLeft = info.metrics.trees > 0 ? 2 : 1;
+  let threats = [], beams = [], rings = [], debris = [], spawnT = 0, empWave = 0, sweep = 0, shake = 0, raf = 0, lastT = 0;
+
+  const cv = h('canvas', {class: 'game-canvas', id: 'forest-canvas', width: W, height: H});
+  const scoreEl = h('b', {text: '0'}), timeEl = h('b', {text: '45 s'}), armorEl = h('b', {text: '100 %'});
+  const startBtn = h('button', {type: 'button', class: 'btn', id: 'forest-start'}, icon('play', 16), h('span', {text: 'Pornește'}));
+  const shieldBtn = h('button', {type: 'button', class: 'btn btn-secondary', id: 'forest-shield', disabled: true}, icon('bolt', 16), h('span', {text: 'EMP · ' + empLeft}));
+  const msgEl = h('p', {class: 'game-msg', id: 'forest-msg', text: 'Interceptează vectorii de distragere din 360° înainte să lovească nucleul.'});
+
+  const syncHud = () => {
+    scoreEl.textContent = fmt.int(score);
+    timeEl.textContent = Math.ceil(timeLeft) + ' s';
+    armorEl.textContent = Math.round((armor / maxArmor) * 100) + ' %';
+    shieldBtn.disabled = !running || empLeft <= 0;
+    shieldBtn.querySelector('span').textContent = 'EMP · ' + empLeft;
+  };
+  const start = () => {
+    running = true; score = 0; combo = 0; timeLeft = 45; armor = maxArmor; empLeft = info.metrics.trees > 0 ? 2 : 1;
+    threats = []; beams = []; rings = []; debris = []; spawnT = 0.25; empWave = 0; shake = 0;
+    startBtn.querySelector('span').textContent = 'Oprește';
+    msgEl.textContent = 'Click pe fiecare țintă ostilă pentru interceptare laser.';
+    Sfx.tap(); syncHud();
+  };
+  const finish = won => {
+    running = false;
+    startBtn.querySelector('span').textContent = 'Joacă iar';
+    if (won) score += armor * 60;
+    const res = Viu.recordGame('forest', score, {xp: Math.max(30, Math.round(score / 14)), unlock: score >= 300 ? 'emerald' : null});
+    Sfx.spark();
+    msgEl.textContent = (won ? 'Perimetru menținut · ' : 'Nucleu compromis · ') + fmt.int(score) + ' pct · +' + res.gain + ' XP.';
+    syncHud();
+  };
+  const explode = (x, y, col, n = 14) => {
+    rings.push({x, y, r: 8, maxR: 44, col, life: 1});
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, spd = 50 + Math.random() * 160;
+      debris.push({x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, col, life: 1});
+    }
+  };
+  startBtn.addEventListener('click', () => { if (running) finish(false); else start(); });
+  shieldBtn.addEventListener('click', () => {
+    if (!running || empLeft <= 0) return;
+    empLeft--; empWave = 1; shake = 7;
+    for (const t of threats) { score += 45; explode(t.x, t.y, '#2FBE71', 10); }
+    threats = [];
+    Sfx.emp(); syncHud();
+  });
+  cv.addEventListener('pointerdown', e => {
+    if (!running) { start(); return; }
+    const [mx, my] = pointerLogical(e, cv, W, H);
+    let hit = -1, bestD = Infinity;
+    for (let i = threats.length - 1; i >= 0; i--) {
+      const d = Math.hypot(mx - threats[i].x, my - threats[i].y);
+      if (d <= threats[i].r + 22 && d < bestD) { bestD = d; hit = i; }
+    }
+    if (hit >= 0) {
+      const t = threats.splice(hit, 1)[0];
+      combo++; const pts = 40 + Math.min(60, combo * 6);
+      score += pts;
+      beams.push({x: t.x, y: t.y, life: 1, pts});
+      explode(t.x, t.y, '#2FBE71', 16);
+      Sfx.shield(); syncHud();
+    } else { combo = 0; }
+  });
+
+  const draw = ts => {
+    raf = requestAnimationFrame(draw);
+    const dt = lastT ? Math.min(0.05, (ts - lastT) / 1000) : 0.016;
+    lastT = ts;
+    sweep = (sweep + dt * 1.15) % (Math.PI * 2);
+    shake = Math.max(0, shake - dt * 34);
+    if (running) {
+      timeLeft = Math.max(0, timeLeft - dt);
+      spawnT -= dt;
+      if (spawnT <= 0) {
+        const ang = Math.random() * Math.PI * 2;
+        const rx = W * 0.52, ry = H * 0.56;
+        const sx = CX + Math.cos(ang) * rx, sy = CY + Math.sin(ang) * ry;
+        const dist = Math.hypot(CX - sx, CY - sy);
+        const spd = 48 + (45 - timeLeft) * 1.65 + Math.random() * 24;
+        const label = apps[Math.floor(Math.random() * apps.length)].slice(0, 10);
+        threats.push({x: sx, y: sy, vx: ((CX - sx) / dist) * spd, vy: ((CY - sy) / dist) * spd, r: 16, label});
+        spawnT = Math.max(0.45, 1.18 - (45 - timeLeft) * 0.016);
+      }
+      for (let i = threats.length - 1; i >= 0; i--) {
+        const t = threats[i];
+        t.x += t.vx * dt; t.y += t.vy * dt;
+        if (Math.hypot(t.x - CX, t.y - CY) <= CORE_R + 10) {
+          explode(t.x, t.y, '#FF6B57', 20);
+          threats.splice(i, 1); armor--; combo = 0; shake = 10; Sfx.anvil('miss'); syncHud();
+          if (armor <= 0) { finish(false); break; }
+        }
+      }
+      if (running && timeLeft <= 0) finish(true);
+      syncHud();
+    }
+    if (empWave > 0) empWave = Math.max(0, empWave - dt * 1.8);
+
+    const g = setupHiDPI(cv, W, H); if (!g) return;
+    g.save();
+    if (shake > 0.2) g.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    g.fillStyle = '#070A0D'; g.fillRect(0, 0, W, H);
+    // Inele radar și axe 360°
+    const maxR = Math.min(W, H) * 0.46;
+    for (const f of [0.33, 0.66, 1]) {
+      g.strokeStyle = 'rgba(47,190,113,0.14)'; g.lineWidth = 1;
+      g.beginPath(); g.arc(CX, CY, maxR * f, 0, Math.PI * 2); g.stroke();
+    }
+    g.strokeStyle = 'rgba(47,190,113,0.09)';
+    for (let a = 0; a < 4; a++) {
+      const ang = (a * Math.PI) / 4;
+      g.beginPath(); g.moveTo(CX - Math.cos(ang) * maxR, CY - Math.sin(ang) * maxR); g.lineTo(CX + Math.cos(ang) * maxR, CY + Math.sin(ang) * maxR); g.stroke();
+    }
+    // Fascicul radar rotativ
+    if (!reducedMotion()) {
+      const sg = g.createRadialGradient(CX, CY, CORE_R, CX, CY, maxR);
+      sg.addColorStop(0, 'rgba(47,190,113,0.18)'); sg.addColorStop(1, 'rgba(47,190,113,0)');
+      g.fillStyle = sg; g.beginPath(); g.moveTo(CX, CY); g.arc(CX, CY, maxR, sweep - 0.45, sweep); g.closePath(); g.fill();
+    }
+    // Undă EMP
+    if (empWave > 0) {
+      g.strokeStyle = `rgba(47,190,113,${empWave.toFixed(2)})`; g.lineWidth = 4;
+      g.beginPath(); g.arc(CX, CY, (1 - empWave) * W * 0.55 + CORE_R, 0, Math.PI * 2); g.stroke();
+    }
+    // Nucleu FORJA hexagonal + segmente de armură
+    const coreCol = armor >= 4 ? '#2FBE71' : armor >= 2 ? '#F3B952' : '#FF6B57';
+    for (let i = 0; i < maxArmor; i++) {
+      const a0 = -Math.PI / 2 + (i * Math.PI * 2) / maxArmor + 0.08;
+      const a1 = a0 + (Math.PI * 2) / maxArmor - 0.16;
+      g.strokeStyle = i < armor ? coreCol : 'rgba(255,255,255,0.08)'; g.lineWidth = 5;
+      g.beginPath(); g.arc(CX, CY, CORE_R + 7, a0, a1); g.stroke();
+    }
+    g.fillStyle = '#11161A'; g.strokeStyle = coreCol; g.lineWidth = 2;
+    g.beginPath();
+    for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i - Math.PI / 6; const px = CX + Math.cos(a) * CORE_R, py = CY + Math.sin(a) * CORE_R; if (i === 0) g.moveTo(px, py); else g.lineTo(px, py); }
+    g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = '#F4F2EE'; g.font = '700 10px "JetBrains Mono", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('NUCLEU', CX, CY);
+
+    // Raze laser de interceptare
+    for (let i = beams.length - 1; i >= 0; i--) {
+      const b = beams[i]; b.life -= dt * 4;
+      if (b.life <= 0) { beams.splice(i, 1); continue; }
+      g.strokeStyle = `rgba(47,190,113,${b.life.toFixed(2)})`; g.lineWidth = 2.6;
+      g.beginPath(); g.moveTo(CX, CY); g.lineTo(b.x, b.y); g.stroke();
+      g.fillStyle = `rgba(243,185,82,${b.life.toFixed(2)})`; g.font = '700 12px "JetBrains Mono", monospace';
+      g.fillText('+' + b.pts, b.x, b.y - 14 - (1 - b.life) * 16);
+    }
+    // Unde și particule de impact
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const rg = rings[i]; rg.life -= dt * 2.8;
+      if (rg.life <= 0) { rings.splice(i, 1); continue; }
+      g.strokeStyle = rg.col; g.globalAlpha = rg.life; g.lineWidth = 2;
+      g.beginPath(); g.arc(rg.x, rg.y, rg.r + (1 - rg.life) * rg.maxR, 0, Math.PI * 2); g.stroke();
+    }
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i]; d.x += d.vx * dt; d.y += d.vy * dt; d.life -= dt * 2.2;
+      if (d.life <= 0) { debris.splice(i, 1); continue; }
+      g.fillStyle = d.col; g.globalAlpha = d.life; g.fillRect(d.x - 1.5, d.y - 1.5, 3, 3);
+    }
+    g.globalAlpha = 1;
+
+    // Vectori ostili (romb tactic + urmă + etichetă)
+    for (const t of threats) {
+      const ang = Math.atan2(t.vy, t.vx);
+      // Urmă vector
+      g.strokeStyle = 'rgba(255,107,87,0.34)'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(t.x, t.y); g.lineTo(t.x - Math.cos(ang) * 34, t.y - Math.sin(ang) * 34); g.stroke();
+      // Romb tactic + paranteze lock
+      g.save(); g.translate(t.x, t.y); g.rotate(ang);
+      g.fillStyle = '#201316'; g.strokeStyle = '#FF6B57'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(13, 0); g.lineTo(-4, 9); g.lineTo(-9, 0); g.lineTo(-4, -9); g.closePath(); g.fill(); g.stroke();
+      g.restore();
+      g.fillStyle = '#F4F2EE'; g.font = '700 10px "JetBrains Mono", monospace'; g.textAlign = 'center';
+      g.fillText(t.label, t.x, t.y - 17);
+    }
+    // Telemetrie colțuri
+    g.fillStyle = '#6E727A'; g.font = '600 10.5px "JetBrains Mono", monospace';
+    g.textAlign = 'left'; g.fillText('PERIMETRU // INTERCEPTOR 360°', 18, 24);
+    g.textAlign = 'right'; g.fillText('COMBO ×' + Math.max(1, combo) + ' · ȚINTE ' + threats.length, W - 18, 24);
+    g.restore();
+  };
+  if (typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(draw);
+
+  fill(stage,
+    h('div', {class: 'card game-card'},
+      h('div', {class: 'game-head'},
+        h('div', {class: 'game-stats'},
+          h('span', {class: 'g-stat'}, monoLabel('SCOR'), scoreEl),
+          h('span', {class: 'g-stat'}, monoLabel('TIMP'), timeEl),
+          h('span', {class: 'g-stat'}, monoLabel('ARMURĂ'), armorEl)),
+        h('div', {class: 'game-btns'}, shieldBtn, startBtn)),
+      cv,
+      msgEl));
+  return () => { cancelAnimationFrame(raf); };
+}
+
+// ───────────────────────── 4. REFLEX MS (Start F1 în milisecunde + Grilă de ținte 25 s) ─────────────────────────
+function mountReflexGame(stage, info) {
+  const W = 780, H = 370;
+  let sub = 'f1'; // 'f1' | 'aim'
+  let f1State = 'idle', lights = 0, goAt = 0, timerId = 0, samples = [], lastMs = null, fault = false;
+  let aimRun = false, aimLeft = 25, aimHits = 0, aimShots = 0, aimTarget = null, aimTimes = [], aimPulse = [];
+  let raf = 0, lastT = 0;
+
+  const cv = h('canvas', {class: 'game-canvas', id: 'breath-canvas', width: W, height: H});
+  const btnEl = h('button', {type: 'button', class: 'btn', id: 'breath-toggle'}, icon('bolt', 16), h('span', {text: 'Pornește'}));
+  const stat1 = h('b', {text: '—'}), stat2 = h('b', {text: '0 / 5'});
+  const lbl1 = monoLabel('MEDIE'), lbl2 = monoLabel('ÎNCERCĂRI');
+  const msgEl = h('p', {class: 'game-msg', id: 'breath-msg', text: '5 porniri tip F1: așteaptă stingerea celor 5 LED-uri și apasă instant.'});
+
+  const stopTimers = () => { clearTimeout(timerId); timerId = 0; };
+  const sleepHint = avg => info.metrics.sleepScore >= 75 ? ` · Somn ${fmt.int(info.metrics.sleepScore)} susține reacția.` : '';
+  const tierOf = ms => ms <= 205 ? 'ELITĂ' : ms <= 250 ? 'RAPID' : ms <= 300 ? 'STABIL' : 'OBOSIT';
+
+  const startF1Round = () => {
+    stopTimers(); fault = false; f1State = 'arming'; lights = 0;
+    btnEl.querySelector('span').textContent = 'Așteaptă';
+    const stepLight = () => {
+      if (f1State !== 'arming') return;
+      lights++; Sfx.beep(false);
+      if (lights < 5) { timerId = setTimeout(stepLight, 460); }
+      else {
+        f1State = 'ready';
+        timerId = setTimeout(() => {
+          if (f1State !== 'ready') return;
+          lights = 0; f1State = 'go'; goAt = performance.now();
+          Sfx.beep(true);
+          btnEl.querySelector('span').textContent = 'ACUM';
+        }, 750 + Math.random() * 2100);
+      }
+    };
+    timerId = setTimeout(stepLight, 320);
+  };
+  const triggerF1 = () => {
+    if (f1State === 'idle' || f1State === 'done') {
+      if (samples.length >= 5) samples = [];
+      lastMs = null; stat2.textContent = samples.length + ' / 5';
+      startF1Round();
+      return;
+    }
+    if (f1State === 'arming' || f1State === 'ready') {
+      stopTimers(); fault = true; f1State = 'idle'; lights = 0;
+      Sfx.anvil('miss');
+      btnEl.querySelector('span').textContent = 'Reîncearcă';
+      msgEl.textContent = 'Start furat. Așteaptă stingerea completă a luminilor.';
+      return;
+    }
+    if (f1State === 'go') {
+      const ms = Math.max(85, Math.round(performance.now() - goAt));
+      lastMs = ms; samples.push(ms); f1State = 'idle';
+      const avg = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+      stat1.textContent = avg + ' ms'; stat2.textContent = samples.length + ' / 5';
+      Sfx.stamp();
+      if (samples.length >= 5) {
+        f1State = 'done';
+        const prev = Viu.state.daily['reflex_ms'];
+        if (!prev || avg < prev) Viu.state.daily['reflex_ms'] = avg;
+        const pts = Math.max(100, Math.round(1200 - avg * 2.5));
+        const res = Viu.recordGame('breath', pts, {xp: 65, unlock: 'halo'});
+        btnEl.querySelector('span').textContent = 'Joacă iar';
+        msgEl.textContent = `Medie ${avg} ms (${tierOf(avg)}) · +${res.gain} XP${sleepHint(avg)}`;
+      } else {
+        btnEl.querySelector('span').textContent = 'Următoarea';
+        msgEl.textContent = `Runda ${samples.length}: ${ms} ms · Apasă pentru runda următoare.`;
+      }
+    }
+  };
+
+  const spawnAim = () => {
+    aimTarget = {x: 84 + Math.random() * (W - 168), y: 74 + Math.random() * (H - 138), r: 24, at: performance.now()};
+  };
+  const startAim = () => {
+    aimRun = true; aimLeft = 25; aimHits = 0; aimShots = 0; aimTimes = []; aimPulse = [];
+    spawnAim(); btnEl.querySelector('span').textContent = 'Oprește';
+    stat1.textContent = '0'; stat2.textContent = '25 s';
+    msgEl.textContent = 'Lovește țintele hexagonale cât mai rapid și precis.';
+    Sfx.tap();
+  };
+  const finishAim = () => {
+    aimRun = false; aimTarget = null;
+    btnEl.querySelector('span').textContent = 'Joacă iar';
+    const acc = aimShots ? Math.round((aimHits / aimShots) * 100) : 0;
+    const avgMs = aimTimes.length ? Math.round(aimTimes.reduce((a, b) => a + b, 0) / aimTimes.length) : 0;
+    const pts = aimHits * 35 + acc * 4;
+    const res = Viu.recordGame('breath', pts, {xp: Math.max(35, Math.round(pts / 18)), unlock: 'halo'});
+    Sfx.spark();
+    msgEl.textContent = `${aimHits} ținte · precizie ${acc} %${avgMs ? ' · ' + avgMs + ' ms/țintă' : ''} · +${res.gain} XP.`;
+  };
+
+  btnEl.addEventListener('click', () => {
+    if (sub === 'f1') triggerF1();
+    else if (aimRun) finishAim();
+    else startAim();
+  });
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (sub === 'f1') { triggerF1(); return; }
+    if (!aimRun) { startAim(); return; }
+    const [mx, my] = pointerLogical(e, cv, W, H);
+    aimShots++;
+    if (aimTarget && Math.hypot(mx - aimTarget.x, my - aimTarget.y) <= aimTarget.r + 8) {
+      aimHits++;
+      aimTimes.push(Math.round(performance.now() - aimTarget.at));
+      aimPulse.push({x: aimTarget.x, y: aimTarget.y, life: 1});
+      stat1.textContent = String(aimHits);
+      Sfx.shield();
+      spawnAim();
+    } else { Sfx.tap(); }
+  });
+  const onKey = e => {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (sub === 'f1' && (e.code === 'Space' || e.code === 'Enter')) { e.preventDefault(); triggerF1(); }
+  };
+  document.addEventListener('keydown', onKey);
+
+  const draw = ts => {
+    raf = requestAnimationFrame(draw);
+    const dt = lastT ? Math.min(0.05, (ts - lastT) / 1000) : 0.016;
+    lastT = ts;
+    if (sub === 'aim' && aimRun) {
+      aimLeft = Math.max(0, aimLeft - dt);
+      stat2.textContent = Math.ceil(aimLeft) + ' s';
+      if (aimLeft <= 0) finishAim();
+    }
+    const g = setupHiDPI(cv, W, H); if (!g) return;
+    const ac = arenaAccent();
+    g.fillStyle = '#090B0E'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(255,255,255,0.035)'; g.lineWidth = 1;
+    for (let x = 39; x < W; x += 39) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+    for (let y = 37; y < H; y += 37) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+
+    if (sub === 'f1') {
+      // Bară de pornire F1 (5 module LED)
+      g.fillStyle = '#14161B'; g.fillRect(120, 62, W - 240, 114);
+      g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1.5; g.strokeRect(120, 62, W - 240, 114);
+      for (let i = 0; i < 5; i++) {
+        const lx = 186 + i * 102, ly = 119, lit = i < lights;
+        g.fillStyle = '#0A0B0E'; g.beginPath(); g.arc(lx, ly, 30, 0, Math.PI * 2); g.fill();
+        if (lit) { g.shadowColor = '#FF3B30'; g.shadowBlur = 24; }
+        g.fillStyle = lit ? '#FF453A' : f1State === 'go' ? '#2FBE71' : '#24181A';
+        g.beginPath(); g.arc(lx, ly, 22, 0, Math.PI * 2); g.fill();
+        g.shadowBlur = 0;
+      }
+      // Afișaj central ms
+      g.textAlign = 'center';
+      if (f1State === 'go') {
+        g.fillStyle = '#2FBE71'; g.font = '800 54px "Barlow Condensed", sans-serif';
+        g.fillText('APASĂ ACUM', W / 2, 250);
+      } else if (fault) {
+        g.fillStyle = '#FF6B57'; g.font = '800 44px "Barlow Condensed", sans-serif';
+        g.fillText('START FURAT', W / 2, 248);
+      } else if (lastMs !== null) {
+        g.fillStyle = ac; g.font = '800 62px "Barlow Condensed", sans-serif';
+        g.fillText(lastMs + ' ms', W / 2, 252);
+        g.fillStyle = '#8A8E96'; g.font = '600 12px "JetBrains Mono", monospace';
+        g.fillText('NIVEL: ' + tierOf(lastMs), W / 2, 278);
+      } else {
+        g.fillStyle = '#F4F2EE'; g.font = '800 34px "Barlow Condensed", sans-serif';
+        g.fillText(f1State === 'arming' || f1State === 'ready' ? 'CONCENTREAZĂ-TE...' : 'CALIBRARE NEURO-MOTORIE', W / 2, 246);
+      }
+      // Grafic bare ultimele 5 încercări
+      if (samples.length) {
+        samples.forEach((ms, i) => {
+          const bx = 215 + i * 74, bh = Math.min(54, Math.max(12, Math.round((ms / 450) * 54)));
+          g.fillStyle = ms <= 220 ? '#2FBE71' : ms <= 280 ? ac : '#FF6B57';
+          g.fillRect(bx, 344 - bh, 46, bh);
+          g.fillStyle = '#A7A9AE'; g.font = '600 10px "JetBrains Mono", monospace';
+          g.fillText(ms + 'ms', bx + 23, 358);
+        });
+      }
+    } else {
+      // Modul Ținte 25s
+      for (let i = aimPulse.length - 1; i >= 0; i--) {
+        const p = aimPulse[i]; p.life -= dt * 3.5;
+        if (p.life <= 0) { aimPulse.splice(i, 1); continue; }
+        g.strokeStyle = `rgba(47,190,113,${p.life.toFixed(2)})`; g.lineWidth = 2;
+        g.beginPath(); g.arc(p.x, p.y, 24 + (1 - p.life) * 28, 0, Math.PI * 2); g.stroke();
+      }
+      if (aimTarget) {
+        const {x, y, r} = aimTarget;
+        g.strokeStyle = ac; g.lineWidth = 2.2;
+        g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke();
+        g.fillStyle = 'rgba(243,185,82,0.16)'; g.fill();
+        g.beginPath(); g.moveTo(x - r - 8, y); g.lineTo(x + r + 8, y); g.moveTo(x, y - r - 8); g.lineTo(x, y + r + 8); g.stroke();
+        g.fillStyle = '#FFF3C4'; g.beginPath(); g.arc(x, y, 4.5, 0, Math.PI * 2); g.fill();
+      } else {
+        g.fillStyle = '#A7A9AE'; g.font = '700 22px "Barlow Condensed", sans-serif'; g.textAlign = 'center';
+        g.fillText('APASĂ PORNEȘTE PENTRU GRILA DE 25 SECUNDE', W / 2, H / 2);
+      }
+    }
+    g.fillStyle = '#6E727A'; g.font = '600 10.5px "JetBrains Mono", monospace';
+    g.textAlign = 'left'; g.fillText(sub === 'f1' ? 'BENCHMARK // START F1 (MS)' : 'BENCHMARK // PRECIZIE ȚINTE 25 S', 18, 24);
+  };
+  if (typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(draw);
+
+  const switchSub = next => {
+    if (sub === next) return;
+    stopTimers(); aimRun = false; aimTarget = null; f1State = 'idle'; lights = 0; sub = next;
+    btnEl.querySelector('span').textContent = 'Pornește';
+    lbl1.textContent = sub === 'f1' ? 'MEDIE' : 'ȚINTE';
+    lbl2.textContent = sub === 'f1' ? 'ÎNCERCĂRI' : 'TIMP';
+    stat1.textContent = sub === 'f1' ? '—' : '0';
+    stat2.textContent = sub === 'f1' ? '0 / 5' : '25 s';
+    msgEl.textContent = sub === 'f1' ? '5 porniri tip F1: așteaptă stingerea LED-urilor și apasă instant.' : 'Lovește cât mai multe ținte în 25 de secunde.';
+    Sfx.tap();
+  };
+  const seg = h('div', {class: 'seg'},
+    h('button', {type: 'button', class: 'seg-btn active', onclick: e => { for (const b of e.currentTarget.parentNode.children) b.classList.remove('active'); e.currentTarget.classList.add('active'); switchSub('f1'); }}, 'Start F1'),
+    h('button', {type: 'button', class: 'seg-btn', onclick: e => { for (const b of e.currentTarget.parentNode.children) b.classList.remove('active'); e.currentTarget.classList.add('active'); switchSub('aim'); }}, 'Ținte 25s'));
+
+  fill(stage,
+    h('div', {class: 'card game-card'},
+      h('div', {class: 'game-head'},
+        h('div', {class: 'game-stats'},
+          h('span', {class: 'g-stat'}, lbl1, stat1),
+          h('span', {class: 'g-stat'}, lbl2, stat2)),
+        seg,
+        btnEl),
+      cv,
+      msgEl));
+  return () => { stopTimers(); cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); };
+}
+
+Site.register('arena', Arena);

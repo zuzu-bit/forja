@@ -1,4 +1,5 @@
-// RAPORT DE ZI · Azi — cifrele zilei (rație, marș, noaptea trecută), mascota și banda „Legături” (un post pe secțiune).
+// CENTRU DE COMANDĂ · Azi — Indice de pregătire, grad și emblemă tactică, cifrele zilei (rație, marș, noaptea trecută),
+// Ordine de zi, harta de ritm pe 12 săptămâni, mascota FORJA și banda „Legături”.
 const Azi = {
   data: null, body: null, ownChip: true,
   mount(body) { Azi.body = body; },
@@ -7,7 +8,7 @@ const Azi = {
     Poll.every('azi:data', 300000, () => Azi.load(false), true);
   },
   /** O dată la intrare, pentru punctele de stare din navigare. */
-  prefetch() { if (!Azi.data) Azi.fetch().then(d => { if (d) Site.setLinks(d.links); }).catch(() => {}); },
+  prefetch() { if (!Azi.data) Azi.fetch().then(d => { if (d) { Site.setLinks(d.links); Viu.renderHud(); } }).catch(() => {}); },
   async fetch() { const d = await api('/insights/api/azi'); Azi.data = d; if (d?.me) Site.setMe(d.me); return d; },
   load(first) {
     return loadInto('azi', Azi.body, () => Azi.fetch(), d => { Site.setLinks(d.links); Azi.render(d); }, {replaceOnError: first});
@@ -20,6 +21,43 @@ const Azi = {
     const bubble = !onCount ? 'Te aștept pe teren.' : share === 1 ? 'Toți la post.' : share >= 0.7 ? 'Aproape toți la post.' : share >= 0.4 ? 'Câteva posturi tac.' : 'Multe posturi tac.';
     setChip('azi', {state: onCount ? 'on' : 'off', lastAt: d.updated_at}, onCount ? `${onCount} DIN ${total} LA POST` : 'FĂRĂ SEMNAL');
 
+    Viu.renderHud();
+    const info = Viu.xpInfo();
+    const quests = Viu.quests();
+    const badges = Viu.badges();
+    const earnedBadges = badges.filter(b => b.earned).length;
+    const heat = Viu.heatmapDays(12);
+
+    // ── Centrul tactic: Emblemă metalică, Grad/XP, Indice de pregătire (0–100), Serie & acțiuni ──
+    const vatraBanner = h('section', {class: 'card vatra-banner'},
+      h('div', {class: 'vatra-grid'},
+        h('div', {class: 'vatra-left'},
+          h('div', {class: 'vatra-id'},
+            h('button', {type: 'button', class: 'emblem-btn', title: 'Schimbă emblema și tema', onclick: () => Viu.openWardrobe()},
+              tacticalEmblem(Viu.state.hat, 62, Viu.state.aura)),
+            h('div', {class: 'vatra-id-text'},
+              h('div', {class: 'vatra-head'},
+                stamp('GRAD ' + info.level + ' · ' + info.rank.name.toUpperCase(), 'amber'),
+                h('span', {class: 'streak-pill', title: 'Zile active la rând'}, icon('flame', 14, 'amber'), h('b', {text: info.streak + (info.streak === 1 ? ' zi' : ' zile')}))),
+              h('div', {class: 'vatra-xp'},
+                h('div', {class: 'vatra-xp-top'},
+                  h('span', {class: 'vatra-xp-num'}, h('b', {text: fmt.int(info.xp)}), ' XP'),
+                  h('span', {class: 'mono', text: info.nextRank ? 'ÎNCĂ ' + fmt.int(info.toNext) + ' PÂNĂ LA ' + info.nextRank.name.toUpperCase() : 'GRAD MAXIM'})),
+                bar(info.pct, 'amber')))),
+          info.buffs.length ? h('div', {class: 'buff-row'}, info.buffs.map(b =>
+            h('span', {class: 'buff-chip ' + b.tone, title: b.tip}, icon('spark', 12), h('span', {text: b.label})))) : null,
+          h('div', {class: 'vatra-actions'},
+            h('button', {type: 'button', class: 'btn', onclick: () => { Sfx.tap(); go('arena'); }}, icon('arena', 17), h('span', {text: 'Arena'})),
+            h('button', {type: 'button', class: 'btn btn-secondary', onclick: () => Viu.openWardrobe()}, icon('crown', 16), h('span', {text: 'Emblemă'})),
+            h('button', {type: 'button', class: 'btn btn-secondary', onclick: () => Viu.openBadges()}, icon('trophy', 16), h('span', {text: 'Insigne · ' + earnedBadges})),
+            h('button', {type: 'button', class: 'chip-btn', onclick: () => Viu.shareCard()}, icon('download', 14), h('span', {text: 'Card PNG'})))),
+        h('div', {class: 'readiness-box'},
+          monoLabel('PREGĂTIRE AZI'),
+          ring(info.readiness.score / 100, 108, 8, info.readiness.score >= 75 ? 'url(#g-olive)' : 'url(#g-amber)',
+            h('div', null, h('b', {text: info.readiness.score ? fmt.int(info.readiness.score) : '—'}), h('small', {text: info.readiness.state}))),
+          h('span', {class: 'mono dim', text: 'SOMN · MIȘCARE · FOCUS'}))));
+
+    // ── Cele 3 carduri ale zilei (Rație, Marș, Stingerea) ──
     const kcalTarget = num(t.kcalTarget);
     const ratie = h('a', {href: '#ratie', class: 'card tile-hero'},
       h('div', {class: 'tile-top'}, monoLabel('RAȚIE'), icon('ratie', 18, 'dimmed')),
@@ -44,10 +82,48 @@ const Azi = {
       somn = h('a', {href: '#somn', class: 'card tile-hero tile-night'}, h('div', {class: 'tile-top'}, monoLabel('STINGEREA'), icon('moon', 18, 'dimmed')),
         h('div', {class: 'tile-big'}, hero('—')), h('span', {class: 'tile-foot', text: 'Nimic azi-noapte'}));
     }
-    const side = h('div', {class: 'azi-side'}, mascot({size: 150, state: share === 1 ? 'happy' : !onCount ? 'thinking' : 'idle', hat: 'helmet', bubble}), warmQuote('general', 3));
+
+    const side = h('div', {class: 'azi-side'}, mascot({size: 136, state: share === 1 ? 'happy' : !onCount ? 'thinking' : 'idle', hat: 'helmet', bubble}), warmQuote('general', 3));
+
+    // ── Ordine de zi + Ritm 12 săptămâni ──
+    const questCard = h('section', {class: 'card quests-card'},
+      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Ordine de zi'}), monoLabel(quests.filter(q => q.claimed).length + ' / ' + quests.length + ' CONFIRMATE', 'accent')),
+      h('div', {class: 'quest-list'}, quests.map(q =>
+        h('div', {class: 'quest-row' + (q.claimed ? ' done' : q.ready ? ' ready' : '')},
+          h('span', {class: 'quest-ic'}, icon(q.icon, 18)),
+          h('div', {class: 'quest-body'},
+            h('div', {class: 'quest-top'}, h('b', {text: q.title}), h('span', {class: 'mono', text: '+' + q.xp + ' XP'})),
+            h('span', {class: 'quest-sub', text: q.sub}),
+            bar(q.progress, q.claimed ? 'run' : 'amber')),
+          q.claimed
+            ? stamp('BIFAT', 'amber')
+            : q.ready
+              ? h('button', {type: 'button', class: 'chip-btn claim-btn', onclick: ev => Viu.claimQuest(q.id, ev)}, icon('spark', 13), h('span', {text: 'Încasează'}))
+              : q.action
+                ? h('button', {type: 'button', class: 'chip-btn', onclick: () => { Sfx.tap(); q.action(); }}, h('span', {text: 'Deschide'}))
+                : h('span', {class: 'mono dim', text: Math.round(q.progress * 100) + ' %'})))));
+
+    const activeDays = heat.filter(x => x.lvl > 0).length;
+    const heatTip = h('span', {class: 'heat-tip mono', text: 'SELECTEAZĂ O ZI DIN GRILĂ'});
+    const heatGrid = h('div', {class: 'viu-heat', role: 'img', 'aria-label': 'Activitate pe 12 săptămâni'}, heat.map(d =>
+      h('button', {type: 'button', class: 'vh-cell l' + d.lvl, title: fmt.day(d.ms) + (d.notes.length ? ' · ' + d.notes.join(', ') : ' · fără activitate'),
+        onmouseenter: () => { heatTip.textContent = (fmt.day(d.ms) + (d.notes.length ? ' · ' + d.notes.join(' · ') : ' · fără date')).toUpperCase(); },
+        onclick: () => { Sfx.tap(); heatTip.textContent = (fmt.day(d.ms) + (d.notes.length ? ' · ' + d.notes.join(' · ') : ' · fără date')).toUpperCase(); }})));
+    const rhythmCard = h('section', {class: 'card rhythm-card'},
+      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Consistență'}), monoLabel(activeDays + ' ZILE · 12 SĂPT.')),
+      heatGrid,
+      h('div', {class: 'heat-foot'},
+        heatTip,
+        h('div', {class: 'heat-legend', 'aria-hidden': 'true'}, h('span', {class: 'mono', text: '0'}), ...[0, 1, 2, 3, 4].map(l => h('i', {class: 'vh-sq l' + l})), h('span', {class: 'mono', text: 'MAX'}))),
+      h('div', {class: 'rhythm-links'},
+        h('a', {href: '#teren', class: 'chip-btn', onclick: () => Sfx.tap()}, icon('teren', 14), h('span', {text: 'Teren și ceață'})),
+        h('a', {href: '#arena', class: 'chip-btn', onclick: () => Sfx.tap()}, icon('arena', 14), h('span', {text: 'Arena tactică'}))));
+
     const links = h('div', {class: 'links'}, (d.links || []).map(l => linkTile(l)));
-    fill(Azi.body, 
+    fill(Azi.body,
+      vatraBanner,
       h('div', {class: 'azi-grid'}, h('div', {class: 'azi-tiles'}, ratie, mars, somn), side),
+      h('div', {class: 'vatra-mid'}, questCard, rhythmCard),
       h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Legături'}), monoLabel(fmt.day(Date.now()).toUpperCase())),
       links);
   },

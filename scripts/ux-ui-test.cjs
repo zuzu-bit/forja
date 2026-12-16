@@ -15,7 +15,7 @@ try { ({JSDOM} = require(process.env.FORJA_JSDOM || require.resolve('jsdom', {pa
 catch { throw Error('Run npm ci --prefix server, or set FORJA_JSDOM to an installed jsdom package path.'); }
 const html = fs.readFileSync(path.join(server, 'insights.html'), 'utf8');
 const source = clientSource();
-const SECTIONS = ['azi', 'teren', 'camarazi', 'gasire', 'inventar', 'somn', 'ratie', 'mars', 'muzica', 'paza', 'concentrare', 'ecran', 'cont'];
+const SECTIONS = ['azi', 'arena', 'teren', 'camarazi', 'gasire', 'inventar', 'somn', 'ratie', 'mars', 'muzica', 'paza', 'concentrare', 'ecran', 'cont'];
 const tick = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(fn, label, ms = 3000) { const start = Date.now(); while (Date.now() - start < ms) { if (fn()) return; await tick(10); } throw Error('Timed out: ' + label); }
 
@@ -32,6 +32,7 @@ function page({hash = '', storage = {}, profile = 'rich', fail = [], visible = t
   w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
   w.HTMLMediaElement.prototype.pause = () => {};
   w.HTMLMediaElement.prototype.load = () => {};
+  w.HTMLCanvasElement.prototype.getContext = () => null;
   w.crypto.randomUUID = randomUUID;
   w.URL.createObjectURL = () => 'blob:local-fixture';
   w.URL.revokeObjectURL = () => {};
@@ -67,7 +68,7 @@ function page({hash = '', storage = {}, profile = 'rich', fail = [], visible = t
   for (const [k, v] of Object.entries(storage)) w.localStorage.setItem(k, v);
   const fixture = createFixture(profile, Date.now(), {fail});
   installMockFetch(w, fixture);
-  w.eval(source + '\nwindow.__ux = {Site, Auth, Poll, MapHost, Circle, Explore, Gasire, Teren, Inventar, Somn, Cont, Camarazi, Azi, signOut, route, parseHash, fmt, plural, fill};');
+  w.eval(source + '\nwindow.__ux = {Site, Auth, Poll, MapHost, Circle, Explore, Gasire, Teren, Inventar, Somn, Cont, Camarazi, Azi, Arena, Viu, signOut, route, parseHash, fmt, plural, fill};');
   const $ = id => { const n = w.document.getElementById(id); assert(n, `Missing #${id}`); return n; };
   const call = (suffix, method = 'GET') => fixture.calls.findLast(c => c.route.endsWith(suffix) && c.method === method);
   return {dom, w, $, fixture, errors, renderers, sockets, call, ux: w.__ux, setVisible(v) { visibility = v ? 'visible' : 'hidden'; w.document.dispatchEvent(new w.Event('visibilitychange')); }};
@@ -204,13 +205,13 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     clean(p);
   });
 
-  await check('navigation: 13 sections by hash, sidebar groups, phone bar Azi · Teren · Găsire · Mai mult, unknown hash → #azi', async () => {
+  await check('navigation: 14 sections by hash, sidebar groups, phone bar Azi · Teren · Găsire · Mai mult, unknown hash → #azi', async () => {
     const p = page();
     await tick(20); await login(p);
     const groups = [...p.w.document.querySelectorAll('#rail-nav .nav-label')].map(n => n.textContent);
     assert.deepEqual(groups, ['ZIUA', 'LUMEA', 'CORPUL', 'TELEFONUL']);
     assert.deepEqual([...p.w.document.querySelectorAll('#tabbar-items .tab-item')].map(n => n.textContent.trim()), ['Azi', 'Teren', 'Găsire', 'Mai mult']);
-    assert.deepEqual([...p.w.document.querySelectorAll('#more-grid a')].map(a => a.getAttribute('href')), ['#camarazi', '#somn', '#ratie', '#mars', '#inventar', '#muzica', '#paza', '#concentrare', '#ecran', '#cont'], 'the sheet follows the sidebar groups');
+    assert.deepEqual([...p.w.document.querySelectorAll('#more-grid a')].map(a => a.getAttribute('href')), ['#arena', '#camarazi', '#somn', '#ratie', '#mars', '#inventar', '#muzica', '#paza', '#concentrare', '#ecran', '#cont'], 'the sheet follows the sidebar groups');
     for (const id of SECTIONS) {
       await open(p, id);
       for (const other of SECTIONS) assert.equal(p.$('s-' + other).hidden, other !== id, `${other} while on ${id}`);
@@ -615,6 +616,39 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     assert(![...p.w.document.querySelectorAll('#app b')].some(b => b.textContent === 'bold'));
     assert.match(p.$('s-camarazi').textContent, /<img src=x onerror=alert\(1\)>/);
     assert.match(p.$('s-inventar').textContent, /<script>x\(\)<\/script>/);
+    clean(p);
+  });
+
+  await check('FORJA Viu: Vatra HUD, quests claim, wardrobe equip, heatmap, badges and Arena mini-games', async () => {
+    const p = page();
+    await tick(20); await login(p);
+    await until(() => p.$('body-azi').querySelector('.vatra-banner'), 'vatra');
+    assert(p.$('rail-hud').querySelector('.hud-card'), 'sidebar XP HUD');
+    assert.equal(p.$('body-azi').querySelectorAll('.vh-cell').length, 84, '12-week heatmap');
+    assert.equal(p.$('body-azi').querySelectorAll('.quest-row').length, 3, '3 daily quests');
+    const claim = p.$('body-azi').querySelector('.claim-btn');
+    if (claim) {
+      const xpBefore = p.ux.Viu.xpInfo().xp;
+      claim.click(); await tick(30);
+      assert(p.ux.Viu.xpInfo().xp > xpBefore, 'claiming a quest adds XP');
+    }
+    p.ux.Viu.openWardrobe(); await tick(20);
+    assert(p.$('sheet-dialog').open && p.$('sheet-body').querySelectorAll('.ward-item').length >= 6);
+    p.$('sheet-close').click();
+    p.ux.Viu.openBadges(); await tick(20);
+    assert(p.$('sheet-dialog').open && p.$('sheet-body').querySelectorAll('.badge-card').length === 8);
+    p.$('sheet-close').click();
+    // Arena: all 4 tabs mount cleanly without errors
+    await open(p, 'arena');
+    await until(() => p.$('arena-stage').querySelector('#forge-canvas'), 'forge game');
+    p.$('forge-hit').click(); await tick(20);
+    assert.equal(p.$('forge-hit').textContent.trim(), 'Lovește');
+    p.$('arena-tab-geo').click(); await tick(30);
+    assert(p.$('arena-stage').querySelector('#geo-canvas'));
+    p.$('arena-tab-forest').click(); await tick(30);
+    assert(p.$('arena-stage').querySelector('#forest-canvas'));
+    p.$('arena-tab-breath').click(); await tick(30);
+    assert(p.$('arena-stage').querySelector('#breath-canvas'));
     clean(p);
   });
 

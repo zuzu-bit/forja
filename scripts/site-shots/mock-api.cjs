@@ -159,6 +159,13 @@ function createApi(fixture, assets, {fail = []} = {}) {
     m = /^\/insights\/api\/ratie\/photo\/([A-Za-z0-9_-]+)$/.exec(path);
     if (m && method === 'GET') return blob('meal:' + m[1]) || json({error: 'Poza nu mai este aici.'}, 404);
 
+    // ——— FORJA Viu (/v2/viu/state) ———
+    if (path === '/v2/viu/state') {
+      f.viu = f.viu || {v: 1, bonusXp: 0, hat: 'helmet', aura: 'ember', sfx: true, fog: false, shields: 0, claims: {}, unlocked: ['helmet', 'ember'], scores: {forge: 0, geo: 0, forest: 0, breath: 0}, daily: {}, checkins: [], updatedAt: 0};
+      if (method === 'PUT') { f.viu = {...f.viu, ...data, updatedAt: pageNow()}; }
+      return json(f.viu);
+    }
+
     unmocked.push(method + ' ' + path);
     return json({error: 'UNMOCKED ' + method + ' ' + path}, 404);
   }

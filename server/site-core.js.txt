@@ -91,7 +91,16 @@ const ICONS = {
   key: 'M8 14a4 4 0 1 1 3.5-6h9.5v3h-2v2h-3v-2h-4.5A4 4 0 0 1 8 14z',
   eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 15a3 3 0 1 0 0-6a3 3 0 1 0 0 6z',
   bolt: 'M13 2 5 13.5h6L10 22l8-11.5h-6L13 2z',
-  ecran: 'M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM9.5 7h5M9.5 10.5h5M9.5 14h3M11 18.5h2'
+  ecran: 'M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM9.5 7h5M9.5 10.5h5M9.5 14h3M11 18.5h2',
+  arena: 'M6 12h4M8 10v4M15.5 11.5h.01M17.5 13.5h.01M6.5 6.5h11a4.5 4.5 0 0 1 4.4 5.4l-.8 3.6a3 3 0 0 1-5 1.5L14 15h-4l-2.1 2a3 3 0 0 1-5-1.5l-.8-3.6A4.5 4.5 0 0 1 6.5 6.5z',
+  flame: 'M12 2.5c2.2 3.1 6 5.6 6 10.2a6 6 0 1 1-12 0c0-2.1.8-4 2.1-5.6.2 1.6 1 2.7 2 3.2-.2-2.8.6-5.4 1.9-7.8z',
+  trophy: 'M8 4h8v5a4 4 0 1 1-8 0V4zM6 5H4v2a3 3 0 0 0 3 3M18 5h2v2a3 3 0 0 1-3 3M12 13v4M9 20h6M10 17h4',
+  spark: 'M12 2.5 14.3 9l6.2 2.5-6.2 2.5L12 20.5 9.7 14 3.5 11.5 9.7 9 12 2.5z',
+  soundOn: 'M11 5 6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12',
+  soundOff: 'M11 5 6 9H3v6h3l5 4V5zM16 9l5 6M21 9l-5 6',
+  fog: 'M4 9h10a3 3 0 1 0-2.8-4M3 14h15a2.5 2.5 0 1 1-2.3 3.4M6 19h8',
+  target: 'M12 21a9 9 0 1 0 0-18a9 9 0 1 0 0 18zM12 16.5a4.5 4.5 0 1 0 0-9a4.5 4.5 0 1 0 0 9zM12 12h.01',
+  crown: 'M3.5 18h17l-1.5-10-4.5 4-2.5-6-2.5 6-4.5-4L3.5 18z'
 };
 function icon(name, size = 20, cls = '') {
   return s('svg', {class: 'ic' + (cls ? ' ' + cls : ''), width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false'},
@@ -284,6 +293,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ───────────────────────── Secțiunile (§3.1) ─────────────────────────
 const SECTIONS = [
   {id: 'azi', nav: 'Azi', stamp: 'RAPORT DE ZI', title: 'Azi', group: 'Ziua', icon: 'azi'},
+  {id: 'arena', nav: 'Arena', stamp: 'ARENA', title: 'Arena', group: 'Ziua', icon: 'arena'},
   {id: 'teren', nav: 'Teren', stamp: 'TEREN', title: 'Harta', group: 'Lumea', icon: 'teren', full: true},
   {id: 'camarazi', nav: 'Camarazi', stamp: 'CAMARAZI', title: 'Prieteni', group: 'Lumea', icon: 'camarazi'},
   {id: 'gasire', nav: 'Găsire', stamp: 'GĂSIRE', title: 'Telefonul tău', group: 'Lumea', icon: 'gasire', full: true},
@@ -300,7 +310,8 @@ const SECTIONS = [
 const SECTION = Object.fromEntries(SECTIONS.map(x => [x.id, x]));
 /** Explicațiile trăiesc în punctul „i” (dieta de text), nu pe ecran. */
 const INFO = {
-  azi: 'Raportul zilei adună ce trimite telefonul: mesele, mișcarea și noaptea trecută. Legăturile arată fiecare post: la post (a trimis de curând), tăcut (a trimis mai demult) sau fără semnal. Apasă pe un post ca să-l deschizi.',
+  azi: 'Raportul zilei adună telemetria din telefon: indicele de pregătire, mesele, mișcarea și noaptea trecută. Aici îți alegi emblema, tema de accent și urmărești consistența pe 12 săptămâni.',
+  arena: 'Patru module tactice HiDPI legate de datele tale reale: Forja de Oțel (cu bonus din somn și Focus), Radar Recon (coordonate pe terenul tău sau România), Interceptor 360° (contra aplicațiilor care te distrag) și Reflex ms (test F1 și ținte 25 s).',
   teren: 'Zonele de 150 m și locurile tale vin din harta FORJA cât contractul e semnat. Culoarea arată cum ai cucerit zona: pe jos, alergând sau pe bicicletă. Numele, stelele și nota unui loc se pot schimba de aici; telefonul le preia la următoarea deschidere a hărții. Fila Azi arată pe unde ai fost și unde ai stat în ultimele 24 de ore, doar pentru tine; mai vechi se șterge singur. Camarazii apar doar când nu sunt fantome.',
   camarazi: 'Aceiași camarazi ca în aplicație. Poziția și melodia apar doar cât nu sunt fantome; melodia, doar dacă e de acum cel mult 10 minute. Km-ii săptămânii, ultima tură și locurile lor sunt cele din FORJA. Familia ta te vede și în fantomă. Din agendă apar doar numărătorile și numele din FORJA, niciodată numele din agenda ta. Codul tău de invitație se folosește în FORJA, la Camarazi.',
   gasire: 'Cât e semnat contractul, telefonul își lasă aici ultima poziție și bateria, doar pentru tine. De aici îl suni sau îl urmărești 10 minute; telefonul arată atunci o notificare. Închis sau descărcat, rămâne ultima poziție, 7 zile.',
@@ -515,7 +526,7 @@ function buildNav() {
 }
 function navLink(x, cls) {
   const a = h('a', {href: '#' + x.id, class: cls, dataset: {nav: x.id}}, icon(x.icon, cls === 'tab-item' ? 22 : 19), h('span', {class: 'nav-text', text: x.nav}));
-  if (x.id !== 'azi') a.append(h('i', {class: 'dot off', dataset: {linkDot: x.id}, 'aria-hidden': 'true'}));
+  if (x.id !== 'azi' && x.id !== 'arena') a.append(h('i', {class: 'dot off', dataset: {linkDot: x.id}, 'aria-hidden': 'true'}));
   a.addEventListener('click', () => { if (cls === 'more-item') closeMore(); });
   return a;
 }
@@ -569,6 +580,7 @@ function enterApp() {
   showScreen('app');
   Site.started = true;
   $('rail-email').textContent = Auth.session?.email || '';
+  Viu.init();
   route();
   Site.modules.azi?.prefetch?.();
 }
@@ -578,6 +590,7 @@ function signOut(message = '') {
   Auth.session = null; Auth.forget();
   x?.controller.abort();
   Poll.stopAll();
+  Viu.reset();
   for (const m of Object.values(Site.modules)) { try { m.reset?.(); } catch { /* fiecare modul își curăță singur starea */ } }
   for (const id of Site.mounted) { const el = $('s-' + id); if (el) el.replaceChildren(); }
   Site.mounted.clear(); Site.current = null; Site.detail = null; Site.links = {}; Site.me = null; Site.started = false;

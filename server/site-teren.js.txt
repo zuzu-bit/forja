@@ -124,7 +124,7 @@ const SPORT_WORD = {run: 'alergare', walk: 'mers', ride: 'bicicletă'};
 // ───────────────────────── Secțiunea ─────────────────────────
 const MODE_LABELS = {walk: 'Pe jos', run: 'Alergare', ride: 'Bicicletă'};
 const Teren = {
-  body: null, slot: null, panel: null, tab: null, fitted: false, selected: null, pendingFocus: null, focusRoute: null, off: null, exploreError: null, circleError: null,
+  body: null, slot: null, panel: null, tab: null, fitted: false, selected: null, pendingFocus: null, focusRoute: null, pendingFly: null, quest: null, off: null, exploreError: null, circleError: null,
   mount(body) {
     Teren.slot = h('div', {class: 'map-slot', id: 'teren-map'});
     Teren.panel = h('aside', {class: 'map-panel', id: 'teren-panel', 'aria-label': 'Terenul tău'});
@@ -134,10 +134,11 @@ const Teren = {
   controls() {
     const ctrl = h('div', {class: 'map-ctrls'},
       h('button', {type: 'button', class: 'map-btn', id: 'teren-3d', 'aria-pressed': 'false', title: '3D', onclick: () => {
-        const r = MapHost.renderer; if (!r || !r.set3D(!r.threeD)) return; const b = $('teren-3d'); b.setAttribute('aria-pressed', String(r.threeD)); b.querySelector('span').textContent = r.threeD ? '2D' : '3D';
+        const r = MapHost.renderer; if (!r || !r.set3D(!r.threeD)) return; Sfx.tap(); const b = $('teren-3d'); b.setAttribute('aria-pressed', String(r.threeD)); b.querySelector('span').textContent = r.threeD ? '2D' : '3D';
       }}, icon('cube', 18), h('span', {text: '3D'})),
+      h('button', {type: 'button', class: 'map-btn', id: 'teren-fog', 'aria-pressed': 'false', title: 'Ceață de război pe zonele necucerite', onclick: () => Teren.toggleFog()}, icon('fog', 18), h('span', {text: 'Ceață'})),
       h('button', {type: 'button', class: 'map-btn', id: 'teren-layers-btn', 'aria-expanded': 'false', 'aria-controls': 'teren-layers', title: 'Straturi', onclick: () => Teren.toggleLayers()}, icon('layers', 18), h('span', {text: 'Straturi'})),
-      h('button', {type: 'button', class: 'map-btn', id: 'teren-fit', title: 'Centrează pe terenul tău', onclick: () => { Teren.pendingFocus = null; MapHost.renderer?.fitOwn(Teren.padding()); }}, icon('locate', 18), h('span', {text: 'Centrează'})));
+      h('button', {type: 'button', class: 'map-btn', id: 'teren-fit', title: 'Centrează pe terenul tău', onclick: () => { Sfx.tap(); Teren.pendingFocus = null; MapHost.renderer?.stopFly?.(); MapHost.renderer?.fitOwn(Teren.padding()); }}, icon('locate', 18), h('span', {text: 'Centrează'})));
     const layers = h('div', {class: 'layers-pop', id: 'teren-layers', hidden: true, role: 'group', 'aria-label': 'Straturi'},
       monoLabel('STRATURI'),
       ...[['heat', 'Strălucire'], ['territories', 'Teritorii'], ['streets', 'Străzile tale'], ['places', 'Locuri'], ['friends', 'Camarazi'], ['day', 'Ziua ta']].map(([key, label]) =>
@@ -146,9 +147,40 @@ const Teren = {
         h('button', {type: 'button', class: 'seg-btn active', dataset: {theme: 'night'}, onclick: e => Teren.theme('night', e)}, 'Noapte'),
         h('button', {type: 'button', class: 'seg-btn', dataset: {theme: 'day'}, onclick: e => Teren.theme('day', e)}, 'Zi'))));
     const chips = h('div', {class: 'map-chips', id: 'teren-chips'});
+    const flyHud = h('div', {class: 'fly-hud', id: 'teren-fly-hud', hidden: true},
+      h('div', {class: 'fly-top'}, stamp('ZBOR 3D', 'amber'), h('span', {class: 'mono', id: 'teren-fly-km', text: '0,0 km'}),
+        h('button', {type: 'button', class: 'chip-btn', onclick: () => Teren.stopFly()}, icon('stop', 13), h('span', {text: 'Oprește'}))),
+      h('span', {class: 'bar amber'}, h('i', {id: 'teren-fly-bar', style: {width: '0%'}})));
     const empty = h('div', {class: 'map-empty', id: 'teren-empty', hidden: true});
-    Teren.slot.append(chips, ctrl, layers, empty);
+    Teren.slot.append(chips, flyHud, ctrl, layers, empty);
   },
+  toggleFog(force) {
+    const r = MapHost.renderer;
+    const next = force !== undefined ? !!force : !(r?.fog ?? Viu.state.fog);
+    Viu.state.fog = next;
+    Viu.save();
+    r?.setFog?.(next);
+    const b = $('teren-fog'); if (b) b.setAttribute('aria-pressed', String(next));
+    if (force === undefined) { Sfx.tap(); toast(next ? 'Ceață de război activă.' : 'Ceață oprită.', true); }
+  },
+  startFly(polyline) {
+    const r = MapHost.renderer;
+    if (!r?.ready || !r.flyRoute || !polyline) return false;
+    Sfx.spark();
+    const hud = $('teren-fly-hud'), barEl = $('teren-fly-bar'), kmEl = $('teren-fly-km');
+    if (hud) hud.hidden = false;
+    const b3d = $('teren-3d'); if (b3d) { b3d.setAttribute('aria-pressed', 'true'); b3d.querySelector('span').textContent = '2D'; }
+    return r.flyRoute(polyline, {
+      padding: Teren.padding(),
+      onProgress: ({pct, km, totalKm}) => {
+        if (barEl) barEl.style.width = Math.round(pct * 100) + '%';
+        if (kmEl) kmEl.textContent = fmt.dec(km, 1) + ' / ' + fmt.dec(totalKm, 1) + ' km';
+      },
+      onDone: () => { Sfx.stamp(); if (hud) hud.hidden = true; },
+      onStop: () => { if (hud) hud.hidden = true; }
+    });
+  },
+  stopFly() { MapHost.renderer?.stopFly?.(); const hud = $('teren-fly-hud'); if (hud) hud.hidden = true; },
   theme(name, e) { MapHost.renderer?.setTheme(name); for (const b of e.currentTarget.parentNode.children) b.classList.toggle('active', b.dataset.theme === name); },
   toggleLayers(force) { const pop = $('teren-layers'), open = force !== undefined ? force : pop.hidden; pop.hidden = !open; $('teren-layers-btn').setAttribute('aria-expanded', String(open)); },
   padding() { const wide = matchMedia('(min-width: 1024px)').matches; return wide ? {top: 90, bottom: 60, left: 60, right: 420} : {top: 80, bottom: 40, left: 36, right: 36}; },
@@ -182,21 +214,26 @@ const Teren = {
   refreshCircle() {
     return Circle.load().catch(e => { if (e?.name === 'AbortError') return; Teren.circleError = e?.message || 'Nu a mers.'; if (Site.current === 'teren') Teren.renderPanel(); });
   },
-  leave() { Teren.toggleLayers(false); Circle.subscribers.delete(Teren.sub); Teren.off?.(); Teren.off = null; },
+  leave() { Teren.stopFly(); Teren.toggleLayers(false); Circle.subscribers.delete(Teren.sub); Teren.off?.(); Teren.off = null; },
   /** Trimite totul spre hartă prin setData; prima dată potrivește camera pe datele tale. */
   push() {
     const r = MapHost.renderer, c = Circle.data, e = Explore.data;
+    Teren.quest = window.ForjaMapRenderer?.geo?.nextTarget?.(e?.cells, c?.me) || null;
     if (r?.ready) {
       r.setMode('teren');
+      if (Viu.state.fog && !r.fog) { r.setFog?.(true); const b = $('teren-fog'); if (b) b.setAttribute('aria-pressed', 'true'); }
       r.setData({
-        cells: e?.cells || null, places: e?.places || [], routes: c?.routes || [], recommended: c?.recommended || [],
+        cells: e?.cells || null, quest: Teren.quest, places: e?.places || [], routes: c?.routes || [], recommended: c?.recommended || [],
         me: c?.me || null, friends: c?.friends || [], family: c?.family || [], day: c?.day || null, go: c?.me?.go || null,
         devices: Gasire.devices || [], focusRoute: Teren.focusRoute, pin: Teren.pendingFocus, selected: Teren.selected || {}
       });
-      // Legătura adâncă mută camera o singură dată; sondările următoare nu mai trag harta de sub mâna ta.
-      if (Teren.pendingFocus && !Teren.focusDone) { if (!(Teren.focusRoute && r.fitLine(Teren.focusRoute.polyline, Teren.padding()))) r.focus(Teren.pendingFocus, 16, Teren.padding()); Teren.focusDone = true; Teren.fitted = true; }
+      if (Teren.pendingFly) {
+        const poly = Teren.pendingFly; Teren.pendingFly = null; Teren.focusDone = true; Teren.fitted = true;
+        Teren.startFly(poly);
+      } else if (Teren.pendingFocus && !Teren.focusDone) { if (!(Teren.focusRoute && r.fitLine(Teren.focusRoute.polyline, Teren.padding()))) r.focus(Teren.pendingFocus, 16, Teren.padding()); Teren.focusDone = true; Teren.fitted = true; }
       else if (!Teren.fitted && e && c) { Teren.fitted = r.fitOwn(Teren.padding()) || true; }
     }
+    Viu.renderHud();
     Teren.renderChips(); Teren.renderEmpty(); Teren.renderPanel();
   },
   renderChips() {
@@ -276,11 +313,22 @@ const Teren = {
         num(c.me?.placesCount) ? h('span', {class: 'terr-fact'}, h('b', {text: fmt.int(c.me.placesCount)}), ' ' + (c.me.placesCount === 1 ? 'loc' : 'locuri')) : null),
       missing ? h('p', {class: 'panel-warn', text: '+' + fmt.int(missing) + ' neîncărcate. Harta arată primele 5 000 de zone.'}) : null,
       h('div', {class: 'mode-bars'}, ...Object.entries(MODE_LABELS).map(([k, label]) => h('div', {class: 'mode-row'}, h('i', {class: 'sq ' + k}), h('span', {class: 'mode-name', text: label}), bar(modes[k] / max, k), h('b', {text: fmt.int(modes[k])})))),
-      board.length > 1 ? h('div', {class: 'board'}, h('div', {class: 'block-head'}, monoLabel('ÎNTRE CAMARAZI'), monoLabel('LOCUL ' + rank + ' DIN ' + board.length, 'accent')),
-        ...board.slice(0, 5).map((x, i) => h('div', {class: 'board-row' + (x.me ? ' me' : '')}, h('span', {class: 'board-rank', text: String(i + 1)}), h('span', {class: 'board-name', text: x.me ? 'Tu' : firstName(x.name)}), h('b', {text: fmt.int(x.cells)})))) : null,
+      Teren.quest ? h('div', {class: 'quest-target'},
+        h('div', {class: 'qt-top'}, icon('target', 16, 'amber'), monoLabel('ȚINTA URMĂTOARE', 'accent')),
+        h('p', {class: 'qt-main'}, h('b', {text: fmt.km(Teren.quest.distM) + ' spre ' + Teren.quest.dir}),
+          Teren.quest.adj > 1 ? ' · unește ' + plural(Teren.quest.adj, 'zonă', 'zone') : ' · celulă nouă la graniță'),
+        h('div', {class: 'qt-actions'},
+          h('button', {type: 'button', class: 'chip-btn', onclick: () => { Sfx.tap(); MapHost.renderer?.focus({lat: Teren.quest.lat, lng: Teren.quest.lng}, 16.5, Teren.padding()); }}, icon('target', 13), h('span', {text: 'Arată ținta'})),
+          h('button', {type: 'button', class: 'chip-btn', onclick: () => Teren.toggleFog(!Viu.state.fog)}, icon('fog', 13), h('span', {text: Viu.state.fog ? 'Fără ceață' : 'Mod ceață'})))) : null,
+      board.length > 1 ? h('div', {class: 'board'}, h('div', {class: 'block-head'}, monoLabel('LIGA DE TEREN'), monoLabel('LOCUL ' + rank + ' DIN ' + board.length, 'accent')),
+        ...board.slice(0, 5).map((x, i) => h('div', {class: 'board-row' + (x.me ? ' me' : '') + (i === 0 ? ' leader' : '')},
+          h('span', {class: 'board-rank', text: i === 0 ? '#1' : String(i + 1)}),
+          h('span', {class: 'board-name', text: (x.me ? 'Tu' : firstName(x.name)) + (i === 0 ? ' · Rege' : '')}),
+          h('b', {text: fmt.int(x.cells)})))) : null,
       kmBoard.length > 1 ? h('div', {class: 'board'}, h('div', {class: 'block-head'}, monoLabel('SĂPTĂMÂNA CAMARAZILOR'), monoLabel('KM')),
         ...kmBoard.slice(0, 5).map((x, i) => h('div', {class: 'board-row' + (x.me ? ' me' : '')}, h('span', {class: 'board-rank', text: String(i + 1)}), h('span', {class: 'board-name', text: x.me ? 'Tu' : firstName(x.name)}), h('b', {text: fmt.dec(x.km, 1)})))) : null,
-      h('div', {class: 'terr-streets'}, icon('mars', 18), h('span', null, h('b', {text: fmt.int((c.routes || []).length)}), ' ', (c.routes || []).length === 1 ? 'traseu' : 'trasee', ' pe Străzile tale')));
+      h('div', {class: 'terr-streets'}, icon('mars', 18), h('span', {style: {flex: '1'}}, h('b', {text: fmt.int((c.routes || []).length)}), ' ', (c.routes || []).length === 1 ? 'traseu' : 'trasee', ' pe Străzile tale'),
+        (c.routes || []).some(x => x.polyline) ? h('button', {type: 'button', class: 'chip-btn', onclick: () => { const rt = (c.routes || []).find(x => x.polyline); if (rt) { Teren.focusRoute = rt; Teren.startFly(rt.polyline); } }}, icon('play', 12), h('span', {text: 'Zbor 3D'})) : null));
   },
   /** Fila „Azi”: tura în desfășurare, apoi ziua (ultimele 24 h) — km, opriri, pauzele fără date, ultima poziție. */
   today() {
@@ -392,7 +440,7 @@ const Teren = {
       p.note ? h('p', {class: 'place-card-note', text: '„' + p.note + '”'}) : null,
       monoLabel('DE LA ' + String(p.ownerName || 'un camarad').toUpperCase()));
   },
-  reset() { Teren.exploreError = null; Teren.circleError = null; Teren.fitted = false; Teren.selected = null; Teren.pendingFocus = null; Teren.focusRoute = null; Teren.tab = null; if (Teren.panel) delete Teren.panel.dataset.state; Explore.reset(); Circle.reset(); MapHost.reset(); Teren.off = null; }
+  reset() { Teren.stopFly(); Teren.exploreError = null; Teren.circleError = null; Teren.fitted = false; Teren.selected = null; Teren.pendingFocus = null; Teren.focusRoute = null; Teren.pendingFly = null; Teren.quest = null; Teren.tab = null; if (Teren.panel) delete Teren.panel.dataset.state; Explore.reset(); Circle.reset(); MapHost.reset(); Teren.off = null; }
 };
 function tabKeys(e) {
   const tabs = [...e.currentTarget.parentNode.querySelectorAll('[role=tab]')], i = tabs.indexOf(e.currentTarget);

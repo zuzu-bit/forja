@@ -40,6 +40,7 @@ const Mars = {
     const w = d.week || {km: 0, minutes: 0, sessions: 0};
     if (!acts.length && !works.length) { setLine('mars', ''); fill(Mars.body, emptyState('Prima tură apare aici.', 'Pornește GO în FORJA sau un antrenament.', null, 'idle')); return; }
     setLine('mars', '');
+    Viu.renderHud();
     fill(Mars.body, 
       h('div', {class: 'week-strip card'}, monoLabel('7 ZILE'),
         h('div', {class: 'week-stats'}, statBlock('KILOMETRI', fmt.dec(w.km || 0, 1)), statBlock('MINUTE', fmt.int(w.minutes || 0)), statBlock('SESIUNI', fmt.int(w.sessions || 0)))),
@@ -63,7 +64,9 @@ function activityCard(a) {
       h('div', {class: 'act-top'}, h('span', {class: 'act-kind ' + ic}, icon(ic, 16), label), monoLabel(fmt.day(a.startAt).toUpperCase() + ' · ' + fmt.time(a.startAt))),
       h('div', {class: 'act-stats'}, h('span', null, h('b', {text: fmt.dec(km, km < 10 ? 2 : 1)}), ' km'), h('span', null, h('b', {text: fmt.dur(minutes)})), h('span', null, h('b', {text: pace}))),
       h('div', {class: 'act-foot'}, num(a.kcal) ? h('span', {class: 'muted', title: 'Estimate pe telefon, după distanță', text: '≈ ' + fmt.int(a.kcal) + ' kcal'}) : h('span'),
-        mid ? h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.fitted = true; }}, icon('teren', 14), 'Pe hartă') : null)));
+        mid ? h('span', {class: 'act-btns'},
+          h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = a.polyline; Teren.fitted = true; }}, icon('play', 12), 'Zbor 3D'),
+          h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = null; Teren.fitted = true; }}, icon('teren', 14), 'Pe hartă')) : null)));
 }
 function paceText(minPerKm) { if (!Number.isFinite(minPerKm) || minPerKm <= 0) return '—'; const m = Math.floor(minPerKm), s = Math.round((minPerKm - m) * 60); return m + ':' + String(s === 60 ? 59 : s).padStart(2, '0'); }
 function geoPoints(poly) {
