@@ -16,10 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -65,6 +64,7 @@ import com.forja.app.core.designsystem.BodyTiny
 import com.forja.app.core.designsystem.ChipShape
 import com.forja.app.core.designsystem.EmberHot
 import com.forja.app.core.designsystem.Positive
+import com.forja.app.core.designsystem.Surface0
 import com.forja.app.core.designsystem.Surface1
 import com.forja.app.core.designsystem.Surface2
 import com.forja.app.core.designsystem.TextDim
@@ -311,8 +311,9 @@ private fun ScreenshotThumbTile(
                 .align(Alignment.TopStart)
                 .padding(6.dp)
                 .clip(ChipShape)
-                .background(Color(0xBF0A0A0B))
-                .padding(horizontal = 5.dp, vertical = 2.dp)
+                .background(Color(0xE00A0A0B))
+                .border(1.dp, Color(0x40FFB35C), ChipShape)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
             Text("#$index", style = monoLabel(8, 0.08f).copy(color = EmberHot))
         }
@@ -350,7 +351,7 @@ private fun FocusRecapViewerDialog(
 ) {
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true)
     ) {
         val pager = rememberPagerState(initialPage = startIndex) { shots.size }
         val current = shots[pager.currentPage.coerceIn(0, shots.lastIndex)]
@@ -359,27 +360,18 @@ private fun FocusRecapViewerDialog(
         val ordInApp = (group?.captures?.indexOfFirst { it.id == current.id } ?: -1) + 1
         val totalForApp = group?.exits ?: 1
 
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .systemBarsPadding()
         ) {
-            HorizontalPager(
-                state = pager,
-                modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 1,
-                key = { shots[it].id }
-            ) { page ->
-                ZoomableShotPage(shots[page])
-            }
-
-            // Bara de sus: închide + contor
+            // Bara de sus: închide + contor (separată de imagine, nu acoperă captura)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .background(Surface0)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -387,7 +379,7 @@ private fun FocusRecapViewerDialog(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Surface1.copy(alpha = 0.85f))
+                        .background(Surface1)
                         .border(1.dp, Color(0x33FFFFFF), CircleShape)
                         .pressable(onClose),
                     contentAlignment = Alignment.Center
@@ -402,7 +394,8 @@ private fun FocusRecapViewerDialog(
                 Box(
                     modifier = Modifier
                         .clip(ChipShape)
-                        .background(Surface1.copy(alpha = 0.85f))
+                        .background(Surface1)
+                        .border(1.dp, Color(0x26FFFFFF), ChipShape)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
@@ -412,34 +405,45 @@ private fun FocusRecapViewerDialog(
                 }
             }
 
-            // Bara de jos: aplicația, ora și a câta ieșire a fost
+            // Captura pe tot spațiul rămas, cu swipe și zoom
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                beyondViewportPageCount = 1,
+                key = { shots[it].id }
+            ) { page ->
+                ZoomableShotPage(shots[page])
+            }
+
+            // Bara de jos: separată curat de imagine și de bara de navigare a sistemului
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                    .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 36.dp, bottom = 22.dp)
+                    .background(Surface0)
+                    .border(1.dp, Color(0x1AFFFFFF))
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AppMiniIcon(pkg = current.pkg, size = 24.dp)
                     Spacer(Modifier.width(10.dp))
                     Text(
                         currentLabel,
-                        style = TitleModule.copy(fontSize = 21.sp),
+                        style = TitleModule.copy(fontSize = 20.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${Fmt.clock(current.at)} · #$ordInApp/$totalForApp",
+                        style = monoLabel(10, 0.08f).copy(color = EmberHot)
                     )
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "${Fmt.clock(current.at)} · ieșirea #$ordInApp din $totalForApp",
-                    style = monoLabel(10, 0.10f).copy(color = EmberHot)
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Ciupire sau dublă atingere pentru zoom",
-                    style = BodyTiny.copy(color = TextDim)
+                    "Ieșirea #$ordInApp din $totalForApp · ciupire sau dublă atingere pentru zoom",
+                    style = BodyTiny.copy(color = TextSecondary)
                 )
             }
         }

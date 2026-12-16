@@ -22,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 85 // 85 = Focus/Detox: screenshot local la fiecare ieșire + card Recap cu galerie zoom
+        versionCode = 86 // 86 = Focus/Detox Recap: viewer full-screen curat deasupra barei de navigare + badge clar
         versionName = "5.5"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
