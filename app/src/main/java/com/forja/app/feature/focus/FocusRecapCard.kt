@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -265,11 +267,13 @@ internal fun FocusRecapCard(
 
     val startIdx = viewerStartIndex
     if (startIdx != null && existingTimeline.isNotEmpty()) {
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         FocusRecapViewerDialog(
             shots = existingTimeline,
             summary = summary,
             resolvedLabels = resolvedLabels,
             startIndex = startIdx.coerceIn(0, existingTimeline.lastIndex),
+            bottomInset = navBottom,
             onClose = { viewerStartIndex = null }
         )
     }
@@ -347,6 +351,7 @@ private fun FocusRecapViewerDialog(
     summary: FocusRecap.Summary,
     resolvedLabels: Map<String, String>,
     startIndex: Int,
+    bottomInset: Dp,
     onClose: () -> Unit
 ) {
     Dialog(
@@ -364,7 +369,6 @@ private fun FocusRecapViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .systemBarsPadding()
         ) {
             // Bara de sus: închide + contor (separată de imagine, nu acoperă captura)
             Row(
@@ -423,7 +427,7 @@ private fun FocusRecapViewerDialog(
                     .fillMaxWidth()
                     .background(Surface0)
                     .border(1.dp, Color(0x1AFFFFFF))
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp + bottomInset)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AppMiniIcon(pkg = current.pkg, size = 24.dp)
