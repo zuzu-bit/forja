@@ -14,9 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MealEntity::class, SleepSessionEntity::class, SleepEventEntity::class,
         ActivityEntity::class, FocusRuleEntity::class,
         ExploreCellEntity::class, PlaceEntity::class,
-        FocusSessionEntity::class, BreathSessionEntity::class, GamePlayEntity::class
+        FocusSessionEntity::class, BreathSessionEntity::class, GamePlayEntity::class,
+        FocusCaptureEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class ForjaDatabase : RoomDatabase() {
@@ -27,6 +28,7 @@ abstract class ForjaDatabase : RoomDatabase() {
     abstract fun focusDao(): FocusDao
     abstract fun exploreDao(): ExploreDao
     abstract fun focusSessionDao(): FocusSessionDao
+    abstract fun focusCaptureDao(): FocusCaptureDao
     abstract fun breathSessionDao(): BreathSessionDao
     abstract fun gamePlayDao(): GamePlayDao
 
@@ -103,13 +105,27 @@ abstract class ForjaDatabase : RoomDatabase() {
                 "`durationS` INTEGER NOT NULL, `ownerUid` TEXT)"
         )
 
+        /** v10: capturile locale de ecran la ieșirea din Focus/Detox, pentru cardul Recap (rămân doar pe telefon). */
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (sql in MIGRATION_9_10_SQL) db.execSQL(sql)
+            }
+        }
+
+        /** Instrucțiunile v9 → v10, în ordine (verificate de Migration9To10Test). */
+        internal val MIGRATION_9_10_SQL: List<String> = listOf(
+            "CREATE TABLE IF NOT EXISTS `focus_captures` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `session` INTEGER NOT NULL, " +
+                "`pkg` TEXT NOT NULL, `label` TEXT NOT NULL, `at` INTEGER NOT NULL, `file` TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS `index_focus_captures_session` ON `focus_captures` (`session`)"
+        )
+
         fun get(context: Context): ForjaDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     ForjaDatabase::class.java,
                     "forja.db"
-                ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }
             }

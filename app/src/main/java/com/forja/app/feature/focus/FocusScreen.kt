@@ -35,9 +35,12 @@ import com.forja.app.ForjaApp
 import com.forja.app.core.data.db.FocusRuleEntity
 import com.forja.app.core.designsystem.*
 import com.forja.app.core.designsystem.components.*
+import com.forja.app.core.focus.FocusJournal
 import com.forja.app.core.focus.FocusMonitorService
+import com.forja.app.core.focus.FocusRecap
 import com.forja.app.core.util.Fmt
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 // Carduri „sticlă verde": lasă fundalul natural să respire, dar textul rămâne lizibil.
@@ -75,6 +78,12 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
     var topApps by remember { mutableStateOf<List<Triple<String, Int, Float>>>(emptyList()) }
     var weekMinutes by remember { mutableStateOf<List<Int>>(emptyList()) }
     val detoxUntil by app.prefs.detoxUntil.collectAsState(initial = 0L)
+    val lastEndedSession by app.db.focusSessionDao().lastEnded().collectAsState(initial = null)
+    val recapDismissed by app.prefs.focusRecapDismissed.collectAsState(initial = 0L)
+    val recapCaptures by remember(lastEndedSession?.id) {
+        val sid = lastEndedSession?.id
+        if (sid != null) app.db.focusCaptureDao().observeForSession(sid) else flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
 
     var tick by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -192,7 +201,35 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                     title = "Focus",
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
+
+                // Recap de la finalul ultimei sesiuni (Focus sau Detox): aplicații + capturi locale de ecran.
+                val detoxOn = detoxUntil > System.currentTimeMillis()
+                val activeKindRunning = when (lastEndedSession?.kind) {
+                    "detox" -> detoxOn
+                    "focus" -> focusActive
+                    else -> false
+                }
+                val showRecap = remember(lastEndedSession, recapDismissed, recapCaptures.size, activeKindRunning, tick) {
+                    FocusRecap.shouldShow(
+                        session = lastEndedSession,
+                        dismissedId = recapDismissed,
+                        capturesCount = recapCaptures.size,
+                        now = System.currentTimeMillis(),
+                        activeKindRunning = activeKindRunning
+                    )
+                }
+                if (showRecap && lastEndedSession != null) {
+                    FocusRecapCard(
+                        session = lastEndedSession!!,
+                        captures = recapCaptures,
+                        onDismiss = {
+                            val sid = lastEndedSession!!.id
+                            scope.launch { app.prefs.setFocusRecapDismissed(sid) }
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp)
+                    )
+                }
 
                 // Paznicul Detox: serviciul de accesibilitate care protejează sesiunea de Focus.
                 if (!hasGuard) {
@@ -257,7 +294,6 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                 Spacer(Modifier.height(20.dp))
 
                 // Detox digital: totul în pauză, în afară de esențiale (telefon, mesaje, FORJA).
-                val detoxOn = detoxUntil > System.currentTimeMillis()
                 ForjaCard(Modifier.coachTarget("focus.detox").fillMaxWidth(), fill = FocusCardFill, stroke = FocusCardStroke) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Detox digital", style = BodyStrong.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
@@ -275,6 +311,7 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                             scope.launch {
                                 app.prefs.setDetoxUntil(0L)
                                 app.prefs.witherFocusTree()
+                                try { FocusJournal.end(app, "detox", "user") } catch (_: Exception) { }
                                 toast.show("Detox oprit. Cât ai rezistat, contează.")
                             }
                         }, modifier = Modifier.fillMaxWidth())
@@ -463,7 +500,7 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                     Spacer(Modifier.width(8.dp))
                     InfoDot(
                         title = "Confidențialitate",
-                        text = "FORJA vede doar ce aplicație e deschisă — nu citește mesajele, parolele sau conținutul ecranului."
+                        text = "FORJA vede ce aplicație deschizi în timpul sesiunii și salvează capturile de recap strict local pe telefon — niciodată pe server."
                     )
                 }
 

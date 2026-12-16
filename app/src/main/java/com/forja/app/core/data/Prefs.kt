@@ -22,6 +22,7 @@ class Prefs(private val context: Context) {
         val sleepReminder = booleanPreferencesKey("sleep_reminder")
         val focusUnlockUntil = longPreferencesKey("focus_unlock_until")
         val focusActive = booleanPreferencesKey("focus_active")
+        val focusRecapDismissed = longPreferencesKey("focus_recap_dismissed")
         val cachedName = stringPreferencesKey("cached_name")
         val geminiKey = stringPreferencesKey("gemini_key")
         val alarmEnabled = booleanPreferencesKey("alarm_enabled")
@@ -223,6 +224,10 @@ class Prefs(private val context: Context) {
 
     val focusActive: Flow<Boolean> = context.dataStore.data.map { it[K.focusActive] ?: false }
     suspend fun setFocusActive(v: Boolean) = context.dataStore.edit { it[K.focusActive] = v }
+
+    /** Id-ul ultimei sesiuni Focus/Detox al cărei recap a fost închis de utilizator (0 = niciuna). */
+    val focusRecapDismissed: Flow<Long> = context.dataStore.data.map { it[K.focusRecapDismissed] ?: 0L }
+    suspend fun setFocusRecapDismissed(sessionId: Long) = context.dataStore.edit { it[K.focusRecapDismissed] = sessionId }
 
     val cachedName: Flow<String> = context.dataStore.data.map { it[K.cachedName] ?: "" }
     suspend fun setCachedName(v: String) = context.dataStore.edit { it[K.cachedName] = v }

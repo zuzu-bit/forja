@@ -15,6 +15,17 @@ interface FocusSessionDao {
     @Query("SELECT * FROM focus_sessions WHERE id = :id") suspend fun byId(id: Long): FocusSessionEntity?
     @Query("SELECT * FROM focus_sessions WHERE startAt >= :since ORDER BY startAt DESC") fun since(since: Long): Flow<List<FocusSessionEntity>>
     @Query("SELECT * FROM focus_sessions WHERE startAt >= :from AND startAt < :to ORDER BY startAt") suspend fun between(from: Long, to: Long): List<FocusSessionEntity>
+    @Query("SELECT * FROM focus_sessions WHERE endAt IS NOT NULL ORDER BY endAt DESC LIMIT 1") fun lastEnded(): Flow<FocusSessionEntity?>
+}
+
+@Dao
+interface FocusCaptureDao {
+    @Insert suspend fun insert(c: FocusCaptureEntity): Long
+    @Query("SELECT * FROM focus_captures WHERE session = :sid ORDER BY at ASC") fun observeForSession(sid: Long): Flow<List<FocusCaptureEntity>>
+    @Query("SELECT * FROM focus_captures WHERE session = :sid ORDER BY at ASC") suspend fun forSession(sid: Long): List<FocusCaptureEntity>
+    @Query("SELECT COUNT(*) FROM focus_captures WHERE session = :sid") suspend fun countForSession(sid: Long): Int
+    @Query("SELECT DISTINCT session FROM focus_captures ORDER BY session DESC LIMIT :keep") suspend fun recentSessionIds(keep: Int): List<Long>
+    @Query("DELETE FROM focus_captures WHERE session NOT IN (SELECT DISTINCT session FROM focus_captures ORDER BY session DESC LIMIT :keep)") suspend fun pruneKeepSessions(keep: Int)
 }
 
 @Dao

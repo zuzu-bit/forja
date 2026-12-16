@@ -1,6 +1,7 @@
 package com.forja.app.core.data.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "exercises")
@@ -228,4 +229,18 @@ data class GamePlayEntity(
     val score: Int = 0,
     val durationS: Int = 0,
     val ownerUid: String? = null
+)
+
+/** Captură locală de ecran făcută când utilizatorul iese spre altă aplicație în timpul unei sesiuni Focus/Detox. */
+@Entity(
+    tableName = "focus_captures",
+    indices = [Index(value = ["session"], name = "index_focus_captures_session")]
+)
+data class FocusCaptureEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val session: Long,
+    val pkg: String,
+    val label: String = "",
+    val at: Long,
+    val file: String
 )

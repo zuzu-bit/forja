@@ -9,10 +9,13 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.Process
 import androidx.core.app.NotificationCompat
 import com.forja.app.ForjaApp
 import com.forja.app.MainActivity
+import com.forja.app.core.data.db.FocusCaptureEntity
+import com.forja.app.core.detox.ForjaGuardService
 import com.forja.app.feature.focus.FocusBlockActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,16 +24,21 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Calendar
 
 /**
- * Focus: verifică (fără AccessibilityService) ce aplicație e în prim-plan.
- * FORJA vede doar ce aplicație e deschisă — nu citește mesajele, parolele sau conținutul ecranului.
+ * Focus: verifică ce aplicație e în prim-plan în timpul sesiunilor de Focus / Detox.
+ * Când ieși spre o altă aplicație și serviciul FORJA de accesibilitate e pornit, capturează un screenshot
+ * salvat strict local (`filesDir/focus_captures/`) pentru cardul Recap de la finalul sesiunii.
  */
 class FocusMonitorService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var lastBlockShown = 0L
+    private var lastObservedFg = ""
+    private var lastCapturePkg = ""
+    private var lastCaptureAt = 0L
     private var focusAccumMs = 0L
     /** Începutul sesiunii și copacii de azi de la început — pentru „Postul de pază s-a încheiat" (Casca). */
     private var sessionStart = 0L
@@ -114,11 +122,19 @@ class FocusMonitorService : Service() {
                         focusAccumMs = 0
                     }
 
-                    val fg = foregroundPackage() ?: continue
+                    val usmFg = foregroundPackage()
+                    val guardFg = if (ForjaGuardService.guardReady()) {
+                        ForjaGuardService.foregroundPackage.takeIf { it.isNotBlank() }
+                    } else null
+                    val fg = usmFg ?: guardFg ?: continue
+                    val prevFg = lastObservedFg
+                    lastObservedFg = fg
 
+                    val now = System.currentTimeMillis()
                     // Detox: totul în pauză, în afară de esențiale.
-                    if (detoxOn && fg !in essentials && System.currentTimeMillis() - lastBlockShown > 4000) {
-                        lastBlockShown = System.currentTimeMillis()
+                    if (detoxOn && fg !in essentials && now - lastBlockShown > 4000) {
+                        lastBlockShown = now
+                        val shot = grabExitShot(fg, essentials, now, freshSwitch = fg != prevFg)
                         try { FocusJournal.hit(app, "detox", fg) } catch (_: Exception) { }
                         startActivity(
                             Intent(this@FocusMonitorService, FocusBlockActivity::class.java).apply {
@@ -127,6 +143,7 @@ class FocusMonitorService : Service() {
                                 putExtra("until", com.forja.app.core.util.Fmt.clock(detoxUntil))
                             }
                         )
+                        if (shot != null) saveExitShot(app, "detox", fg, shot, now)
                         continue
                     }
 
@@ -135,8 +152,9 @@ class FocusMonitorService : Service() {
                     val rule = rules.firstOrNull {
                         it.packageName == fg && nowMin < it.untilHour * 60 + it.untilMinute
                     }
-                    if (rule != null && System.currentTimeMillis() - lastBlockShown > 4000) {
-                        lastBlockShown = System.currentTimeMillis()
+                    if (rule != null && now - lastBlockShown > 4000) {
+                        lastBlockShown = now
+                        val shot = grabExitShot(fg, essentials, now, freshSwitch = fg != prevFg)
                         try { FocusJournal.hit(app, "focus", fg) } catch (_: Exception) { }
                         val i = Intent(this@FocusMonitorService, FocusBlockActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -144,6 +162,11 @@ class FocusMonitorService : Service() {
                             putExtra("until", String.format("%02d:%02d", rule.untilHour, rule.untilMinute))
                         }
                         startActivity(i)
+                        if (shot != null) saveExitShot(app, "focus", fg, shot, now)
+                    } else if (!detoxOn && anyRuleActive && rule == null && fg != prevFg && !FocusRecap.isIgnoredPackage(fg, essentials)) {
+                        // Sesiune Focus activă, ieșire spre o aplicație neconsemnată: capturăm la fiecare intrare nouă în ea.
+                        val shot = grabExitShot(fg, essentials, now, freshSwitch = true)
+                        if (shot != null) saveExitShot(app, "focus", fg, shot, now)
                     }
                 } catch (_: Exception) { }
             }
@@ -169,8 +192,71 @@ class FocusMonitorService : Service() {
             } else if (FocusJournal.openId(this, "focus") != 0L) {
                 val grownNow = app.prefs.focusForest.first().first
                 FocusJournal.end(app, "focus", "timer", grown = grownAtFocusOpen >= 0 && grownNow > grownAtFocusOpen)
+                app.prefs.setFocusActive(false)
             }
         } catch (_: Exception) { }
+    }
+
+    private fun isScreenInteractive(): Boolean = try {
+        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
+    } catch (_: Exception) { true }
+
+    /**
+     * Capturează ecranul aplicației în care tocmai ai intrat (înainte să apară ecranul de blocare).
+     * Întoarce null dacă ecranul e stins, pachetul e ignorat, suntem în cooldown, sau Paznicul (a11y) e oprit.
+     */
+    private suspend fun grabExitShot(fg: String, essentials: Set<String>, now: Long, freshSwitch: Boolean): ByteArray? {
+        if (FocusRecap.isIgnoredPackage(fg, essentials)) return null
+        if (!isScreenInteractive()) return null
+        if (fg == lastCapturePkg && now - lastCaptureAt < FocusRecap.CAPTURE_COOLDOWN_MS) return null
+        if (!ForjaGuardService.guardReady()) return null
+        if (freshSwitch) {
+            // Mic răgaz ca aplicația deschisă să își randeze ecranul (nu splash-ul gol).
+            delay(350)
+            val cur = ForjaGuardService.foregroundPackage
+            if (cur.isNotBlank() && cur != fg) return null
+        }
+        val bytes = try { ForjaGuardService.captureScreen() } catch (_: Exception) { null }
+        if (bytes == null || bytes.isEmpty()) {
+            android.util.Log.w("FocusCapture", "capture failed pkg=$fg err=${ForjaGuardService.lastShotError}")
+            return null
+        }
+        lastCapturePkg = fg
+        lastCaptureAt = now
+        return bytes
+    }
+
+    /** Salvează local captura (filesDir/focus_captures/) și o înregistrează în Room; curăță sesiunile vechi. */
+    private fun saveExitShot(app: ForjaApp, kind: String, fg: String, bytes: ByteArray, at: Long) {
+        val sid = FocusJournal.openId(this, kind)
+        if (sid == 0L) return
+        val label = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(fg, 0)).toString()
+        } catch (_: Exception) { fg }
+        app.appScope.launch(Dispatchers.IO) {
+            try {
+                val dao = app.db.focusCaptureDao()
+                if (dao.countForSession(sid) >= FocusRecap.MAX_CAPTURES_PER_SESSION) return@launch
+                val dir = File(app.filesDir, FocusRecap.DIR_NAME).apply { mkdirs() }
+                val file = File(dir, FocusRecap.safeFileName(sid, fg, at))
+                file.writeBytes(bytes)
+                dao.insert(
+                    FocusCaptureEntity(
+                        session = sid,
+                        pkg = fg,
+                        label = label,
+                        at = at,
+                        file = file.absolutePath
+                    )
+                )
+                android.util.Log.i("FocusCapture", "saved sid=$sid kind=$kind pkg=$fg bytes=${bytes.size} file=${file.name}")
+                dao.pruneKeepSessions(FocusRecap.KEEP_SESSIONS)
+                val keep = dao.recentSessionIds(FocusRecap.KEEP_SESSIONS).toSet()
+                FocusRecap.pruneOrphanFiles(dir, keep)
+            } catch (e: Exception) {
+                android.util.Log.w("FocusCapture", "save failed sid=$sid pkg=$fg: ${e.message}")
+            }
+        }
     }
 
     private fun foregroundPackage(): String? {

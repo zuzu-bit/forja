@@ -63,6 +63,10 @@ object Journals {
         val previous = prefs(app).getString(KEY_OWNER, null)
         val wiped = claim(app.db.openHelper.writableDatabase, uid, previous)
         if (previous != uid) prefs(app).edit().putString(KEY_OWNER, uid).apply()
-        if (wiped) try { app.db.invalidationTracker.refreshVersionsAsync() } catch (_: Exception) { }
+        if (wiped) {
+            try { app.db.openHelper.writableDatabase.execSQL("DELETE FROM `focus_captures`") } catch (_: Exception) { }
+            try { java.io.File(app.filesDir, "focus_captures").deleteRecursively() } catch (_: Exception) { }
+            try { app.db.invalidationTracker.refreshVersionsAsync() } catch (_: Exception) { }
+        }
     }
 }
