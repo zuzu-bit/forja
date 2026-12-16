@@ -68,6 +68,8 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
     var hasUsage by remember { mutableStateOf(FocusMonitorService.hasUsageAccess(context)) }
     var hasOverlay by remember { mutableStateOf(android.provider.Settings.canDrawOverlays(context)) }
     var hasGuard by remember { mutableStateOf(com.forja.app.core.detox.ForjaGuardService.isEnabled(context)) }
+    var hasDnd by remember { mutableStateOf(com.forja.app.core.focus.FocusContactShield.hasDndAccess(context)) }
+    var hasNotifAccess by remember { mutableStateOf(com.forja.app.core.focus.FocusContactShield.hasNotifListenerAccess(context)) }
     var guardWizardStep by remember { mutableStateOf(0) }
     var overlayOpen by remember { mutableStateOf(false) }
     var focusActive by remember { mutableStateOf(false) }
@@ -156,6 +158,9 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                 hasUsage = FocusMonitorService.hasUsageAccess(context)
                 hasOverlay = android.provider.Settings.canDrawOverlays(context)
                 hasGuard = com.forja.app.core.detox.ForjaGuardService.isEnabled(context)
+                hasDnd = com.forja.app.core.focus.FocusContactShield.hasDndAccess(context)
+                hasNotifAccess = com.forja.app.core.focus.FocusContactShield.hasNotifListenerAccess(context)
+                com.forja.app.core.focus.FocusContactShield.refreshStats(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -335,6 +340,17 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                         }
                     }
                 }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Scut contacte: blochează apelurile și mesajele (SMS + WhatsApp) în afara contactelor X și Y alese.
+                FocusContactShieldCard(
+                    app = app,
+                    hasDnd = hasDnd,
+                    hasNotifAccess = hasNotifAccess,
+                    focusOrDetoxRunning = focusActive || detoxOn,
+                    tick = tick
+                )
 
                 Spacer(Modifier.height(20.dp))
 

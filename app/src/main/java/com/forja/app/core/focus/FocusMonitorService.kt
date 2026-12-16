@@ -52,9 +52,14 @@ class FocusMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             // Oprit de ea (Oprește Focus): sesiunile deschise se închid acum; copacul început s-a uscat.
+            FocusContactShield.deactivate(this)
             val app = ForjaApp.from(this)
             app.appScope.launch {
-                try { FocusJournal.end(app, "focus", "user", withered = true); FocusJournal.end(app, "detox", "user") } catch (_: Exception) { }
+                try {
+                    app.prefs.setFocusShieldUntil(0L)
+                    FocusJournal.end(app, "focus", "user", withered = true)
+                    FocusJournal.end(app, "detox", "user")
+                } catch (_: Exception) { }
             }
             stopSelf()
             return START_NOT_STICKY
@@ -105,15 +110,39 @@ class FocusMonitorService : Service() {
                     if (System.currentTimeMillis() < unlockUntil) continue
 
                     val detoxUntil = app.prefs.detoxUntil.first()
-                    val detoxOn = System.currentTimeMillis() < detoxUntil
+                    val nowLoop = System.currentTimeMillis()
+                    val detoxOn = nowLoop < detoxUntil
+                    val shieldUntil = app.prefs.focusShieldUntil.first()
+                    val shieldStandaloneOn = nowLoop < shieldUntil
+                    val contactShieldPrefOn = app.prefs.focusContactShieldOn.first()
                     val rules = app.db.focusDao().enabledRules()
                     val calNow = Calendar.getInstance()
                     val minNow = calNow.get(Calendar.HOUR_OF_DAY) * 60 + calNow.get(Calendar.MINUTE)
                     val active = rules.filter { minNow < it.untilHour * 60 + it.untilMinute }
                     val anyRuleActive = active.isNotEmpty()
                     journal(app, detoxOn, detoxUntil, active, minNow)
-                    // Nimic activ (focus terminat, fără detox) → oprim serviciul; notificarea dispare.
-                    if (!detoxOn && !anyRuleActive) { sessionDone(app); monitoring = false; stopSelf(); return@launch }
+
+                    // Scutul de contacte: sincronizăm preferințele și activăm DND + VIP breakthrough cât sesiunea e activă.
+                    FocusContactShield.syncConfig(
+                        ctx = this@FocusMonitorService,
+                        enabled = contactShieldPrefOn || shieldStandaloneOn,
+                        allowedJson = app.prefs.focusAllowedContacts.first(),
+                        allowCalls = app.prefs.focusAllowCalls.first(),
+                        allowMessages = app.prefs.focusAllowMessages.first(),
+                        includeWhatsApp = app.prefs.focusIncludeWhatsApp.first()
+                    )
+                    val shouldShield = shieldStandaloneOn || ((detoxOn || anyRuleActive) && contactShieldPrefOn)
+                    if (shouldShield) FocusContactShield.activate(this@FocusMonitorService)
+                    else FocusContactShield.deactivate(this@FocusMonitorService)
+
+                    // Nimic activ (focus terminat, fără detox și fără scut independent) → oprim serviciul; notificarea dispare.
+                    if (!detoxOn && !anyRuleActive && !shieldStandaloneOn) {
+                        FocusContactShield.deactivate(this@FocusMonitorService)
+                        sessionDone(app)
+                        monitoring = false
+                        stopSelf()
+                        return@launch
+                    }
 
                     // Pădurea: copacul crește cât timp focus-ul e activ.
                     focusAccumMs += 1200
@@ -122,7 +151,10 @@ class FocusMonitorService : Service() {
                         focusAccumMs = 0
                     }
 
-                    val usmFg = foregroundPackage()
+                    // Dacă e pornit doar scutul de contacte fără reguli/detox, nu e nevoie de UsageStats.
+                    if (!detoxOn && !anyRuleActive) continue
+
+                    val usmFg = if (hasUsageAccess(this@FocusMonitorService)) foregroundPackage() else null
                     val guardFg = if (ForjaGuardService.guardReady()) {
                         ForjaGuardService.foregroundPackage.takeIf { it.isNotBlank() }
                     } else null
@@ -306,6 +338,7 @@ class FocusMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        FocusContactShield.deactivate(this)
         scope.cancel()
         super.onDestroy()
     }

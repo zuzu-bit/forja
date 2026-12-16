@@ -19,6 +19,8 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Focus · Scut contacte: pune telefonul în „Nu deranja” și lasă să sune tare doar contactele alese (apeluri, SMS, WhatsApp). -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Inventarul (4.4.2): „Acces la toate fișierele”, cerut doar din confirmarea aplicării, când e nevoie. Fără el,
          Android nu mută pozele din dosarele altor aplicații (WhatsApp: Android/media/com.whatsapp/…) și nu primește poze
          în afara Pictures/DCIM. Aplicația se instalează direct, nu din Play. -->

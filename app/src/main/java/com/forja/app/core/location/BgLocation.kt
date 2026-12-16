@@ -171,8 +171,11 @@ class BootReceiver : BroadcastReceiver() {
                 try {
                     val focusOn = app.prefs.focusActive.first()
                     val detoxOn = app.prefs.detoxUntil.first() > System.currentTimeMillis()
-                    if (focusOn || detoxOn) {
+                    val shieldOn = app.prefs.focusShieldUntil.first() > System.currentTimeMillis()
+                    if (focusOn || detoxOn || shieldOn) {
                         com.forja.app.core.focus.FocusMonitorService.start(context)
+                    } else {
+                        com.forja.app.core.focus.FocusContactShield.deactivate(context)
                     }
                 } catch (_: Exception) { }
             }

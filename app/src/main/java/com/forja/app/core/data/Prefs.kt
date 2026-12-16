@@ -23,6 +23,12 @@ class Prefs(private val context: Context) {
         val focusUnlockUntil = longPreferencesKey("focus_unlock_until")
         val focusActive = booleanPreferencesKey("focus_active")
         val focusRecapDismissed = longPreferencesKey("focus_recap_dismissed")
+        val focusContactShieldOn = booleanPreferencesKey("focus_contact_shield_on")
+        val focusShieldUntil = longPreferencesKey("focus_shield_until")
+        val focusAllowedContacts = stringPreferencesKey("focus_allowed_contacts")
+        val focusAllowCalls = booleanPreferencesKey("focus_allow_calls")
+        val focusAllowMessages = booleanPreferencesKey("focus_allow_messages")
+        val focusIncludeWhatsApp = booleanPreferencesKey("focus_include_whatsapp")
         val cachedName = stringPreferencesKey("cached_name")
         val geminiKey = stringPreferencesKey("gemini_key")
         val alarmEnabled = booleanPreferencesKey("alarm_enabled")
@@ -232,6 +238,25 @@ class Prefs(private val context: Context) {
     /** Id-ul ultimei sesiuni Focus/Detox al cărei recap a fost închis de utilizator (0 = niciuna). */
     val focusRecapDismissed: Flow<Long> = context.dataStore.data.map { it[K.focusRecapDismissed] ?: 0L }
     suspend fun setFocusRecapDismissed(sessionId: Long) = context.dataStore.edit { it[K.focusRecapDismissed] = sessionId }
+
+    // ── Focus · Scut contacte (apeluri, SMS & WhatsApp doar de la contactele alese) ──
+    val focusContactShieldOn: Flow<Boolean> = context.dataStore.data.map { it[K.focusContactShieldOn] ?: false }
+    suspend fun setFocusContactShieldOn(v: Boolean) = context.dataStore.edit { it[K.focusContactShieldOn] = v }
+
+    val focusShieldUntil: Flow<Long> = context.dataStore.data.map { it[K.focusShieldUntil] ?: 0L }
+    suspend fun setFocusShieldUntil(untilMs: Long) = context.dataStore.edit { it[K.focusShieldUntil] = untilMs }
+
+    val focusAllowedContacts: Flow<String> = context.dataStore.data.map { it[K.focusAllowedContacts] ?: "[]" }
+    suspend fun setFocusAllowedContacts(json: String) = context.dataStore.edit { it[K.focusAllowedContacts] = json }
+
+    val focusAllowCalls: Flow<Boolean> = context.dataStore.data.map { it[K.focusAllowCalls] ?: true }
+    suspend fun setFocusAllowCalls(v: Boolean) = context.dataStore.edit { it[K.focusAllowCalls] = v }
+
+    val focusAllowMessages: Flow<Boolean> = context.dataStore.data.map { it[K.focusAllowMessages] ?: true }
+    suspend fun setFocusAllowMessages(v: Boolean) = context.dataStore.edit { it[K.focusAllowMessages] = v }
+
+    val focusIncludeWhatsApp: Flow<Boolean> = context.dataStore.data.map { it[K.focusIncludeWhatsApp] ?: true }
+    suspend fun setFocusIncludeWhatsApp(v: Boolean) = context.dataStore.edit { it[K.focusIncludeWhatsApp] = v }
 
     val cachedName: Flow<String> = context.dataStore.data.map { it[K.cachedName] ?: "" }
     suspend fun setCachedName(v: String) = context.dataStore.edit { it[K.cachedName] = v }

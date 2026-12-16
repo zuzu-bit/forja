@@ -19,9 +19,16 @@ class ForjaNotifListener : NotificationListenerService() {
             ring.add(Triple(pkg, title ?: "", (text ?: "").take(200)))
             while (ring.size > 50) ring.poll()
         } catch (_: Exception) {}
+        try {
+            com.forja.app.core.focus.FocusContactShield.onNotificationPosted(this, sbn)
+        } catch (_: Exception) {}
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification) {}
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        try {
+            com.forja.app.core.focus.FocusContactShield.onNotificationRemoved(this, sbn)
+        } catch (_: Exception) {}
+    }
     override fun onListenerConnected() {}
 
     companion object {
