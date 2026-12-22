@@ -2,7 +2,7 @@
 // Viziune: modelul de vedere descrie (la asta e bun), apoi Llama 3.3 70B pune cifrele/JSON-ul în română.
 import { AiError, b64ToBytes, bytesToB64, errorText } from "./ai-common.mjs";
 
-export const WORKERS_VISION_MODELS = ["@cf/meta/llama-3.2-11b-vision-instruct", "@cf/llava-hf/llava-1.5-7b-hf"];
+export const WORKERS_VISION_MODELS = ["@cf/meta/llama-3.2-11b-vision-instruct"];
 export const WORKERS_TEXT_MODELS = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-70b-instruct"];
 export const WORKERS_WHISPER = "@cf/openai/whisper-large-v3-turbo";
 export const WORKERS_WHISPER_CLASSIC = "@cf/openai/whisper";

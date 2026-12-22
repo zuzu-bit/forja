@@ -96,7 +96,9 @@ internal data class FolderRec(
     val theme: String,
     val itemIds: List<String> = emptyList(),
     val special: Boolean = false,
-    val user: Boolean = false
+    val user: Boolean = false,
+    val rationale: String = "",
+    val badge: String = ""
 )
 
 /**
@@ -171,7 +173,8 @@ internal data class RunMeta(
     val trashCount: Int = 0,
     val trashBytes: Long = 0L,
     val updatedAt: Long = 0L,
-    val applied: AppliedRec? = null
+    val applied: AppliedRec? = null,
+    val userPrompt: String = ""
 )
 
 @Serializable

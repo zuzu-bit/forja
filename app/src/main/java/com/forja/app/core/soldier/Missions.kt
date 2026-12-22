@@ -8,17 +8,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 
 /** O misiune zilnică: ce bifezi în FORJA ca să câștigi puncte. [route] = unde se face (null = se face singură). */
 data class Mission(val id: String, val title: String, val short: String, val points: Int, val route: String?)
 
-/** Starea unei misiuni azi. */
-data class MissionStatus(val mission: Mission, val done: Boolean)
+/** Starea unei misiuni azi, cu progres real citit din jurnale pentru micro-barele din Cazarmă. */
+data class MissionStatus(
+    val mission: Mission,
+    val done: Boolean,
+    val progress: Float = if (done) 1f else 0f,
+    val detail: String = ""
+)
 
 /**
  * Misiunile de azi, calculate din ce e deja în jurnalele FORJA (fără nicio bifă manuală): o masă în jurnal, o tură,
- * un antrenament încheiat, somnul înregistrat, focusul, respirația, detoxul ținut, un loc nou, un joc câștigat,
- * o comandă „Hei FORJA”, prezența, energia trimisă unui prieten. Punctele se dau o singură dată pe zi, pe misiune.
+ * un antrenament încheiat, somnul înregistrat, focusul, respirația, detoxul ținut, ordinea în telefon (Inventar),
+ * un loc nou, un joc câștigat, o comandă „Hei FORJA”, prezența, energia trimisă unui prieten.
  */
 object Missions {
     /** Câte misiuni fac o „zi bună” (seria). */
@@ -32,6 +38,7 @@ object Missions {
 
     val all: List<Mission> = listOf(
         Mission("present", "Prezent la apel", "Prezent", 5, null),
+        Mission("cleanup", "Ordine în telefon", "Inventar", 15, Route.CLEANUP),
         Mission("meal", "O masă în jurnal", "Masă", 10, Route.NUTRITION),
         Mission("meals3", "Rație completă: trei mese", "3 mese", 10, Route.NUTRITION),
         Mission("move", "O tură de cel puțin un kilometru", "1 km", 15, Route.MAP),
@@ -64,15 +71,20 @@ object Missions {
         suspend fun <T> safe(default: T, block: suspend () -> T): T = try { withTimeoutOrNull(4000) { block() } ?: default } catch (_: Exception) { default }
 
         val meals = safe(0) { db.mealDao().mealsForDay(day).first().size }
-        // turele: și cea începută aseară și încheiată după miezul nopții (rândul apare abia la final) — în ziua încheierii
         val km = safe(0.0) { db.activityDao().since(dayStart - DAY_MS).first().filter { inDay(it.startAt) || inDay(it.endAt) }.sumOf { it.distanceM } / 1000.0 }
-        // un antrenament încheiat azi (pornit azi sau terminat azi — și cel început aseară contează în ziua în care s-a încheiat)
         val workout = safe(false) { db.workoutDao().lastSession().first()?.let { it.endedAt != null && (inDay(it.startedAt) || inDay(it.endedAt)) } ?: false }
         val sleep = safe(false) { db.sleepDao().lastFinished().first()?.let { inDay(it.endAt) } ?: false }
         val focusMin = safe(0) { prefs.focusForest.first().let { it.first * 15 + it.third / 60 } }
-        val breath = safe(false) { db.breathSessionDao().since(dayStart).first().any { it.durationS >= 60 && it.startAt < dayEnd } }
+        val breathSec = safe(0) { db.breathSessionDao().since(dayStart).first().filter { it.startAt < dayEnd }.maxOfOrNull { it.durationS } ?: 0 }
+        val breath = breathSec >= 60
         val detox = safe(false) { prefs.detoxOn.first() }
-        // un loc nou: apare după pragul de ședere (firstAt = începutul șederii) — cel început aseară contează în ziua în care a atins pragul
+        val cleanup = safe(false) {
+            if (prefs.inventoryDoneDay.first() == day) true
+            else {
+                val rid = db.inventoryUndoDao().latestRunId()
+                rid != null && db.inventoryUndoDao().forRun(rid).any { inDay(it.appliedAt) }
+            }
+        }
         val placeThresholdMs = safe(300L) { prefs.placeThresholdMin.first().coerceAtLeast(1).toLong() } * 60_000L
         val place = safe(false) { db.exploreDao().places().first().any { inDay(it.firstAt) || (it.firstAt < dayStart && inDay(it.firstAt + placeThresholdMs)) } }
         val game = safe(false) { db.gamePlayDao().since(dayStart).first().any { it.outcome == "won" && it.at < dayEnd } }
@@ -80,21 +92,76 @@ object Missions {
         val present = foreground || safe(false) { prefs.presentDay.first() == day }
         val energy = safe(false) { prefs.energySentDay.first() == day }
 
+        val ro = Locale("ro", "RO")
+        fun fmtKm(v: Double): String = String.format(ro, "%.1f", v.coerceAtLeast(0.0))
+
         val done = mapOf(
-            "present" to present, "meal" to (meals >= 1), "meals3" to (meals >= 3), "move" to (km >= 1.0), "move5" to (km >= 5.0),
-            "workout" to workout, "sleep" to sleep, "focus" to (focusMin >= 15), "breath" to breath, "detox" to detox,
-            "place" to place, "game" to game, "voice" to voice, "energy" to energy
+            "present" to present,
+            "cleanup" to cleanup,
+            "meal" to (meals >= 1),
+            "meals3" to (meals >= 3),
+            "move" to (km >= 1.0),
+            "move5" to (km >= 5.0),
+            "workout" to workout,
+            "sleep" to sleep,
+            "focus" to (focusMin >= 15),
+            "breath" to breath,
+            "detox" to detox,
+            "place" to place,
+            "game" to game,
+            "voice" to voice,
+            "energy" to energy
         )
-        return all.map { MissionStatus(it, done[it.id] == true) }
+
+        val progressMap = mapOf(
+            "present" to if (present) 1f else 0f,
+            "cleanup" to if (cleanup) 1f else 0f,
+            "meal" to (meals / 1f).coerceIn(0f, 1f),
+            "meals3" to (meals / 3f).coerceIn(0f, 1f),
+            "move" to (km / 1.0).toFloat().coerceIn(0f, 1f),
+            "move5" to (km / 5.0).toFloat().coerceIn(0f, 1f),
+            "workout" to if (workout) 1f else 0f,
+            "sleep" to if (sleep) 1f else 0f,
+            "focus" to (focusMin / 15f).coerceIn(0f, 1f),
+            "breath" to (breathSec / 60f).coerceIn(0f, 1f),
+            "detox" to if (detox) 1f else 0f,
+            "place" to if (place) 1f else 0f,
+            "game" to if (game) 1f else 0f,
+            "voice" to if (voice) 1f else 0f,
+            "energy" to if (energy) 1f else 0f
+        )
+
+        val detailMap = mapOf(
+            "present" to if (present) "Prezent azi" else "La deschidere",
+            "cleanup" to if (cleanup) "Plan aplicat azi" else "Curăță dosarele și dublurile",
+            "meal" to "${meals.coerceAtMost(1)} / 1 masă înregistrată",
+            "meals3" to "${meals.coerceAtMost(3)} / 3 mese în jurnal",
+            "move" to "${fmtKm(km.coerceAtMost(1.0))} / 1,0 km parcurși",
+            "move5" to "${fmtKm(km.coerceAtMost(5.0))} / 5,0 km parcurși",
+            "workout" to if (workout) "Sesiune încheiată" else "0 / 1 antrenament",
+            "sleep" to if (sleep) "Noapte salvată" else "În așteptare",
+            "focus" to "${focusMin.coerceAtMost(15)} / 15 min fără întreruperi",
+            "breath" to "${breathSec.coerceAtMost(60)} / 60 sec respirație",
+            "detox" to if (detox) "Scut activ" else "Paznic oprit",
+            "place" to if (place) "Loc nou marcat" else "0 / 1 loc explorat",
+            "game" to if (game) "Nivel câștigat" else "0 / 1 nivel câștigat",
+            "voice" to if (voice) "Comandă executată" else "Rostește o comandă",
+            "energy" to if (energy) "Semnal trimis" else "Trimite unui camarad"
+        )
+
+        return all.map { m ->
+            val isDone = done[m.id] == true
+            MissionStatus(
+                mission = m,
+                done = isDone,
+                progress = if (isDone) 1f else (progressMap[m.id] ?: 0f),
+                detail = detailMap[m.id].orEmpty()
+            )
+        }
     }
 
-    /**
-     * Rezultatul unei sincronizări: punctele noi de azi, misiunile proaspăt bifate, dacă a apărut un grad nou și
-     * bonusul de serie, dacă s-a dat acum.
-     */
     data class Sync(val state: SoldierState, val today: List<MissionStatus>, val newPoints: Int, val newlyDone: List<Mission>, val promoted: Rank?, val streakBonus: Boolean)
 
-    /** Bifează ce e nou, dă punctele, ține seria, împarte darurile gradelor noi. Sigur de apelat oricând (idempotent pe zi). */
     suspend fun sync(app: ForjaApp, now: Long = System.currentTimeMillis(), foreground: Boolean = false): Sync {
         SoldierStore.load(app)
         val today = evaluate(app, now, foreground)
@@ -105,16 +172,9 @@ object Missions {
         return Sync(next, today, a.newPoints, a.newly, a.promoted, a.bonus)
     }
 
-    /** Ce a schimbat o zi evaluată: starea nouă, punctele și misiunile noi, gradul nou (dacă e), bonusul seriei (dacă s-a dat). */
     class Advance(val state: SoldierState, val newPoints: Int, val newly: List<Mission>, val promoted: Rank?, val bonus: Boolean)
 
-    /**
-     * Partea pură a sincronizării: starea [s0] după ziua [day] cu misiunile [today] (bifate sau nu). Punctele se dau o
-     * singură dată pe zi, pe misiune; seria e un contor ([SoldierState.goodRun] până la [SoldierState.goodRunDay]).
-     */
     fun advance(s0: SoldierState, day: Long, today: List<MissionStatus>): Advance {
-        // Zile din viitor (ceasul a stat dat înainte o vreme, apoi s-a îndreptat): nu-s de încredere — le lăsăm,
-        // altfel ar bloca tot ce urmează. O zi în urmă (fus orar, miezul nopții) e în regulă: `already` ne apără de dubluri.
         val bogus = s0.days.keys.filter { it > day + 1 }
         val s = if (bogus.isEmpty()) s0 else s0.copy(
             days = s0.days - bogus.toSet(),
@@ -128,12 +188,9 @@ object Missions {
         var todaySet = already + newly.map { it.id }
         var earned = s.earned + newPoints
         var balance = s.balance + newPoints
-        // Seria: zilele bune la rând, ținută ca un contor ([goodRun], până la [goodRunDay]) — nu depinde de câte
-        // zile păstrăm în [days]. Azi intră în serie când ajunge la prag; o zi fără prag o rupe.
         var run = s.goodRun
         var runDay = s.goodRunDay
         if (runDay == 0L && s.streak > 0) {
-            // seria din 5.0 (numărată din zilele păstrate): o preluăm dacă e încă vie
             val lastGood = listOf(day, day - 1).firstOrNull { d -> countMissions(s.days[d] ?: emptySet()) >= GOOD_DAY }
             if (lastGood != null) { run = s.streak; runDay = lastGood }
         }
@@ -148,7 +205,6 @@ object Missions {
                 earned += STREAK_BONUS; balance += STREAK_BONUS
             }
         }
-        // (runDay == day + 1: o zi „din viitor” încă vie, după un fus orar — seria rămâne cum e)
         val streak = if (runDay in (day - 1)..(day + 1)) run else 0
         val days = (s.days + (day to todaySet)).filterKeys { it >= day - KEEP_DAYS }
         val withDays = s.copy(earned = earned, balance = balance, days = days, streak = streak, goodRun = run, goodRunDay = runDay)

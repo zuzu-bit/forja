@@ -78,6 +78,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.forja.app.core.designsystem.Accent
 import com.forja.app.core.designsystem.Accent2
 import com.forja.app.core.designsystem.Error
 import com.forja.app.core.designsystem.LocalReducedMotion
@@ -96,7 +97,7 @@ import kotlinx.coroutines.delay
 
 private val InEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
-// ═════════════════════════════ S4 · Dosarele tale ═════════════════════════════
+// ═════════════════════════════ S4 · Dosarele tale (Plan v3 Bento + AI Refine) ═════════════════════════════
 
 data class FoldersActions(
     val onBack: () -> Unit = {},
@@ -104,7 +105,9 @@ data class FoldersActions(
     val onOpenTrash: () -> Unit = {},
     val onOpenFolder: (String) -> Unit = {},
     val onFolderLongPress: (String) -> Unit = {},
-    val onApply: () -> Unit = {}
+    val onApply: () -> Unit = {},
+    val onOpenTriage: () -> Unit = {},
+    val onRefine: (String) -> Unit = {}
 )
 
 /** Ghidajul S4: „De aruncat” și „Aplică” (≤ 60 de caractere). */
@@ -117,15 +120,24 @@ internal fun foldersCoachSteps(kind: InvKind): List<CoachStep> = listOf(
     )
 )
 
+private val REFINE_PRESETS = listOf(
+    "Separă bonurile" to "Separă bonurile fiscale și facturile într-un dosar dedicat.",
+    "Unește vacanțele" to "Unește dosarele mici de călătorie în colecții mai mari pe ani.",
+    "Mai prudent la coș" to "Păstrează în dosare orice captură care pare document, bilet sau conversație utilă."
+)
+
+private val FoldersDockClear = 196.dp
+private val RefineInputBg = Color(0xFF0D0E10)
+
 /**
- * S4 (Dosare.dc.html): eroul „14 dosare”, primul card lat „De aruncat” (evantai de 3 miniaturi), grila cu coperte reale
- * și teancul de foi, „Aplică · ~ 2 MIN” fix jos. Apăsare lungă pe un dosar → Redenumește / Unește cu… / Desfă.
+ * S4 (Plan v3 — Bento Photo Collections + Expandable Move Paths + AI Refine):
+ * Grilă Bento cu fotografii full-bleed, card „De aruncat” cu intrare directă în Triaj 3D, previzualizare
+ * `oldPath → newPath` pe fiecare colecție și bară de rafinare în limbaj natural deasupra butonului „Aplică”.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun InventoryFoldersContent(state: FoldersUiState, actions: FoldersActions, modifier: Modifier = Modifier, playIntro: Boolean = true) {
     val reduced = LocalReducedMotion.current
-    // Apariția în trepte (dsIn .4 s, întârziere 40 + i·35 ms), o singură dată pe rulare (nu la fiecare întoarcere).
     val intro = remember { Animatable(if (reduced || !playIntro) 1f else 0f) }
     val introMs = 40 + 35 * (state.folders.size.coerceAtMost(16) + 1) + 400
     LaunchedEffect(Unit) { if (intro.value < 1f) intro.animateTo(1f, tween(introMs, easing = LinearEasing)) }
@@ -134,44 +146,121 @@ fun InventoryFoldersContent(state: FoldersUiState, actions: FoldersActions, modi
         InEase.transform(((elapsed - (40 + index * 35)) / 400f).coerceIn(0f, 1f))
     }
 
+    var expandedMovesId by remember { mutableStateOf<String?>(null) }
+    var refineInput by remember { mutableStateOf("") }
+
     Box(modifier.fillMaxSize().background(Surface0)) {
+        TopoLines(Modifier.matchParentSize())
         Column(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(start = 20.dp, top = 18.dp, end = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     InvIconButton(InvIcons.Back, "Înapoi", actions.onBack)
                     StampLabel("DOSARE", rotationDeg = -4f, appear = false)
-                    if (state.showSite) InvIconButton(InvIcons.Globe, "Vezi pe site", actions.onSite, tint = Accent2)
-                    else Spacer(Modifier.size(44.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (state.kind == InvKind.Photos && state.trash.count > 0) {
+                            Box(
+                                Modifier
+                                    .pressable(actions.onOpenTriage)
+                                    .height(38.dp)
+                                    .clip(R5)
+                                    .background(Error.copy(alpha = 0.12f))
+                                    .border(1.dp, Error.copy(alpha = 0.48f), R5)
+                                    .semantics { role = Role.Button; contentDescription = "Deschide triajul rapid" }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("TRIAJ ›", style = mono(10, 0.1f, color = Error, bold = true))
+                            }
+                        }
+                        if (state.showSite) {
+                            InvIconButton(InvIcons.Globe, "Vezi pe site", actions.onSite, tint = Accent2)
+                        } else if (state.kind != InvKind.Photos || state.trash.count == 0) {
+                            Spacer(Modifier.size(44.dp))
+                        }
+                    }
                 }
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // contorul crește (P5): 0 → 14 odată cu apariția cardurilor
-                    HeroCount(state.folders.size) { InEase.transform((intro.value * introMs / 700f).coerceIn(0f, 1f)) }
-                    Column(Modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(if (state.folders.size == 1) "dosar" else "dosare", style = cond(26, 26, color = TextSecondary, semi = true))
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HeroCount(state.folders.size) { InEase.transform((intro.value * introMs / 700f).coerceIn(0f, 1f)) }
+                        Column(Modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (state.folders.size == 1) "colecție" else "colecții",
+                                style = cond(24, 24, color = TextSecondary, semi = true)
+                            )
+                            Text(
+                                "${fmtCount(state.itemCount)} ${if (state.kind == InvKind.Photos) "POZE" else "DOCUMENTE"}",
+                                style = mono(10, 0.14f, color = TextDim)
+                            )
+                        }
+                    }
+                    if (state.trash.bytes > 0L) {
+                        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 4.dp)) {
+                            Text("-${fmtSize(state.trash.bytes)}", style = cond(20, 22, color = Amber))
+                            Text("ELIBERABIL", style = mono(9, 0.12f, color = TextDim))
+                        }
+                    }
+                }
+
+                if (!state.refineNote.isNullOrBlank()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(R5)
+                            .background(Accent.copy(alpha = 0.22f))
+                            .border(1.dp, Accent2.copy(alpha = 0.5f), R5)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(InvIcons.Spark, null, tint = Amber, modifier = Modifier.size(14.dp))
                         Text(
-                            "${fmtCount(state.itemCount)} ${if (state.kind == InvKind.Photos) "POZE" else "DOCUMENTE"}",
-                            style = mono(10, 0.14f, color = TextDim)
+                            state.refineNote,
+                            style = body(12, color = OnAccent, line = 16),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
+
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = 20.dp, top = 14.dp, end = 20.dp, bottom = BottomBarClear),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                contentPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = FoldersDockClear),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "trash", span = { GridItemSpan(maxLineSpan) }) {
                     TrashCard(
-                        state.trash, state.kind, actions.onOpenTrash,
-                        Modifier.coachTarget("inv_trash").introLayer(introOf(0))
+                        t = state.trash,
+                        kind = state.kind,
+                        onClick = actions.onOpenTrash,
+                        onTriage = if (state.kind == InvKind.Photos && state.trash.count > 0) actions.onOpenTriage else null,
+                        modifier = Modifier.coachTarget("inv_trash").introLayer(introOf(0))
                     )
                 }
-                items(state.folders.size, key = { state.folders[it].id }) { i ->
+                items(
+                    count = state.folders.size,
+                    key = { state.folders[it].id },
+                    span = { idx ->
+                        val featured = idx == 0 && state.folders.size >= 3
+                        GridItemSpan(if (featured) maxLineSpan else 1)
+                    }
+                ) { i ->
                     val f = state.folders[i]
-                    FolderCard(
-                        f, state.kind,
+                    val featured = i == 0 && state.folders.size >= 3
+                    val expanded = expandedMovesId == f.id
+                    BentoFolderCard(
+                        f = f,
+                        kind = state.kind,
+                        featured = featured,
+                        expanded = expanded,
+                        onTogglePaths = { expandedMovesId = if (expanded) null else f.id },
                         onClick = { actions.onOpenFolder(f.id) },
                         onLongClick = { actions.onFolderLongPress(f.id) },
                         modifier = Modifier.introLayer(introOf(i + 1)).animateItem()
@@ -179,9 +268,117 @@ fun InventoryFoldersContent(state: FoldersUiState, actions: FoldersActions, modi
                 }
             }
         }
-        // bara de jos, fixă: grila se stinge în ea, nu e tăiată de marginea butonului
+
+        // Dock-ul de jos: Rafinare în limbaj natural + Aplică
         BottomBar(Modifier.align(Alignment.BottomCenter)) {
-            InvPrimaryButton("Aplică", actions.onApply, Modifier.coachTarget("inv_apply"), meta = fmtMinutes(state.applyEstimateSec))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.kind == InvKind.Photos) {
+                    RefinePlanDock(
+                        value = refineInput,
+                        refining = state.refining,
+                        onValueChange = { refineInput = it },
+                        onSubmit = { instr ->
+                            val clean = instr.trim()
+                            if (clean.isNotEmpty() && !state.refining) {
+                                refineInput = ""
+                                actions.onRefine(clean)
+                            }
+                        }
+                    )
+                }
+                InvPrimaryButton(
+                    "Aplică planul",
+                    actions.onApply,
+                    Modifier.coachTarget("inv_apply"),
+                    meta = fmtMinutes(state.applyEstimateSec)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RefinePlanDock(
+    value: String,
+    refining: Boolean,
+    onValueChange: (String) -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(R5)
+            .background(Surface1)
+            .border(1.dp, W09, R5)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(REFINE_PRESETS, key = { it.first }) { (label, full) ->
+                Box(
+                    Modifier
+                        .pressable({ if (!refining) onSubmit(full) })
+                        .clip(R4)
+                        .background(RefineInputBg)
+                        .border(1.dp, W08, R4)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(label, style = mono(9, 0.04f, color = TextSecondary))
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(R4)
+                    .background(RefineInputBg)
+                    .border(1.dp, W08, R4)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                if (value.isBlank()) {
+                    Text(
+                        if (refining) "Rearanjez colecțiile…" else "Ajustează dosarele în cuvintele tale…",
+                        style = body(12, color = if (refining) Amber else TextDim, line = 16),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = !refining,
+                    singleLine = true,
+                    textStyle = body(12, color = TextPrimary, line = 16),
+                    cursorBrush = SolidColor(Amber),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Send
+                    ),
+                    keyboardActions = KeyboardActions(onSend = { onSubmit(value) }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Box(
+                Modifier
+                    .pressable({ onSubmit(value) })
+                    .height(32.dp)
+                    .clip(R4)
+                    .background(if (refining) Surface0 else Accent.copy(alpha = 0.36f))
+                    .border(1.dp, if (refining) Amber.copy(alpha = 0.5f) else Accent2, R4)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (refining) "LUCREZ" else "AJUSTEAZĂ",
+                    style = mono(9, 0.1f, color = if (refining) Amber else OnAccent, bold = true)
+                )
+            }
         }
     }
 }
@@ -189,25 +386,20 @@ fun InventoryFoldersContent(state: FoldersUiState, actions: FoldersActions, modi
 /** Cât stă fadeul deasupra barei de jos (grila se stinge în el până la marginea de sus a butonului). */
 private val BottomFade = 40.dp
 
-/** Spațiul de la capătul grilelor: fadeul + butonul (58) + marginea de jos (24) + 14 dp de aer, ca ultimul rând să iasă curat. */
+/** Spațiul de la capătul grilelor S5: fadeul + butonul (58) + marginea de jos (24) + 14 dp de aer. */
 private val BottomBarClear = BottomFade + 58.dp + 24.dp + 14.dp
 
-/**
- * Bara fixă de jos a S4/S5: un fade de [BottomFade] (Surface0 transparent → plin) și, dedesubt, fundal plin în spatele
- * butoanelor. Conținutul care derulează pe sub ea se stinge, deci se citește „mai e”, nu „text tăiat”.
- */
 @Composable
 private fun BottomBar(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(BottomFade).background(Brush.verticalGradient(listOf(Surface0.copy(alpha = 0f), Surface0))))
-        Box(Modifier.fillMaxWidth().background(Surface0).padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) { content() }
+        Box(Modifier.fillMaxWidth().background(Surface0).padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) { content() }
     }
 }
 
-/** Cifra-erou care crește 0 → n; citește progresul doar aici (recompunere limitată la ea). */
 @Composable
 private fun HeroCount(n: Int, progress: () -> Float) {
-    Text(fmtCount((n * progress()).toInt()), style = hero(72, 60), modifier = Modifier.semantics { contentDescription = "$n dosare" })
+    Text(fmtCount((n * progress()).toInt()), style = hero(62, 54), modifier = Modifier.semantics { contentDescription = "$n dosare" })
 }
 
 private fun Modifier.introLayer(p: () -> Float): Modifier = graphicsLayer {
@@ -216,46 +408,70 @@ private fun Modifier.introLayer(p: () -> Float): Modifier = graphicsLayer {
     translationY = (1f - v) * 10.dp.toPx()
 }
 
-/** Cardul lat „De aruncat”: evantai de 3 miniaturi (una stinsă, una neclară, una în față), coș, „212 · 1,2 GB”. */
+/** Cardul lat „De aruncat”: evantai de 3 miniaturi, mărime eliberabilă și acces rapid la Triaj 3D. */
 @Composable
-private fun TrashCard(t: TrashCardUi, kind: InvKind, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun TrashCard(
+    t: TrashCardUi,
+    kind: InvKind,
+    onClick: () -> Unit,
+    onTriage: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
     Row(
         modifier
             .pressable(onClick)
             .fillMaxWidth()
-            .clip(R8)
-            .background(Error.copy(alpha = 0.06f))
-            .border(1.dp, Error.copy(alpha = 0.45f), R8)
+            .clip(R5)
+            .background(Error.copy(alpha = 0.07f))
+            .border(1.dp, Error.copy(alpha = 0.45f), R5)
             .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "${t.name}, ${t.count}, ${fmtSize(t.bytes)}" }
-            .padding(start = 12.dp, top = 12.dp, end = 14.dp, bottom = 12.dp),
+            .padding(start = 12.dp, top = 11.dp, end = 12.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(width = 86.dp, height = 66.dp)) {
+        Box(Modifier.size(width = 84.dp, height = 62.dp)) {
             if (kind == InvKind.Documents) {
                 DocSheet("PDF", Modifier.fillMaxSize())
             } else {
                 val fan = t.fan
                 fan.getOrNull(1)?.let { r ->
-                    FanThumb(r, Modifier.offset(x = 0.dp, y = 8.dp).size(50.dp).rotate(-9f), dim = true)
+                    FanThumb(r, Modifier.offset(x = 0.dp, y = 7.dp).size(48.dp).rotate(-8f), dim = true)
                 }
                 fan.getOrNull(2)?.let { r ->
-                    FanThumb(r, Modifier.offset(x = 34.dp, y = 10.dp).size(50.dp).rotate(8f).blur(1.8.dp))
+                    FanThumb(r, Modifier.offset(x = 32.dp, y = 9.dp).size(48.dp).rotate(7f).blur(1.5.dp))
                 }
                 fan.getOrNull(0)?.let { r ->
-                    FanThumb(r, Modifier.offset(x = 17.dp, y = 4.dp).size(54.dp))
+                    FanThumb(r, Modifier.offset(x = 16.dp, y = 3.dp).size(52.dp))
                 }
             }
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(InvIcons.Trash, null, tint = Error, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(t.name, style = cond(23, 24), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(InvIcons.Trash, null, tint = Error, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(t.name, style = cond(21, 22), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text("${fmtCount(t.count)} · ${fmtSize(t.bytes)}", style = mono(11, 0.06f))
+            Text(
+                "${fmtCount(t.count)} · ${fmtSize(t.bytes)} · 30 ZILE ÎN COȘ",
+                style = mono(10, 0.05f, color = TextSecondary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Icon(InvIcons.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+        if (onTriage != null) {
+            Box(
+                Modifier
+                    .pressable(onTriage)
+                    .clip(R4)
+                    .background(Error.copy(alpha = 0.16f))
+                    .border(1.dp, Error.copy(alpha = 0.55f), R4)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text("SWIPE", style = mono(9, 0.1f, color = Error, bold = true))
+            }
+        } else {
+            Icon(InvIcons.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+        }
     }
 }
 
@@ -267,61 +483,171 @@ private fun FanThumb(r: ThumbRef, modifier: Modifier, dim: Boolean = false) {
     }
 }
 
-/** Un dosar: copertă 122 dp cu teancul de 2 foi în spate + insigna cu numărul; numele dedesubt. */
+/** Card Bento full-bleed cu fotografie reală, insignă, explicație scurtă și previzualizare `oldPath → newPath`. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderCard(f: FolderCardUi, kind: InvKind, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun BentoFolderCard(
+    f: FolderCardUi,
+    kind: InvKind,
+    featured: Boolean,
+    expanded: Boolean,
+    onTogglePaths: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val haptics = LocalHapticFeedback.current
+    val cardHeight = if (featured) 158.dp else 140.dp
+
     Column(
         modifier
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
-                }
-            )
-            .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "${f.name}, ${f.count}" },
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .fillMaxWidth()
+            .clip(R5)
+            .background(Surface1)
+            .border(1.dp, W09, R5),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
-        Box(Modifier.fillMaxWidth().height(132.dp)) {
-            Box(
-                Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(20.dp)
-                    .clip(R5).background(Stack1).border(1.dp, W06, R5)
-            )
-            Box(
-                Modifier.padding(start = 7.dp, end = 7.dp, top = 5.dp).fillMaxWidth().height(20.dp)
-                    .clip(R5).background(Stack2).border(1.dp, W08, R5)
-            )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(cardHeight)
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    }
+                )
+                .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "${f.name}, ${f.count}" }
+        ) {
+            if (kind == InvKind.Documents) {
+                Box(Modifier.fillMaxSize().background(MediaBg).padding(bottom = 36.dp), contentAlignment = Alignment.Center) {
+                    DocSheet(f.ext ?: "PDF", Modifier.size(width = 76.dp, height = 88.dp))
+                }
+            } else {
+                InvThumb(
+                    f.cover?.uri,
+                    f.cover?.mime ?: "image/*",
+                    Modifier.fillMaxSize(),
+                    px = if (featured) 720 else 512,
+                    name = f.cover?.name ?: ""
+                )
+            }
+
+            // Gradient editorial întunecat jos pentru lizibilitate impecabilă peste fotografii reale
             Box(
                 Modifier
-                    .padding(top = 10.dp)
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Surface0.copy(alpha = 0.28f),
+                            0.38f to Color.Transparent,
+                            0.68f to Surface0.copy(alpha = 0.72f),
+                            1f to Surface0.copy(alpha = 0.94f)
+                        )
+                    )
+            )
+
+            // Rândul de sus: categorie + număr/mărime
+            Row(
+                Modifier
                     .fillMaxWidth()
-                    .height(122.dp)
-                    .clip(R5)
-                    .background(MediaBg)
-                    .border(1.dp, W08, R5)
+                    .align(Alignment.TopCenter)
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (kind == InvKind.Documents) {
-                    DocSheet(f.ext ?: "PDF", Modifier.fillMaxSize())
-                } else {
-                    InvThumb(f.cover?.uri, f.cover?.mime ?: "image/*", Modifier.fillMaxSize(), px = 512, name = f.cover?.name ?: "")
-                }
+                val badgeText = f.badge.trim().takeIf { it.isNotEmpty() } ?: if (kind == InvKind.Documents) (f.ext ?: "DOC") else "COLECȚIE"
                 Box(
                     Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
                         .clip(R4)
-                        .background(Surface0.copy(alpha = 0.74f))
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                        .background(Surface0.copy(alpha = 0.76f))
+                        .border(1.dp, W10, R4)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Text(fmtCount(f.count), style = mono(11, color = TextPrimary, bold = true))
+                    Text(
+                        badgeText.uppercase(),
+                        style = mono(8, 0.1f, color = Accent2, bold = true),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    Modifier
+                        .clip(R4)
+                        .background(Surface0.copy(alpha = 0.80f))
+                        .border(1.dp, W10, R4)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    val countLabel = if (featured && f.bytes > 0L) "${fmtCount(f.count)} · ${fmtSize(f.bytes)}" else fmtCount(f.count)
+                    Text(countLabel, style = mono(10, color = TextPrimary, bold = true), maxLines = 1)
+                }
+            }
+
+            // Rândul de jos peste fotografie: titlu + rationale + buton CĂI
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        f.name,
+                        style = cond(if (featured) 22 else 17, if (featured) 24 else 19, color = TextPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (f.rationale.isNotBlank()) {
+                        Text(
+                            f.rationale,
+                            style = body(11, color = TextSecondary, line = 14),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (f.sampleMoves.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier
+                            .pressable(onTogglePaths)
+                            .clip(R4)
+                            .background(if (expanded) Accent.copy(alpha = 0.45f) else Surface0.copy(alpha = 0.78f))
+                            .border(1.dp, if (expanded) Accent2 else W12, R4)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            if (expanded) "CĂI ▴" else "CĂI ▾",
+                            style = mono(8, 0.08f, color = if (expanded) OnAccent else TextSecondary, bold = true)
+                        )
+                    }
                 }
             }
         }
-        Text(f.name, style = cond(18, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+        // Previzualizare oldPath → newPath (stil Claude Cowork, în tokeni FORJA)
+        if (expanded && f.sampleMoves.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(RefineInputBg)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                f.sampleMoves.take(2).forEach { (oldP, newP) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(oldP, style = mono(8, color = TextDim), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("→ $newP", style = mono(8, color = Accent2, bold = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
     }
 }
 

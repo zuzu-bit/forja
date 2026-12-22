@@ -22,8 +22,8 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 90 // 90 = Focus: Scut contacte — apeluri, SMS & WhatsApp doar de la contactele alese
-        versionName = "5.5"
+        versionCode = 91 // 91 = Inventar v3 Space Lens + AI Gemini 3.8/3.1 Pro + Triaj 3D + Cazarma Vatră Reactivă
+        versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

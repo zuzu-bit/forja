@@ -522,7 +522,10 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
 
                 Spacer(Modifier.height(24.dp))
 
-                // Inventarul — misiune de ordine, cu jocuri și muzică cât se procesează.
+                // Inventarul — Space Lens & ordine în telefon (fără jocuri de așteptare sau mascotă).
+                val lensSnap by produceState<com.forja.app.core.inventory.StorageSnapshot?>(initialValue = null, context) {
+                    value = try { com.forja.app.core.inventory.StorageLens.snapshot(context) } catch (_: Exception) { null }
+                }
                 NatureSectionHeader("Inventar")
                 Spacer(Modifier.height(8.dp))
                 ForjaCard(
@@ -530,23 +533,82 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                     fill = FocusCardFill, stroke = FocusCardStroke
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        MascotStill(
-                            outfit = com.forja.app.core.soldier.Outfit.NONE,
-                            state = MascotState.Happy,
-                            size = 44.dp
-                        )
-                        Spacer(Modifier.width(12.dp))
+                        androidx.compose.foundation.Canvas(Modifier.size(46.dp)) {
+                            val sw = 5.dp.toPx()
+                            val r = (size.minDimension - sw) / 2f
+                            val tl = androidx.compose.ui.geometry.Offset(center.x - r, center.y - r)
+                            val arcSize = androidx.compose.ui.geometry.Size(r * 2f, r * 2f)
+                            val slices = lensSnap?.slices.orEmpty()
+                            if (slices.isEmpty()) {
+                                val weights = floatArrayOf(0.42f, 0.24f, 0.18f, 0.16f)
+                                val cols = listOf(Accent2, Color(0xFF7FA3C7), Color(0xFFF3B952), Error)
+                                var deg = -90f
+                                weights.forEachIndexed { idx, w ->
+                                    val sweep = w * 360f - 4f
+                                    drawArc(
+                                        color = cols[idx],
+                                        startAngle = deg,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = tl,
+                                        size = arcSize,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(sw)
+                                    )
+                                    deg += w * 360f
+                                }
+                            } else {
+                                val totalPct = slices.sumOf { kotlin.math.max(1, it.pct) }.toFloat()
+                                var deg = -90f
+                                slices.forEach { s ->
+                                    val w = kotlin.math.max(1, s.pct) / totalPct
+                                    val sweep = (w * 360f - 3f).coerceAtLeast(2f)
+                                    val col = when (s.id) {
+                                        "video" -> Color(0xFF7FA3C7)
+                                        "whatsapp" -> Color(0xFFF3B952)
+                                        "screens" -> Color(0xFFC9B58A)
+                                        "reclaim" -> Error
+                                        else -> Accent2
+                                    }
+                                    drawArc(
+                                        color = col,
+                                        startAngle = deg,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = tl,
+                                        size = arcSize,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(sw)
+                                    )
+                                    deg += w * 360f
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Misiune: ordine în telefon", style = BodyStrong.copy(fontSize = 15.sp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Ordine în telefon", style = BodyStrong.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
+                                Text("+15 CAZARMĂ", style = monoLabel(8, 0.12f).copy(color = EmberHot))
+                            }
                             Spacer(Modifier.height(3.dp))
+                            val snap = lensSnap
+                            val subtitle = when {
+                                snap != null && snap.reclaimableBytes > 0L -> {
+                                    val gb = snap.reclaimableBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+                                    val mb = snap.reclaimableBytes.toDouble() / (1024.0 * 1024.0)
+                                    val sizeLabel = if (gb >= 1.0) String.format(java.util.Locale("ro", "RO"), "%.1f GB", gb)
+                                    else "${mb.toLong().coerceAtLeast(1)} MB"
+                                    "$sizeLabel eliberabili din dubluri și capturi vechi · analiză paralelă în fundal."
+                                }
+                                snap != null && snap.totalCount > 0 -> "${snap.totalCount} fișiere indexate · colecții inteligente și triaj rapid."
+                                else -> "Harta spațiului, colecții grupate semantic și triaj rapid cu păstrare 30 de zile."
+                            }
                             Text(
-                                "Cât timp FORJA analizează și grupează fișierele, joacă Zid sau Asalt ori ascultă muzică. Tu alegi cum trece timpul.",
+                                subtitle,
                                 style = BodySmall.copy(color = TextSecondary, fontSize = 13.sp, lineHeight = 17.sp)
                             )
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("Începe misiunea ›", style = BodySmall.copy(color = Accent2))
+                    Text("Deschide Inventarul ›", style = BodySmall.copy(color = Accent2))
                 }
 
                 Spacer(Modifier.height(24.dp))

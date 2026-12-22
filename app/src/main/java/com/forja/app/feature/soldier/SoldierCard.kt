@@ -98,19 +98,22 @@ fun SoldierCard(modifier: Modifier = Modifier, onOpen: () -> Unit) {
             ProgressBar(progress, Modifier.fillMaxWidth(), height = 4.dp)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Misiunile: un punct pe misiune — bifate olive, restul stinse.
                 val total = Missions.all.size
                 repeat(total) { i ->
                     Box(
                         Modifier
-                            .size(6.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(if (i < done) Accent2 else SwitchOff)
                     )
-                    if (i < total - 1) Spacer(Modifier.width(3.dp))
+                    if (i < total - 1) Spacer(Modifier.width(2.5.dp))
                 }
                 Spacer(Modifier.weight(1f))
-                Text(if (points > 0) "+$points AZI" else "MISIUNILE DE AZI", style = monoLabel(8, 0.12f).copy(color = if (points > 0) Accent2 else TextDim))
+                Text(
+                    if (points > 0) "+$points AZI" else "$done/$total MISIUNI",
+                    style = monoLabel(8, 0.10f).copy(color = if (points > 0) Accent2 else TextDim),
+                    maxLines = 1
+                )
             }
         }
     }

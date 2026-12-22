@@ -91,6 +91,8 @@ fun InventoryScreen(onBack: () -> Unit, onOpenWait: (InvWait) -> Unit) {
     val applying by vm.applyingFlow.collectAsState()
     val access by vm.access.collectAsState()
     val allFiles by vm.allFiles.collectAsState()
+    val refineNote by vm.refineNote.collectAsState()
+    val refining by vm.refining.collectAsState()
     val track by Music.nowPlaying.collectAsState()
     val phase = phaseOf(progress, plan)
 
@@ -322,6 +324,13 @@ fun InventoryScreen(onBack: () -> Unit, onOpenWait: (InvWait) -> Unit) {
             phase == EnginePhase.Running -> InvPage.Run
             else -> InvPage.Start
         }
+        InvPage.Triage -> when {
+            applying || sealed -> InvPage.Apply
+            phase == EnginePhase.Ready && plan != null -> InvPage.Triage
+            phase == EnginePhase.Applying -> InvPage.Apply
+            phase == EnginePhase.Running -> InvPage.Run
+            else -> InvPage.Start
+        }
         InvPage.Folder -> when {
             applying || sealed -> InvPage.Apply
             phase == EnginePhase.Ready && openFolder != null && plan?.let { p -> p.trash.id == openFolder || p.folders.any { it.id == openFolder } } == true -> InvPage.Folder
@@ -339,7 +348,7 @@ fun InventoryScreen(onBack: () -> Unit, onOpenWait: (InvWait) -> Unit) {
 
     // Dosarele văzute: pastila globală „Gata” se retrage.
     LaunchedEffect(page, plan?.runId) {
-        if (page == InvPage.Folders || page == InvPage.Folder) InventoryLinks.markReadySeen(plan?.runId)
+        if (page == InvPage.Folders || page == InvPage.Folder || page == InvPage.Triage) InventoryLinks.markReadySeen(plan?.runId)
     }
 
     // Cât se mută sau cât dialogul e pe drum, „înapoi” nu face nimic (aplicarea are nevoie de ecran). Doar când fereastra
@@ -403,7 +412,9 @@ fun InventoryScreen(onBack: () -> Unit, onOpenWait: (InvWait) -> Unit) {
                             onOpenRun = { push(if (phase == EnginePhase.Ready) InvPage.Folders else InvPage.Run) },
                             onStopRun = { confirmStop = true },
                             onDiscard = { confirmDiscard = true },
-                            onAllowLaptop = { vm.allowLaptop() }
+                            onAllowLaptop = { vm.allowLaptop() },
+                            onPromptChange = vm::setUserPrompt,
+                            onOpenTriage = { if (phase == EnginePhase.Ready) setStack(InvPage.Start, InvPage.Folders, InvPage.Triage) }
                         )
                     )
                 }
@@ -442,7 +453,9 @@ fun InventoryScreen(onBack: () -> Unit, onOpenWait: (InvWait) -> Unit) {
                 InvPage.Folders -> {
                     val pl = plan
                     if (pl != null) {
-                        val ui = remember(pl, contract) { pl.foldersUi(showSite = contract) }
+                        val ui = remember(pl, contract, refineNote, refining) {
+                            pl.foldersUi(showSite = contract, refineNote = refineNote, refining = refining)
+                        }
                         val playIntro = remember { foldersIntroFor != pl.runId }
                         LaunchedEffect(pl.runId) { foldersIntroFor = pl.runId }
                         CoachMarks(screen = "inventar_dosare", steps = remember(pl.kind) { foldersCoachSteps(pl.kind) }) {
@@ -455,10 +468,29 @@ fun InventoryScreen(onBack: () -> Unit, onOpenWait: (InvWait) -> Unit) {
                                     onOpenTrash = { leaveFolder(); openFolder = pl.trash.id; push(InvPage.Folder) },
                                     onOpenFolder = { id -> leaveFolder(); openFolder = id; push(InvPage.Folder) },
                                     onFolderLongPress = { id -> folderMenu = id },
-                                    onApply = { showLocation = false; confirmApply = true }
+                                    onApply = { showLocation = false; confirmApply = true },
+                                    onOpenTriage = { push(InvPage.Triage) },
+                                    onRefine = { instr -> vm.refinePlan(instr) { toast.show(it) } }
                                 )
                             )
                         }
+                    }
+                }
+
+                InvPage.Triage -> {
+                    val pl = plan
+                    if (pl != null) {
+                        val triageState = remember(pl) { pl.triageUi() }
+                        InventoryTriageContent(
+                            state = triageState,
+                            actions = TriageActions(
+                                onBack = { if (!pop()) onBack() },
+                                onKeepItem = { id -> vm.keep(listOf(id)) },
+                                onTrashItem = { id -> vm.toTrash(listOf(id)) },
+                                onOpenGrid = { leaveFolder(); openFolder = pl.trash.id; push(InvPage.Folder) },
+                                onDone = { if (!pop()) setStack(InvPage.Start, InvPage.Folders) }
+                            )
+                        )
                     }
                 }
 
@@ -525,7 +557,12 @@ fun InventoryScreen(onBack: () -> Unit, onOpenWait: (InvWait) -> Unit) {
                                         DoneFix.None, null -> Unit
                                     }
                                 },
-                                onFolders = { accessAfter = false; setStack(InvPage.Start, InvPage.Folders) }
+                                onFolders = { accessAfter = false; setStack(InvPage.Start, InvPage.Folders) },
+                                onUndo = {
+                                    vm.undoAppliedRun { count ->
+                                        toast.show(if (count > 0) "Am readus $count fișiere la locul inițial." else "Nimic de anulat.")
+                                    }
+                                }
                             )
                         )
                     }

@@ -15,18 +15,27 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.DisplayMetrics
+import android.util.Size
 import android.view.Display
 import android.view.WindowManager
 import com.forja.app.core.data.Prefs
+import com.forja.app.core.data.db.ForjaDatabase
+import com.forja.app.core.data.db.MediaIndexCacheDao
+import com.forja.app.core.data.db.MediaIndexCacheEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
@@ -203,8 +212,17 @@ data class MoveResult(
     val movedIds: Set<Long> = emptySet()
 )
 
-/** Amprenta vizuală a unei poze: dHash 9×8, media RGB (0..1), contrast (0..1), varianța Laplace. */
-private data class VisualPrint(val hash: Long, val r: Double, val g: Double, val b: Double, val contrast: Double, val blurVar: Double)
+/** Amprenta vizuală a unei poze: dHash 9×8, media RGB (0..1), contrast (0..1), claritate centrală bokeh-safe + scor expunere. */
+private data class VisualPrint(
+    val hash: Long,
+    val r: Double,
+    val g: Double,
+    val b: Double,
+    val contrast: Double,
+    val blurVar: Double,
+    val exposureScore: Double = 0.7,
+    val pocketDark: Boolean = false
+)
 
 fun sha256Hex(s: String): String {
     val md = MessageDigest.getInstance("SHA-256")
@@ -238,6 +256,9 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
     }
 
     private val cr: ContentResolver get() = context.contentResolver
+    private val cacheDao: MediaIndexCacheDao? by lazy {
+        try { ForjaDatabase.get(context).mediaIndexCacheDao() } catch (_: Throwable) { null }
+    }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val cursorMapSerializer = MapSerializer(String.serializer(), CleanupCursor.serializer())
 
@@ -352,10 +373,18 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
             if (page.size < PAGE) { hasMore = false; break }
         }
 
-        // 2) Analiza element cu element, în ordinea _id (cursorul avansează doar peste elemente terminate).
+        // 2) Analiza în paralel pe 6 fire (Semaphore(6)), cu scurtcircuit din Room media_index_cache pentru pozele neschimbate.
         val sizeCount = HashMap<Long, Int>()
         items.forEach { if (it.sizeBytes > 0) sizeCount[it.sizeBytes] = (sizeCount[it.sizeBytes] ?: 0) + 1 }
         val displaySizes = displaySizes()
+
+        val cachedById = HashMap<Long, MediaIndexCacheEntity>(items.size)
+        val dao = cacheDao
+        if (dao != null && items.isNotEmpty()) {
+            for (idChunk in items.map { it.id }.chunked(450)) {
+                try { dao.byIds(idChunk).forEach { cachedById[it.mediaId] = it } } catch (_: Exception) { }
+            }
+        }
 
         val screenshots = ArrayList<MediaItem>()
         val tiny = ArrayList<MediaItem>()
@@ -363,53 +392,131 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
         val shaOf = HashMap<Long, String>()
         val prints = HashMap<Long, VisualPrint>()
         val screenshotIds = HashSet<Long>()
+        val pocketDarkIds = HashSet<Long>()
 
         val total = items.size
         var done = 0
         var doneId = start?.lastId ?: 0L
         var sinceFlush = 0
         val scopeHash = scope.hash()
+        val gate = Semaphore(6)
 
         suspend fun persist(idNow: Long, extra: Int) {
             writeCursor(CleanupCursor(scopeHash, idNow, processedBefore + extra, System.currentTimeMillis()))
         }
 
-        try {
-            for (item in items) {
-                currentCoroutineContext().ensureActive()
-                val needsSha = (sizeCount[item.sizeBytes] ?: 0) > 1
-                if (needsSha) emit(ScanProgress.Hashing(done, total, item.name, item.uri))
-                else emit(ScanProgress.Visual(done, total, item.uri))
+        data class ItemOutcome(
+            val item: MediaItem,
+            val isScreen: Boolean,
+            val isTiny: Boolean,
+            val isLarge: Boolean,
+            val sha: String?,
+            val print: VisualPrint?,
+            val cacheWrite: MediaIndexCacheEntity?,
+            val warn: String?
+        )
 
-                try {
-                    // a) captură de ecran
-                    if (!item.isVideo && isScreenshot(item, displaySizes)) { screenshots += item; screenshotIds += item.id }
-                    // b) mică
-                    val tinyByBytes = item.sizeBytes in 1..TINY_BYTES
-                    val tinyByPx = item.width > 0 && item.height > 0 && min(item.width, item.height) < TINY_PX
-                    if (tinyByBytes || (!item.isVideo && tinyByPx)) tiny += item
-                    // c) mare
-                    val largeLimit = if (item.isVideo) LARGE_VIDEO_BYTES else LARGE_IMAGE_BYTES
-                    if (item.sizeBytes > largeLimit) large += item
-                    // d) SHA-256 doar pentru coliziuni de mărime
-                    if (needsSha) shaOf[item.id] = sha256(item.uri)
-                    // e) amprentă vizuală (doar poze rezonabile)
-                    if (!item.isVideo && item.sizeBytes in 1..VISUAL_MAX_BYTES) {
-                        visualPrint(item.uri)?.let { prints[item.id] = it }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (warnings.size < 20) warnings += "${item.name}: ${e.javaClass.simpleName}"
+        try {
+            val nowMs = System.currentTimeMillis()
+            for (chunk in items.chunked(48)) {
+                currentCoroutineContext().ensureActive()
+                val firstItem = chunk.first()
+                if ((sizeCount[firstItem.sizeBytes] ?: 0) > 1) emit(ScanProgress.Hashing(done, total, firstItem.name, firstItem.uri))
+                else emit(ScanProgress.Visual(done, total, firstItem.uri))
+
+                val results = coroutineScope {
+                    chunk.map { item ->
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                currentCoroutineContext().ensureActive()
+                                val needsSha = (sizeCount[item.sizeBytes] ?: 0) > 1
+                                val needsVisual = !item.isVideo && item.sizeBytes in 1..VISUAL_MAX_BYTES
+                                val hit = cachedById[item.id]?.takeIf {
+                                    it.dateModified == item.dateModifiedMs && it.sizeBytes == item.sizeBytes
+                                }
+                                try {
+                                    val isScreen = !item.isVideo && (hit?.isScreenshot ?: isScreenshot(item, displaySizes))
+                                    val tinyByBytes = item.sizeBytes in 1..TINY_BYTES
+                                    val tinyByPx = item.width > 0 && item.height > 0 && min(item.width, item.height) < TINY_PX
+                                    val isTiny = tinyByBytes || (!item.isVideo && tinyByPx)
+                                    val largeLimit = if (item.isVideo) LARGE_VIDEO_BYTES else LARGE_IMAGE_BYTES
+                                    val isLarge = item.sizeBytes > largeLimit
+
+                                    val sha = when {
+                                        !needsSha -> hit?.sha256
+                                        !hit?.sha256.isNullOrEmpty() -> hit?.sha256
+                                        else -> sha256(item.uri)
+                                    }
+                                    val print = when {
+                                        !needsVisual -> null
+                                        hit != null && (hit.dHash != 0L || hit.centerBlurVar > 0.0 || hit.contrast > 0.0) ->
+                                            VisualPrint(
+                                                hash = hit.dHash, r = hit.meanR, g = hit.meanG, b = hit.meanB,
+                                                contrast = hit.contrast, blurVar = hit.centerBlurVar,
+                                                exposureScore = hit.exposureScore,
+                                                pocketDark = hit.exposureScore < 0.14 && hit.contrast < 0.045
+                                            )
+                                        else -> visualPrint(item.uri)
+                                    }
+                                    val dirty = hit == null || (needsSha && hit.sha256.isNullOrEmpty() && sha != null) ||
+                                        (needsVisual && hit.centerBlurVar == 0.0 && print != null)
+                                    val toCache = if (dirty && dao != null) {
+                                        MediaIndexCacheEntity(
+                                            mediaId = item.id,
+                                            dateModified = item.dateModifiedMs,
+                                            sizeBytes = item.sizeBytes,
+                                            sha256 = sha,
+                                            dHash = print?.hash ?: 0L,
+                                            meanR = print?.r ?: 0.0,
+                                            meanG = print?.g ?: 0.0,
+                                            meanB = print?.b ?: 0.0,
+                                            centerBlurVar = print?.blurVar ?: 0.0,
+                                            exposureScore = print?.exposureScore ?: 0.7,
+                                            contrast = print?.contrast ?: 0.0,
+                                            isScreenshot = isScreen,
+                                            semanticTag = hit?.semanticTag,
+                                            updatedAt = nowMs
+                                        )
+                                    } else null
+                                    ItemOutcome(item, isScreen, isTiny, isLarge, if (needsSha) sha else null, print, toCache, null)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    ItemOutcome(item, false, false, false, null, null, null, "${item.name}: ${e.javaClass.simpleName}")
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
 
-                done++
-                doneId = item.id
-                sinceFlush++
+                val toUpsert = ArrayList<MediaIndexCacheEntity>()
+                for (res in results) {
+                    val item = res.item
+                    if (res.isScreen) { screenshots += item; screenshotIds += item.id }
+                    if (res.isTiny) tiny += item
+                    if (res.isLarge) large += item
+                    if (res.sha != null) shaOf[item.id] = res.sha
+                    if (res.print != null) {
+                        prints[item.id] = res.print
+                        if (res.print.pocketDark) pocketDarkIds += item.id
+                    }
+                    if (res.cacheWrite != null) toUpsert += res.cacheWrite
+                    if (res.warn != null && warnings.size < 20) warnings += res.warn
+                    done++
+                    doneId = item.id
+                    sinceFlush++
+                }
+                if (toUpsert.isNotEmpty() && dao != null) {
+                    try { dao.upsertAll(toUpsert) } catch (_: Exception) { }
+                }
+                emit(ScanProgress.Visual(done, total, results.lastOrNull()?.item?.uri))
                 if (sinceFlush >= PERSIST_EVERY) {
                     persist(doneId, done)
                     sinceFlush = 0
                 }
+            }
+            if (dao != null && items.size > 500) {
+                try { dao.pruneKeep(25_000) } catch (_: Exception) { }
             }
         } catch (e: CancellationException) {
             // Pauză: salvăm exact unde am rămas, ca „Continuă" să nu refacă munca.
@@ -425,11 +532,15 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
         for (item in items) {
             val p = prints[item.id] ?: continue
             if (item.id in screenshotIds || item.id in dupCopyIds) continue
-            if (p.contrast < 0.05) continue
             if (item.sizeBytes in 1..TINY_BYTES) continue
+            if (item.id in pocketDarkIds) {
+                blurry += Finding(item, Category.BLURRY, "cadru întunecat / buzunar", score = 99f)
+                continue
+            }
+            if (p.contrast < 0.05) continue
             if (p.blurVar < BLUR_THRESHOLD) {
                 val score = (BLUR_THRESHOLD / max(p.blurVar, 0.5)).toFloat()
-                blurry += Finding(item, Category.BLURRY, "neclară (var ${p.blurVar.toInt()})", score = score)
+                blurry += Finding(item, Category.BLURRY, "neclară (claritate ${p.blurVar.toInt()})", score = score)
             }
         }
         blurry.sortByDescending { it.score }
@@ -623,8 +734,16 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
         md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Decodează o poză la cel mult [maxSide] px pe latura mare, direct din flux (fără să încarce tot fișierul). */
+    /** Decodează o poză la cel mult [maxSide] px: pe API 29+ încercăm mai întâi miniatura hardware MediaProvider (1 singur apel). */
     fun decodeSmall(uri: Uri, maxSide: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                val hw = cr.loadThumbnail(uri, Size(maxSide, maxSide), null)
+                if (hw != null && hw.width > 0 && hw.height > 0) {
+                    return if (hw.config == Bitmap.Config.ARGB_8888) hw else hw.copy(Bitmap.Config.ARGB_8888, false).also { hw.recycle() }
+                }
+            } catch (_: Exception) { }
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val probe = cr.openInputStream(uri) ?: return null
         probe.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -651,7 +770,7 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
         try {
             val w = bmp.width
             val h = bmp.height
-            if (w < 3 || h < 3) return null
+            if (w < 4 || h < 4) return null
             val px = IntArray(w * h)
             bmp.getPixels(px, 0, w, 0, 0, w, h)
             val gray = FloatArray(w * h)
@@ -668,18 +787,30 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
             val n = px.size.toDouble()
             val mean = gsum / n
             val contrast = sqrt(max(0.0, gsq / n - mean * mean)) / 255.0
+            val meanNorm = mean / 255.0
+            val exposureScore = (1.0 - min(1.0, abs(meanNorm - 0.48) * 2.1)).coerceIn(0.0, 1.0)
+            val pocketDark = mean < 15.0 && contrast < 0.045
 
-            // Laplace 3×3 [0 1 0; 1 -4 1; 0 1 0] pe pixelii interiori → varianța răspunsului.
+            // Laplace 3×3 global + zona centrală 60% (bokeh-safe: un portret cu subiect clar în centru și fundal blurat nu pică fals).
             var lsum = 0.0; var lsq = 0.0; var cnt = 0
+            var csum = 0.0; var csq = 0.0; var ccnt = 0
+            val x0 = max(1, (w * 0.20f).toInt()); val x1 = min(w - 1, (w * 0.80f).toInt())
+            val y0 = max(1, (h * 0.20f).toInt()); val y1 = min(h - 1, (h * 0.80f).toInt())
             for (y in 1 until h - 1) {
                 val row = y * w
+                val inY = y in y0 until y1
                 for (x in 1 until w - 1) {
                     val i = row + x
                     val l = gray[i - 1] + gray[i + 1] + gray[i - w] + gray[i + w] - 4f * gray[i]
                     lsum += l; lsq += l * l; cnt++
+                    if (inY && x in x0 until x1) {
+                        csum += l; csq += l * l; ccnt++
+                    }
                 }
             }
-            val blurVar = if (cnt > 0) max(0.0, lsq / cnt - (lsum / cnt) * (lsum / cnt)) else 0.0
+            val fullVar = if (cnt > 0) max(0.0, lsq / cnt - (lsum / cnt) * (lsum / cnt)) else 0.0
+            val centerVar = if (ccnt > 0) max(0.0, csq / ccnt - (csum / ccnt) * (csum / ccnt)) else fullVar
+            val blurVar = max(fullVar, centerVar)
 
             // dHash 9×8: bit (y*8+x) = gray[y][x] > gray[y][x+1]
             val small = Bitmap.createScaledBitmap(bmp, 9, 8, true)
@@ -693,7 +824,7 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
                     if (a > b) hash = hash or (1L shl (y * 8 + x))
                 }
             }
-            return VisualPrint(hash, rs / n / 255.0, gs / n / 255.0, bs / n / 255.0, contrast, blurVar)
+            return VisualPrint(hash, rs / n / 255.0, gs / n / 255.0, bs / n / 255.0, contrast, blurVar, exposureScore, pocketDark)
         } finally {
             bmp.recycle()
         }
@@ -758,9 +889,14 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
         for (idx in groups.values) {
             if (idx.size < 2) continue
             val members = idx.map { cand[it] }
-            // Păstrăm cea mai clară; la egalitate cea mai mare.
+            // Best Shot: scor compus din claritate centrală (bokeh-safe), expunere, contrast și rezoluție/mărime.
             val keeper = members.maxWithOrNull(
-                compareBy<MediaItem> { prints[it.id]?.blurVar ?: 0.0 }.thenBy { it.sizeBytes }
+                compareBy<MediaItem> {
+                    val p = prints[it.id]
+                    if (p == null) 0.0
+                    else (min(600.0, p.blurVar) * 0.72) + (p.exposureScore * 95.0) + (min(0.35, p.contrast) * 140.0) +
+                        min(35.0, (it.width.toDouble() * it.height.toDouble()) / 500_000.0)
+                }.thenBy { it.sizeBytes }
             ) ?: members.first()
             val kp = prints[keeper.id]!!
             val others = members.filter { it.id != keeper.id }

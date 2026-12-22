@@ -14,6 +14,8 @@ import com.forja.app.core.cleanup.CleanupEngine
 import com.forja.app.core.cleanup.DocumentOrganizer
 import com.forja.app.core.cleanup.MoveOutcome
 import com.forja.app.core.cleanup.sanitizeFolder
+import com.forja.app.core.data.db.ForjaDatabase
+import com.forja.app.core.data.db.InventoryUndoLogEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -89,7 +91,8 @@ internal object InventoryApply {
         grantMoves: List<String>?,
         grantTrash: List<String>?,
         step: suspend (Int, Int, Uri?) -> Unit,
-        manager: Boolean = false
+        manager: Boolean = false,
+        runId: String = ""
     ): Outcome {
         val sdk = Build.VERSION.SDK_INT
         val mgr = manager && sdk >= 30
@@ -125,6 +128,8 @@ internal object InventoryApply {
 
         val total = moves.size + trashTodo.size
         var done = 0
+        val undoEntries = ArrayList<InventoryUndoLogEntity>()
+        val appliedAt = System.currentTimeMillis()
         step(0, total, null)
         for (m in moves) {
             currentCoroutineContext().ensureActive()
@@ -132,7 +137,15 @@ internal object InventoryApply {
             // starea rândului), nu „owned” — altfel pagina ar cere un acces pe care omul îl are deja.
             val owned = !mgr && MediaOwners.foreignOwner(m.item.relPath, self) != null
             when (val res = withContext(Dispatchers.IO) { MediaMover.move(ctx, m.item, m.path, owned) }) {
-                MediaMover.Result.Moved -> { moved++; removed += m.item.id; landed(m.item, m.segment) }
+                MediaMover.Result.Moved -> {
+                    moved++; removed += m.item.id; landed(m.item, m.segment)
+                    if (runId.isNotBlank() && m.item.relPath.isNotBlank()) {
+                        undoEntries += InventoryUndoLogEntity(
+                            runId = runId, appliedAt = appliedAt, itemId = m.item.id,
+                            uri = m.item.uri, oldPath = m.item.relPath, newPath = m.path, wasTrashed = false
+                        )
+                    }
+                }
                 is MediaMover.Result.Failed -> {
                     failed++
                     if (res.reason == MoveReason.Gone) removed += m.item.id   // șters între timp: iese din plan
@@ -167,7 +180,15 @@ internal object InventoryApply {
                         // Încă vizibilă: refuzul de la IS_TRASHED, dacă a fost unul; altfel coșul pur și simplu nu s-a făcut.
                         val res = refused[r.id]?.takeIf { it.reason != MoveReason.Gone }
                         fails[r.id] = MoveDiag.failTrash(res?.reason ?: MoveReason.Error, r.mime, r.video, r.relPath, res?.error)
-                    } else { trashed++; freed += r.bytes; removed += r.id }
+                    } else {
+                        trashed++; freed += r.bytes; removed += r.id
+                        if (runId.isNotBlank()) {
+                            undoEntries += InventoryUndoLogEntity(
+                                runId = runId, appliedAt = appliedAt, itemId = r.id,
+                                uri = r.uri, oldPath = r.relPath, newPath = "trash", wasTrashed = true
+                            )
+                        }
+                    }
                     if (!mgr) done++
                 }
                 step(done, total, null)
@@ -180,6 +201,15 @@ internal object InventoryApply {
                     done++
                     step(done, total, Uri.parse(r.uri))
                 }
+            }
+        }
+        if (undoEntries.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val dao = ForjaDatabase.get(ctx).inventoryUndoDao()
+                    dao.insertAll(undoEntries)
+                    dao.pruneKeepRuns(5)
+                } catch (_: Throwable) { }
             }
         }
         val first = firstImage ?: firstVideo
@@ -340,6 +370,22 @@ internal object MediaMover {
         } catch (e: Exception) {
             val why = MoveReasons.classify(e, ownedByOther = false)
             Result.Failed(why, if (why == MoveReason.Error) MoveReasons.errorClass(e) else null)
+        }
+    }
+
+    /** Restaurează un element din jurnalul de Undo (scoate din coș IS_TRASHED = 0 și/sau readuce RELATIVE_PATH la oldPath). */
+    fun restoreUndoEntry(ctx: Context, entry: InventoryUndoLogEntity): Boolean {
+        if (Build.VERSION.SDK_INT < 29) return false
+        val uri = try { Uri.parse(entry.uri) } catch (_: Exception) { return false }
+        return try {
+            val cv = ContentValues().apply {
+                if (entry.wasTrashed && Build.VERSION.SDK_INT >= 30) put(MediaStore.MediaColumns.IS_TRASHED, 0)
+                if (entry.oldPath.isNotBlank() && !entry.wasTrashed) put(MediaStore.MediaColumns.RELATIVE_PATH, entry.oldPath)
+            }
+            if (cv.size() == 0) return false
+            ctx.contentResolver.update(uri, cv, null, null) >= 1
+        } catch (_: Exception) {
+            false
         }
     }
 

@@ -17,6 +17,7 @@ import com.forja.app.core.inventory.InvStage
 import com.forja.app.core.inventory.Landing
 import com.forja.app.core.inventory.MediaRoots
 import com.forja.app.core.inventory.MoveReason
+import com.forja.app.core.inventory.StorageSnapshot
 import com.forja.app.core.inventory.TreePaths
 
 /*
@@ -24,8 +25,8 @@ import com.forja.app.core.inventory.TreePaths
  * fără stare, ca testele de captură să-l deseneze cu date false (InventorySamples.kt).
  */
 
-/** Paginile fluxului de pe ruta CLEANUP: S1 · S2 · S4 · S5 · aplicarea · finalul S6. */
-enum class InvPage { Start, Run, Folders, Folder, Apply, Done }
+/** Paginile fluxului de pe ruta CLEANUP: S1 · S2 · S4 · Triaj · S5 · aplicarea · finalul S6. */
+enum class InvPage { Start, Run, Folders, Triage, Folder, Apply, Done }
 
 /** Scopul pozelor: „Tot”, „Ultimele N” (N ales de om, reținut), „Album”. */
 enum class ScopeChoice { All, LastN, Album }
@@ -68,8 +69,15 @@ data class StartUiState(
     /** Mesajul ultimei rulări eșuate. */
     val error: String? = null,
     /** Mutări aprobate din laptop care așteaptă acordul Android. */
-    val laptopPending: Int = 0
+    val laptopPending: Int = 0,
+    /** Telemetria Space Lens pe segmente (Cameră / Video / Primite / Capturi / Documente / Eliberabil). */
+    val storage: StorageSnapshot? = null,
+    /** Ordinul de organizare în limbaj natural pentru Gemini 3.8 + 3.1 Pro. */
+    val userPrompt: String = DEFAULT_ORGANIZE_PROMPT
 )
+
+internal const val DEFAULT_ORGANIZE_PROMPT =
+    "Separă actele, facturile și bonurile de pozele personale. Trimite capturile vechi de oferte la coș."
 
 @Immutable
 data class RunSummary(val kind: InvKind, val percent: Int, val ready: Boolean, val folders: Int, val etaSec: Int?)
@@ -131,7 +139,11 @@ data class FolderCardUi(
     val count: Int,
     val cover: ThumbRef?,
     /** Tipul dominant la documente („PDF”); null la poze. */
-    val ext: String? = null
+    val ext: String? = null,
+    val bytes: Long = 0L,
+    val badge: String = "",
+    val rationale: String = "",
+    val sampleMoves: List<Pair<String, String>> = emptyList()
 )
 
 @Immutable
@@ -144,7 +156,42 @@ data class FoldersUiState(
     val trash: TrashCardUi,
     val itemCount: Int,
     val applyEstimateSec: Int,
-    val showSite: Boolean
+    val showSite: Boolean,
+    val refineNote: String? = null,
+    val refining: Boolean = false
+)
+
+// ───────────────────────────── Triaj 3D & Best Shot ─────────────────────────────
+
+@Immutable
+data class TriageCardUi(
+    val id: String,
+    val uri: Uri,
+    val mime: String,
+    val name: String,
+    val bytes: Long,
+    val takenAt: Long,
+    val reason: DeleteReason?,
+    val tag: String,
+    val why: String,
+    val sourceLabel: String
+)
+
+@Immutable
+data class BurstPairUi(
+    val id: String,
+    val title: String,
+    val keeper: TriageCardUi,
+    val secondary: TriageCardUi
+)
+
+@Immutable
+data class TriageUiState(
+    val kind: InvKind = InvKind.Photos,
+    val cards: List<TriageCardUi> = emptyList(),
+    val bursts: List<BurstPairUi> = emptyList(),
+    val trashBytes: Long = 0L,
+    val trashCount: Int = 0
 )
 
 // ───────────────────────────── S5 ─────────────────────────────
@@ -276,7 +323,10 @@ data class DoneUiState(
     val reason: MoveReason? = null,
     val ownerApp: String? = null,
     val ownerApps: Int = 1,
-    val fix: DoneFix? = null
+    val fix: DoneFix? = null,
+    val auditFolders: List<FolderCardUi> = emptyList(),
+    val canUndo: Boolean = false,
+    val undoneCount: Int? = null
 ) {
     /** Pagina de rezultat (nu s-a aplicat tot), nu finalul „Gata”. */
     val result: Boolean get() = fix != null
@@ -288,15 +338,25 @@ data class DoneUiState(
 
 private fun InvItem.ref() = ThumbRef(uri, mime, name)
 
-internal fun InvPlan.foldersUi(showSite: Boolean): FoldersUiState {
+internal fun InvPlan.foldersUi(showSite: Boolean, refineNote: String? = null, refining: Boolean = false): FoldersUiState {
+    val rootLabel = DestNames.path(dest, source).trimEnd('/')
     val cards = folders.map { f ->
+        val folderItems = f.itemIds.mapNotNull { items[it] }
         val coverItem = (f.cover.asSequence() + f.itemIds.asSequence()).mapNotNull { items[it] }.firstOrNull()
+        val moves = folderItems.take(2).map { item ->
+            val oldSrc = item.relPath.trim('/').ifBlank { item.bucket.ifBlank { "Galerie" } }
+            "$oldSrc/${item.name}" to "$rootLabel/${f.name}/${item.name}"
+        }
         FolderCardUi(
             id = f.id,
             name = f.name,
             count = f.itemIds.size,
             cover = coverItem?.ref(),
-            ext = if (kind == InvKind.Documents) dominantExt(f.itemIds.mapNotNull { items[it] }) else null
+            ext = if (kind == InvKind.Documents) dominantExt(folderItems) else null,
+            bytes = folderItems.sumOf { it.bytes },
+            badge = f.badge.ifBlank { f.theme.uppercase() },
+            rationale = f.rationale.ifBlank { "${f.itemIds.size} elemente grupate în ${f.name}." },
+            sampleMoves = moves
         )
     }
     val trashItems = trash.itemIds.mapNotNull { items[it] }
@@ -308,7 +368,69 @@ internal fun InvPlan.foldersUi(showSite: Boolean): FoldersUiState {
         trash = TrashCardUi(trash.id, trash.name, trashItems.size, trashItems.sumOf { it.bytes }, fan),
         itemCount = moves + trashItems.size,
         applyEstimateSec = applyEstimateSec(kind, moves, trashItems.size),
-        showSite = showSite
+        showSite = showSite,
+        refineNote = refineNote,
+        refining = refining
+    )
+}
+
+internal fun InvPlan.triageUi(): TriageUiState {
+    val trashItems = trash.itemIds.mapNotNull { items[it] }
+    val cards = trashItems.map { it.toTriageCard() }
+
+    // Construim perechile de rafală (cadrul secundar din coș + cadrul păstrat cel mai apropiat în timp din dosare)
+    val keptPool = folders.flatMap { f -> f.itemIds.mapNotNull { items[it] } }.filter { !it.mime.startsWith("video/") }.sortedBy { it.takenAt }
+    val bursts = ArrayList<BurstPairUi>()
+    val similarOrBlur = trashItems.filter { it.reason == DeleteReason.Similar || it.reason == DeleteReason.Blurry || it.reason == DeleteReason.Duplicate }.take(12)
+    for (sec in similarOrBlur) {
+        val partner = keptPool.minByOrNull { kotlin.math.abs(it.takenAt - sec.takenAt) }
+            ?.takeIf { kotlin.math.abs(it.takenAt - sec.takenAt) <= 120_000L || sec.reason == DeleteReason.Duplicate }
+            ?: keptPool.firstOrNull()
+        if (partner != null && partner.id != sec.id) {
+            bursts += BurstPairUi(
+                id = "bp_${sec.id}",
+                title = partner.bucket.ifBlank { "Rafală comparată" },
+                keeper = partner.toTriageCard(isKeeper = true),
+                secondary = sec.toTriageCard()
+            )
+        }
+    }
+    return TriageUiState(
+        kind = kind,
+        cards = cards,
+        bursts = bursts,
+        trashBytes = trashItems.sumOf { it.bytes },
+        trashCount = trashItems.size
+    )
+}
+
+private fun InvItem.toTriageCard(isKeeper: Boolean = false): TriageCardUi {
+    val tag = if (isKeeper) "CADRU CLAR" else when (reason) {
+        DeleteReason.Duplicate -> "COPIE IDENTICĂ"
+        DeleteReason.Similar -> "RAFALĂ SECUNDARĂ"
+        DeleteReason.Blurry -> "CADRU NECLAR"
+        DeleteReason.OldScreenshot -> "CAPTURĂ VECHE"
+        DeleteReason.Tiny -> "REZOLUȚIE MICĂ"
+        DeleteReason.Accidental -> "DECLANȘARE BUZUNAR"
+        DeleteReason.AiSuggested -> "PROPUS LA COȘ"
+        DeleteReason.TempFile -> "FIȘIER TEMPORAR"
+        null -> "PROPUS LA COȘ"
+    }
+    val why = if (isKeeper) "Claritate centrală optimă · rămâne în dosar." else when (reason) {
+        DeleteReason.Duplicate -> "Există deja originalul identic păstrat în colecție."
+        DeleteReason.Similar -> "Există un cadru mai clar tras în același moment."
+        DeleteReason.Blurry -> "Focalizare slabă sau mișcare la declanșare."
+        DeleteReason.OldScreenshot -> "Captură de ecran mai veche de 90 de zile."
+        DeleteReason.Tiny -> "Fișier foarte mic sau pictogramă descărcată."
+        DeleteReason.Accidental -> "Cadru întunecat sau declanșat din greșeală."
+        DeleteReason.AiSuggested -> "Fără valoare de amintire sau document util."
+        DeleteReason.TempFile -> "Fișier temporar rămas de la altă aplicație."
+        null -> "Selectat pentru coșul cu păstrare 30 de zile."
+    }
+    val src = bucket.ifBlank { relPath.trim('/').substringAfterLast('/', "Galerie") }
+    return TriageCardUi(
+        id = id, uri = uri, mime = mime, name = name, bytes = bytes, takenAt = takenAt,
+        reason = reason, tag = tag, why = why, sourceLabel = src
     )
 }
 

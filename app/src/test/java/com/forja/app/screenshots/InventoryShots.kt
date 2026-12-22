@@ -16,10 +16,13 @@ import com.forja.app.feature.inventory.InventoryFoldersContent
 import com.forja.app.feature.inventory.InventoryRunContent
 import com.forja.app.feature.inventory.InventorySamples
 import com.forja.app.feature.inventory.InventoryStartContent
+import com.forja.app.feature.inventory.InventoryTriageContent
 import com.forja.app.feature.inventory.MusicActions
 import com.forja.app.feature.inventory.MusicWaitContent
 import com.forja.app.feature.inventory.RunActions
 import com.forja.app.feature.inventory.StartActions
+import com.forja.app.feature.inventory.TriageActions
+import com.forja.app.feature.inventory.triageUi
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -49,6 +52,7 @@ class InventoryShots {
 
     @Test fun s4Folders() = shot("inventory_s4_folders") { InventoryFoldersContent(InventorySamples.folders, FoldersActions()) }
     @Test fun s4Docs() = shot("inventory_s4_docs") { InventoryFoldersContent(InventorySamples.docFolders, FoldersActions()) }
+    @Test fun s4bTriage() = shot("inventory_s4b_triage") { InventoryTriageContent(InventorySamples.photoPlan.triageUi(), TriageActions()) }
 
     @Test fun s5Trash() = shot("inventory_s5_trash") { InventoryFolderContent(InventorySamples.trash, FolderActions()) }
     @Test fun s5TrashSelected() = shot("inventory_s5_trash_selected") { InventoryFolderContent(InventorySamples.trashSelected, FolderActions()) }

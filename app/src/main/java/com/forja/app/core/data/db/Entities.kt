@@ -266,3 +266,41 @@ data class ActivityMediaEntity(
     val lat: Double? = null,
     val lng: Double? = null
 )
+
+/**
+ * Cache local de indexare media pentru Inventar v3: evită re-decodarea și re-hash-uirea pozelor neschimbate
+ * (verificate după `dateModified` și `sizeBytes`), reducând rulările ulterioare la 1–3 secunde.
+ */
+@Entity(tableName = "media_index_cache")
+data class MediaIndexCacheEntity(
+    @PrimaryKey val mediaId: Long,
+    val dateModified: Long,
+    val sizeBytes: Long,
+    val sha256: String? = null,
+    val dHash: Long = 0L,
+    val meanR: Double = 0.0,
+    val meanG: Double = 0.0,
+    val meanB: Double = 0.0,
+    val centerBlurVar: Double = 0.0,
+    val exposureScore: Double = 0.5,
+    val contrast: Double = 0.0,
+    val isScreenshot: Boolean = false,
+    val semanticTag: String? = null,
+    val updatedAt: Long = 0L
+)
+
+/** Jurnalul ultimei aplicări din Inventar v3, pentru Time-Machine Undo („Anulează tot”). */
+@Entity(
+    tableName = "inventory_undo_log",
+    indices = [Index(value = ["runId"], name = "index_inventory_undo_log_runId")]
+)
+data class InventoryUndoLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val runId: String,
+    val appliedAt: Long,
+    val itemId: String,
+    val uri: String,
+    val oldPath: String,
+    val newPath: String,
+    val wasTrashed: Boolean = false
+)

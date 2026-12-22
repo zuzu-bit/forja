@@ -196,15 +196,18 @@ function cooldownFor(info) {
 }
 
 // ── Preferința pe sarcină: o sortare stabilă peste lista descoperită (nimic fixat în cod în afară de familii) ──
-export const QUALITY_TASKS = new Set(["meal", "sleep-summary", "sleep-talk-summary"]);
+export const QUALITY_TASKS = new Set(["meal", "sleep-summary", "sleep-talk-summary", "organize-classify"]);
+export const PLAN_TASKS = new Set(["organize-plan", "organize-refine"]);
 export const BULK_TASKS = new Set(["organize", "organize-clusters"]);
 function family(name) {
   const lite = /flash-lite/.test(name);
-  return { alias: /-latest$/.test(name) && !version(name), lite, flash: /flash/.test(name) && !lite, stable: !/preview|exp|omni/.test(name), v: generation(name) };
+  const pro = /pro/.test(name) && !lite && !/flash/.test(name);
+  return { alias: /-latest$/.test(name) && !version(name), lite, flash: /flash/.test(name) && !lite, pro, stable: !/preview|exp|omni/.test(name), v: generation(name) };
 }
 const isModernFlash = (f) => f.flash && f.stable && !f.alias && f.v !== null && f.v >= 3;
 const isModernLite = (f) => f.lite && f.stable && !f.alias && f.v !== null && f.v >= 3;
-/** Mese, rezumate: cel mai bun flash (3.8 → 3.7 → 3.6 → 3.5), gemini-flash-latest, apoi flash-lite, apoi restul în ordinea descoperită
+const isModernPro = (f) => f.pro && !f.alias && f.v !== null && f.v >= 3;
+/** Mese, rezumate, clasificare semantică v3: cel mai bun flash (3.8 → 3.7 → 3.6 → 3.5), gemini-flash-latest, apoi flash-lite, apoi restul
  *  (preferForTask mută apoi cel mai bun flash-lite pe locul 2, imediat după cel mai bun flash). */
 function qualityTier(name) {
   const f = family(name);
@@ -214,7 +217,16 @@ function qualityTier(name) {
   if (f.alias && f.lite) return 3;
   return 4;
 }
-/** Curățenie în masă: flash-lite (3.5 → 3.1 → flash-lite-latest; rapid, cotă mai mare), apoi flash-urile, apoi restul. */
+/** Arhitectură globală de dosare & rafinare (Inventar v3): Gemini 3.x Pro întâi (3.1-pro-preview), apoi 3.8-flash, apoi flash-lite la 429. */
+function planTier(name) {
+  const f = family(name);
+  if (isModernPro(f)) return 0;
+  if (isModernFlash(f)) return 1;
+  if (isModernLite(f)) return 2;
+  if (f.alias && (f.pro || f.flash)) return 3;
+  return 4;
+}
+/** Curățenie în masă (legacy 4.3): flash-lite (3.5 → 3.1 → flash-lite-latest; rapid, cotă mai mare), apoi flash-urile, apoi restul. */
 function bulkTier(name) {
   const f = family(name);
   if (isModernLite(f)) return 0;
@@ -225,11 +237,11 @@ function bulkTier(name) {
 }
 /**
  * Ordinea de încercare pentru o sarcină, ca sortare stabilă a listei descoperite: `audio` → modelele de sunet (transcribe, omni,
- * native-audio) întâi, apoi ca la mese; QUALITY_TASKS → qualityTier; BULK_TASKS → bulkTier; altă sarcină → ordinea descoperită.
+ * native-audio) întâi, apoi ca la mese; QUALITY_TASKS → qualityTier; PLAN_TASKS → planTier; BULK_TASKS → bulkTier; altă sarcină → ordinea descoperită.
  */
 export function preferForTask(list, { task = "", audio = false } = {}) {
   const items = Array.isArray(list) ? list.slice() : [];
-  const tier = audio || QUALITY_TASKS.has(task) ? qualityTier : BULK_TASKS.has(task) ? bulkTier : null;
+  const tier = audio || QUALITY_TASKS.has(task) ? qualityTier : PLAN_TASKS.has(task) ? planTier : BULK_TASKS.has(task) ? bulkTier : null;
   if (!tier) return items;
   const lead = audio ? items.filter((m) => m === GEMINI_TRANSCRIBE_MODEL || GEMINI_AUDIO_PREFERRED.includes(m)) : [];
   const rest = items.filter((m) => !lead.includes(m)).map((m, i) => [m, tier(m), i]);

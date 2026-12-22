@@ -96,6 +96,7 @@ class InventoryWorker(context: Context, params: WorkerParameters) : CoroutineWor
         private const val KEY_LAST_N = "last_n"
         private const val KEY_BUCKET = "bucket"
         private const val KEY_TREE = "tree"
+        private const val KEY_PROMPT = "prompt"
         private const val NO_BUCKET = Long.MIN_VALUE
         /** Porniri ale aceleiași rulări (procese ucise, opriri de sistem) după care renunțăm cu o eroare clară. */
         private const val MAX_ATTEMPTS = 8
@@ -110,7 +111,8 @@ class InventoryWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 KEY_CREATED to meta.createdAt,
                 KEY_LAST_N to (meta.lastN ?: -1),
                 KEY_BUCKET to (meta.bucketId ?: NO_BUCKET),
-                KEY_TREE to meta.tree
+                KEY_TREE to meta.tree,
+                KEY_PROMPT to meta.userPrompt
             )
             val req = OneTimeWorkRequestBuilder<InventoryWorker>()
                 .setInputData(data)
@@ -136,7 +138,8 @@ class InventoryWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 createdAt = d.getLong(KEY_CREATED, System.currentTimeMillis()),
                 lastN = d.getInt(KEY_LAST_N, -1).takeIf { it > 0 },
                 bucketId = d.getLong(KEY_BUCKET, NO_BUCKET).takeIf { it != NO_BUCKET },
-                tree = d.getString(KEY_TREE)
+                tree = d.getString(KEY_TREE),
+                userPrompt = d.getString(KEY_PROMPT).orEmpty()
             )
         }
     }

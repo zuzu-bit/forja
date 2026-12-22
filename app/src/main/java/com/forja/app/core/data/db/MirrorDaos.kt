@@ -2,6 +2,7 @@ package com.forja.app.core.data.db
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
@@ -56,4 +57,40 @@ interface GamePlayDao {
     @Query("SELECT * FROM game_plays WHERE at >= :since ORDER BY at DESC") fun since(since: Long): Flow<List<GamePlayEntity>>
     /** Păstrează ultimele `keep` jocuri (jurnalul nu crește la nesfârșit). */
     @Query("DELETE FROM game_plays WHERE id NOT IN (SELECT id FROM game_plays ORDER BY at DESC LIMIT :keep)") suspend fun trim(keep: Int)
+}
+
+@Dao
+interface MediaIndexCacheDao {
+    @Query("SELECT * FROM media_index_cache WHERE mediaId IN (:ids)")
+    suspend fun byIds(ids: List<Long>): List<MediaIndexCacheEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<MediaIndexCacheEntity>)
+
+    @Query("UPDATE media_index_cache SET semanticTag = :tag, updatedAt = :at WHERE mediaId = :mediaId")
+    suspend fun updateSemanticTag(mediaId: Long, tag: String, at: Long)
+
+    @Query("DELETE FROM media_index_cache WHERE mediaId NOT IN (SELECT mediaId FROM media_index_cache ORDER BY updatedAt DESC LIMIT :keep)")
+    suspend fun pruneKeep(keep: Int)
+}
+
+@Dao
+interface InventoryUndoDao {
+    @Insert
+    suspend fun insertAll(items: List<InventoryUndoLogEntity>)
+
+    @Query("SELECT runId FROM inventory_undo_log ORDER BY id DESC LIMIT 1")
+    suspend fun latestRunId(): String?
+
+    @Query("SELECT runId FROM inventory_undo_log ORDER BY id DESC LIMIT 1")
+    fun observeLatestRunId(): Flow<String?>
+
+    @Query("SELECT * FROM inventory_undo_log WHERE runId = :runId ORDER BY id ASC")
+    suspend fun forRun(runId: String): List<InventoryUndoLogEntity>
+
+    @Query("DELETE FROM inventory_undo_log WHERE runId = :runId")
+    suspend fun deleteRun(runId: String)
+
+    @Query("DELETE FROM inventory_undo_log WHERE runId NOT IN (SELECT DISTINCT runId FROM inventory_undo_log ORDER BY id DESC LIMIT :keep)")
+    suspend fun pruneKeepRuns(keep: Int)
 }

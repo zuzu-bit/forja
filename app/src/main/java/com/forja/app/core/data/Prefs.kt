@@ -110,6 +110,7 @@ class Prefs(private val context: Context) {
         val voiceUsedDay = longPreferencesKey("soldier_voice_day")
         val presentDay = longPreferencesKey("soldier_present_day")
         val energySentDay = longPreferencesKey("soldier_energy_day")
+        val inventoryDoneDay = longPreferencesKey("soldier_inventory_day")
     }
 
     companion object {
@@ -488,6 +489,9 @@ class Prefs(private val context: Context) {
     /** Ziua în care s-a trimis energie unui prieten. */
     val energySentDay: Flow<Long> = context.dataStore.data.map { it[K.energySentDay] ?: -1L }
     suspend fun markEnergySent() = context.dataStore.edit { it[K.energySentDay] = com.forja.app.core.util.Fmt.epochDay() }
+    /** Ziua în care s-a aplicat un plan de ordine în telefon (Inventar). */
+    val inventoryDoneDay: Flow<Long> = context.dataStore.data.map { it[K.inventoryDoneDay] ?: -1L }
+    suspend fun markInventoryDone() = context.dataStore.edit { it[K.inventoryDoneDay] = com.forja.app.core.util.Fmt.epochDay() }
 
     /** Ecranul de pornire cu permisiuni a fost arătat o dată. */
     val permsIntroSeen: Flow<Boolean> = context.dataStore.data.map { it[K.permsIntroSeen] ?: false }

@@ -33,6 +33,8 @@ import com.forja.app.core.inventory.Inventory
 import com.forja.app.core.inventory.MediaRoots
 import com.forja.app.core.inventory.MoveDiag
 import com.forja.app.core.inventory.MoveReason
+import com.forja.app.core.inventory.StorageLens
+import com.forja.app.core.inventory.StorageSnapshot
 import com.forja.app.core.inventory.TreePaths
 import com.forja.app.core.inventory.mediaRootFromTree
 import com.forja.app.core.music.DiagResult
@@ -106,12 +108,23 @@ class InventoryViewModel(app: Application) : AndroidViewModel(app) {
     private val docs = MutableStateFlow(DocStats(null, null, null, null))
     private val estimate = MutableStateFlow<Int?>(null)
     private val laptop = MutableStateFlow<List<OrgItem>>(emptyList())
+    private val storageLens = MutableStateFlow<StorageSnapshot?>(null)
+    private val userPromptFlow = MutableStateFlow(DEFAULT_ORGANIZE_PROMPT)
+
+    private val _refineNote = MutableStateFlow<String?>(null)
+    val refineNote: StateFlow<String?> = _refineNote.asStateFlow()
+    private val _refining = MutableStateFlow(false)
+    val refining: StateFlow<Boolean> = _refining.asStateFlow()
 
     private val _albums = MutableStateFlow<List<Album>?>(null)
     val albums: StateFlow<List<Album>?> = _albums.asStateFlow()
 
     /** Starea S1, fără partea „rulare” (o adaugă ecranul din progres). */
-    val start: StateFlow<StartUiState> = combine(_selection, photo, docs, estimate, laptop) { s, p, d, e, l ->
+    val start: StateFlow<StartUiState> = combine(
+        combine(_selection, photo, docs) { s, p, d -> Triple(s, p, d) },
+        combine(estimate, laptop, storageLens, userPromptFlow) { e, l, st, pr -> listOf(e, l, st, pr) }
+    ) { (s, p, d), extras ->
+        @Suppress("UNCHECKED_CAST")
         StartUiState(
             kind = s.kind,
             photoAccess = p.access,
@@ -124,8 +137,10 @@ class InventoryViewModel(app: Application) : AndroidViewModel(app) {
             docCount = d.count,
             docBytes = d.bytes,
             docOrganized = d.organized,
-            estimateSec = e,
-            laptopPending = l.size
+            estimateSec = extras[0] as? Int,
+            laptopPending = (extras[1] as? List<*>)?.size ?: 0,
+            storage = extras[2] as? StorageSnapshot,
+            userPrompt = extras[3] as? String ?: DEFAULT_ORGANIZE_PROMPT
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, StartUiState())
 
@@ -234,6 +249,8 @@ class InventoryViewModel(app: Application) : AndroidViewModel(app) {
             if (!access) return@launch
             val (count, bytes) = withContext(Dispatchers.IO) { galleryStats(ctx) }
             photo.value = PhotoStats(true, count, bytes)
+            val snap = try { StorageLens.snapshot(ctx, docs.value.count ?: 0, docs.value.bytes ?: 0L) } catch (_: Exception) { null }
+            if (snap != null) storageLens.value = snap
         }
     }
 
@@ -412,8 +429,41 @@ class InventoryViewModel(app: Application) : AndroidViewModel(app) {
         val s = _selection.value
         val tree = docs.value.tree
         if (s.kind == InvKind.Documents && tree == null) return false
-        Inventory.start(ctx, s.kind, scopeOf(s, tree))
+        _refineNote.value = null
+        Inventory.start(ctx, s.kind, scopeOf(s, tree), userPromptFlow.value)
         return true
+    }
+
+    fun setUserPrompt(prompt: String) {
+        userPromptFlow.value = prompt.take(320)
+    }
+
+    fun refinePlan(instruction: String, onMessage: (String) -> Unit = {}) {
+        val clean = instruction.trim()
+        if (clean.isEmpty() || _refining.value) return
+        _refining.value = true
+        viewModelScope.launch {
+            try {
+                val res = Inventory.refine(ctx, clean)
+                res.onSuccess { msg ->
+                    _refineNote.value = msg
+                    onMessage(msg)
+                }.onFailure { err ->
+                    onMessage(err.message ?: "Nu am putut ajusta planul acum.")
+                }
+            } finally {
+                _refining.value = false
+            }
+        }
+    }
+
+    fun undoAppliedRun(onResult: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val count = Inventory.undoLastRun(ctx)
+            _done.value = _done.value?.copy(canUndo = false, undoneCount = count)
+            refreshPhotoStats()
+            onResult(count)
+        }
     }
 
     fun cancelRun() = Inventory.cancel(ctx)
@@ -695,6 +745,8 @@ class InventoryViewModel(app: Application) : AndroidViewModel(app) {
         val report = ApplyReports.of(photos, remaining, loop.lost, loop.failures, AllFiles.available, refreshAllFiles())
         val owners = if (report.reason == MoveReason.Owned) withContext(Dispatchers.Default) { Inventory.pendingOwners(ctx).owners } else emptyMap()
         val stopped = try { Music.stopWhenDoneFlow(ctx).first() } catch (e: CancellationException) { throw e } catch (_: Exception) { true }
+        val auditCards = p.foldersUi(contractSigned.value).folders.take(6)
+        val hasUndo = if (photos) Inventory.hasUndoLog(ctx) else false
         _done.value = DoneUiState(
             kind = confirm.kind,
             folders = if (report.fix == null) confirm.folders else loop.landing?.segments?.size ?: 0,
@@ -709,7 +761,9 @@ class InventoryViewModel(app: Application) : AndroidViewModel(app) {
             reason = report.reason,
             ownerApp = owners.keys.singleOrNull()?.let { appLabel(it) },
             ownerApps = owners.size.coerceAtLeast(1),
-            fix = report.fix
+            fix = report.fix,
+            auditFolders = auditCards,
+            canUndo = hasUndo
         )
         _outcome.value = if (report.fix == null) ApplyOutcome.Complete else ApplyOutcome.Partial
         return report

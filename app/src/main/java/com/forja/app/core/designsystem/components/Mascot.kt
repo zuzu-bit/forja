@@ -140,6 +140,7 @@ private class Pose {
     var sheet = 0f        // foaia 0..1
     var glow = 1f         // pulsul aurei 0..1
     var brow = 0f         // sprâncenele încruntate (Angry) 0..1
+    var heat = 0.5f       // intensitatea jarului din vatră 0..1 (Cazarma)
 }
 
 /** Țintele fiecărei stări (interpolate cu animateFloatAsState). */
@@ -313,8 +314,11 @@ private fun DrawScope.drawMascot(rig: MascotRig, p: Pose, hat: MascotHat, unit: 
 }
 
 private fun DrawScope.drawFigure(rig: MascotRig, p: Pose, hat: MascotHat, outfit: ResolvedOutfit) {
-    // aura de jar
-    drawCircle(rig.glowBrush, radius = 46f, center = Offset(50f, 60f), alpha = 0.7f + 0.3f * p.glow)
+    // aura de jar (scalată cu p.heat în vatra Cazărmii)
+    val heatBoost = p.heat.coerceIn(0f, 1f)
+    val auraRadius = 42f + 10f * heatBoost
+    val auraAlpha = ((0.45f + 0.40f * heatBoost) + 0.25f * p.glow).coerceIn(0f, 1f)
+    drawCircle(rig.glowBrush, radius = auraRadius, center = Offset(50f, 60f), alpha = auraAlpha)
 
     // în spatele corpului: rucsacul, gluga
     drawArt(outfit.back)
@@ -332,7 +336,7 @@ private fun DrawScope.drawFigure(rig: MascotRig, p: Pose, hat: MascotHat, outfit
 
     // corp + miez
     drawPath(rig.body, rig.bodyBrush)
-    drawPath(rig.core, rig.coreBrush)
+    drawPath(rig.core, rig.coreBrush, alpha = (0.82f + 0.18f * heatBoost).coerceIn(0f, 1f))
     drawPath(rig.body, Ink, style = rig.stroke)
 
     // obraji
@@ -686,7 +690,9 @@ fun Mascot(
     /** Ținuta; null = cea purtată acum de Casca ([SoldierStore]). [Outfit.NONE] = fără uniformă. */
     outfit: Outfit? = null,
     /** Ce aude cititorul de ecran când mascota se poate atinge ([onTap]). */
-    description: String = "Casca"
+    description: String = "Casca",
+    /** Căldura vetrei (0..1): crește strălucirea miezului de jar pe măsură ce bifezi misiuni în Cazarmă. */
+    emberHeat: Float = 0.5f
 ) {
     val rig = remember { MascotRig() }
     val pose = remember { Pose() }
@@ -724,6 +730,7 @@ fun Mascot(
             }
     ) {
         anim.fill(pose)
+        pose.heat = emberHeat.coerceIn(0f, 1f)
         drawMascot(rig, pose, hat, this.size.minDimension / 100f, worn)
     }
 }

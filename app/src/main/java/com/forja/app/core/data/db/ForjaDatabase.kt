@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActivityEntity::class, FocusRuleEntity::class,
         ExploreCellEntity::class, PlaceEntity::class,
         FocusSessionEntity::class, BreathSessionEntity::class, GamePlayEntity::class,
-        FocusCaptureEntity::class, ActivityMediaEntity::class
+        FocusCaptureEntity::class, ActivityMediaEntity::class,
+        MediaIndexCacheEntity::class, InventoryUndoLogEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class ForjaDatabase : RoomDatabase() {
@@ -32,6 +33,8 @@ abstract class ForjaDatabase : RoomDatabase() {
     abstract fun activityMediaDao(): ActivityMediaDao
     abstract fun breathSessionDao(): BreathSessionDao
     abstract fun gamePlayDao(): GamePlayDao
+    abstract fun mediaIndexCacheDao(): MediaIndexCacheDao
+    abstract fun inventoryUndoDao(): InventoryUndoDao
 
     companion object {
         @Volatile private var instance: ForjaDatabase? = null
@@ -135,13 +138,32 @@ abstract class ForjaDatabase : RoomDatabase() {
             "CREATE INDEX IF NOT EXISTS `index_activity_media_activityId` ON `activity_media` (`activityId`)"
         )
 
+        /** v12: cache-ul de indexare media și jurnalul de Undo pentru Inventar v3 (strict local). */
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (sql in MIGRATION_11_12_SQL) db.execSQL(sql)
+            }
+        }
+
+        /** Instrucțiunile v11 → v12, în ordine (verificate de Migration11To12Test). */
+        internal val MIGRATION_11_12_SQL: List<String> = listOf(
+            "CREATE TABLE IF NOT EXISTS `media_index_cache` (`mediaId` INTEGER NOT NULL, `dateModified` INTEGER NOT NULL, " +
+                "`sizeBytes` INTEGER NOT NULL, `sha256` TEXT, `dHash` INTEGER NOT NULL, `meanR` REAL NOT NULL, `meanG` REAL NOT NULL, " +
+                "`meanB` REAL NOT NULL, `centerBlurVar` REAL NOT NULL, `exposureScore` REAL NOT NULL, `contrast` REAL NOT NULL, " +
+                "`isScreenshot` INTEGER NOT NULL, `semanticTag` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaId`))",
+            "CREATE TABLE IF NOT EXISTS `inventory_undo_log` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `runId` TEXT NOT NULL, " +
+                "`appliedAt` INTEGER NOT NULL, `itemId` TEXT NOT NULL, `uri` TEXT NOT NULL, `oldPath` TEXT NOT NULL, `newPath` TEXT NOT NULL, " +
+                "`wasTrashed` INTEGER NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS `index_inventory_undo_log_runId` ON `inventory_undo_log` (`runId`)"
+        )
+
         fun get(context: Context): ForjaDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     ForjaDatabase::class.java,
                     "forja.db"
-                ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                ).addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }
             }

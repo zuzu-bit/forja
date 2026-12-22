@@ -53,11 +53,12 @@ enum class DeleteReason { Duplicate, Similar, Blurry, Tiny, OldScreenshot, Accid
 
 /** Un element al planului. `reason` e setat doar în „De aruncat” (null = pus acolo de utilizator). */
 data class InvItem(val id: String, val uri: android.net.Uri, val kind: InvKind, val takenAt: Long, val bytes: Long, val width: Int,
-                   val height: Int, val mime: String, val name: String, val reason: DeleteReason? = null)
+                   val height: Int, val mime: String, val name: String, val reason: DeleteReason? = null,
+                   val relPath: String = "", val bucket: String = "")
 
 /** `cover` = ≤ 4 id-uri răspândite în timp, pentru colajul 2×2. `special` = „De aruncat”. */
 data class InvFolder(val id: String, val name: String, val theme: String, val itemIds: List<String>, val cover: List<String>,
-                     val special: Boolean = false)
+                     val special: Boolean = false, val rationale: String = "", val badge: String = "")
 
 /**
  * Unde ajung lucrurile la aplicare (ales de om în „Locație”, reținut pentru rularea următoare).
@@ -217,7 +218,7 @@ object Inventory {
 
     // ─────────────────────────── Pornire / oprire ───────────────────────────
 
-    fun start(context: android.content.Context, kind: InvKind, scope: InvScope): String {
+    fun start(context: android.content.Context, kind: InvKind, scope: InvScope, userPrompt: String = ""): String {
         val ctx = bind(context)
         val runId = "r" + java.lang.Long.toString(System.currentTimeMillis(), 36) + Random.nextInt(46_656).toString(36).padStart(3, '0')
         val tree = if (kind == InvKind.Documents) scope.tree else null
@@ -233,7 +234,8 @@ object Inventory {
             createdAt = System.currentTimeMillis(),
             lastN = if (kind == InvKind.Photos && scope.bucketId == null) scope.lastN?.takeIf { it > 0 } else null,
             bucketId = if (kind == InvKind.Photos) scope.bucketId else null,
-            tree = tree?.toString()
+            tree = tree?.toString(),
+            userPrompt = userPrompt.trim().take(320)
         )
         currentRunId = runId
         snapshot = null
@@ -408,6 +410,99 @@ object Inventory {
     }
 
     /**
+     * Rafinare în limbaj natural a planului curent (Inventar AI v3 · Gemini 3.1 Pro / 3.8 Flash), fără re-scanare.
+     * Dacă serverul nu răspunde (offline), aplică reguli locale rapide pentru comenzi uzuale („unește călătoriile” etc.).
+     */
+    suspend fun refine(context: Context, instruction: String): Result<String> {
+        val ctx = bind(context)
+        val cleanInstr = instruction.trim().take(320)
+        if (cleanInstr.isBlank()) return Result.failure(IllegalArgumentException("Scrie o instrucțiune scurtă."))
+        val snap = lock.withLock { snapshot } ?: return Result.failure(IllegalStateException("Nu există un plan activ."))
+        if (snap.doc.folders.isEmpty()) return Result.failure(IllegalStateException("Planul nu are dosare de ajustat."))
+
+        val app = ForjaApp.from(ctx)
+        val zone = ZoneId.systemDefault()
+        val auth = AiGate.auth(app)
+        if (auth != null) {
+            val groups = snap.doc.folders.map { f ->
+                val recs = f.itemIds.mapNotNull { snap.items[it] }
+                val period = if (recs.isNotEmpty()) InvText.period(recs.minOf { it.takenAt }, recs.maxOf { it.takenAt }, zone) else null
+                OrganizerV3Api.PlanGroupIn(
+                    id = f.id, count = f.itemIds.size, bytes = recs.sumOf { it.bytes },
+                    period = period, semanticTag = f.theme.ifBlank { "Diverse" },
+                    defaultName = f.name, sampleTitles = listOfNotNull(f.name, f.rationale.takeIf { it.isNotBlank() })
+                )
+            }
+            val currentDtos = snap.doc.folders.map { f ->
+                OrganizerV3Api.PlanFolderDto(
+                    id = f.id, name = f.name, badge = f.badge, category = f.theme,
+                    action = "keep", rationale = f.rationale, groupIds = listOf(f.id), count = f.itemIds.size
+                )
+            }
+            when (val res = OrganizerV3Api.refine(auth, groups, currentDtos, cleanInstr, if (snap.meta.kind == InvKind.Photos) "photos" else "docs")) {
+                is OrganizerV3Api.Outcome.Ok -> {
+                    val updated = PhotoPipeline.applyV3PlanResponse(snap.doc, snap.items, res.data)
+                    if (updated != null) {
+                        lock.withLock {
+                            val cur = snapshot ?: return@withLock
+                            if (cur.meta.runId == snap.meta.runId) {
+                                moveGrant = null
+                                commit(ctx, cur, updated)
+                            }
+                        }
+                        return Result.success(res.data.summary.ifBlank { "Plan actualizat: $cleanInstr" })
+                    }
+                }
+                is OrganizerV3Api.Outcome.Fail -> { /* cădem pe rafinarea locală de mai jos */ }
+            }
+        }
+
+        // Fallback local instant (când ești offline sau fără cont)
+        val norm = InvText.normalize(cleanInstr)
+        if ("uneste" in norm || "vacant" in norm || "calatori" in norm) {
+            val tripFolders = snap.doc.folders.filter {
+                val t = InvText.normalize(it.theme + " " + it.name)
+                "calatori" in t || "munte" in t || "mare" in t || "eveniment" in t || "excurs" in t
+            }
+            if (tripFolders.size >= 2) {
+                lock.withLock {
+                    val cur = snapshot ?: return@withLock
+                    var d = cur.doc
+                    val targetId = tripFolders.first().id
+                    for (other in tripFolders.drop(1)) d = PlanEdits.merge(d, cur.items, other.id, targetId)
+                    d = PlanEdits.rename(d, targetId, "Vacanțe și Călătorii")
+                    moveGrant = null
+                    commit(ctx, cur, d)
+                }
+                return Result.success("Călătoriile au fost unite în „Vacanțe și Călătorii”.")
+            }
+        }
+        return Result.failure(IllegalStateException("Conectează-te la internet pentru ajustarea liberă a planului."))
+    }
+
+    /** Există o aplicare recentă în jurnalul local de Undo? */
+    suspend fun hasUndoLog(context: Context): Boolean = withContext(Dispatchers.IO) {
+        try { com.forja.app.ForjaApp.from(context).db.inventoryUndoDao().latestRunId() != null } catch (_: Throwable) { false }
+    }
+
+    /** Time-Machine Undo: readuce la calea inițială și scoate din coș elementele ultimei rulări aplicate. */
+    suspend fun undoLastRun(context: Context): Int = withContext(Dispatchers.IO) {
+        try {
+            val dao = com.forja.app.ForjaApp.from(context).db.inventoryUndoDao()
+            val runId = dao.latestRunId() ?: return@withContext 0
+            val entries = dao.forRun(runId)
+            var restored = 0
+            for (e in entries) {
+                if (MediaMover.restoreUndoEntry(context, e)) restored++
+            }
+            if (restored > 0 || entries.isEmpty()) dao.deleteRun(runId)
+            restored
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    /**
      * Schimbă destinația planului (foaia „Locație”). Poze: o rădăcină acceptată de MediaStore (altfel nu se schimbă
      * nimic). Documente: alt folder (dosarele stau direct în el) sau `tree = null` („În folderul ales/Organizate”).
      * Uită acordul de scriere deja primit: o bucată acordată ar fi mutată în vechiul loc. Elementele mutate într-o
@@ -543,7 +638,7 @@ object Inventory {
                 onProgress(d, t)
             }
             val out = try {
-                if (s.meta.kind == InvKind.Photos) InventoryApply.photos(ctx, s.doc, s.items, moves, trash, step, manager = manager)
+                if (s.meta.kind == InvKind.Photos) InventoryApply.photos(ctx, s.doc, s.items, moves, trash, step, manager = manager, runId = runId)
                 else InventoryApply.documents(ctx, s.doc, s.items, s.meta.tree, step)
             } catch (e: CancellationException) {
                 withContext(NonCancellable + Dispatchers.IO) { InventoryStore.writeRun(ctx, RunFile(s.meta, s.doc)) }
@@ -566,8 +661,12 @@ object Inventory {
             } else {
                 _progress.value = readyProgress(commit(ctx, Snapshot(s.meta.copy(applied = applied), s.doc, s.items, s.base, s.plan), doc))
             }
-            event = if (r.moved + r.trashed > 0 || r.failed == 0) InvEvent.Done(runId, out.folders, r.freedBytes)
-            else InvEvent.Failed("Nu am putut aplica nimic. Verifică permisiunile și încearcă din nou.")
+            event = if (r.moved + r.trashed > 0 || r.failed == 0) {
+                if (r.moved + r.trashed > 0) {
+                    try { com.forja.app.ForjaApp.from(ctx).prefs.markInventoryDone() } catch (_: Exception) { }
+                }
+                InvEvent.Done(runId, out.folders, r.freedBytes)
+            } else InvEvent.Failed("Nu am putut aplica nimic. Verifică permisiunile și încearcă din nou.")
             r
         }
         event?.let { _events.tryEmit(it) }
@@ -795,7 +894,12 @@ object Inventory {
 
     private fun baseOf(items: Map<String, ItemRec>): Map<String, InvItem> {
         val out = HashMap<String, InvItem>(items.size * 2)
-        for (r in items.values) out[r.id] = InvItem(r.id, Uri.parse(r.uri), r.kind, r.takenAt, r.bytes, r.width, r.height, r.mime, r.name)
+        for (r in items.values) {
+            out[r.id] = InvItem(
+                r.id, Uri.parse(r.uri), r.kind, r.takenAt, r.bytes, r.width, r.height,
+                r.mime, r.name, relPath = r.relPath.ifBlank { r.path }, bucket = r.bucket
+            )
+        }
         return out
     }
 
@@ -806,8 +910,13 @@ object Inventory {
             val why = doc.reasons[id]
             map[id] = if (why != null) item.copy(reason = why) else item
         }
-        val folders = doc.folders.map { InvFolder(it.id, it.name, it.theme, it.itemIds, cover(it.itemIds)) }
-        val trash = InvFolder(doc.trash.id, doc.trash.name, doc.trash.theme, doc.trash.itemIds, cover(doc.trash.itemIds), special = true)
+        val folders = doc.folders.map {
+            InvFolder(it.id, it.name, it.theme, it.itemIds, cover(it.itemIds), rationale = it.rationale, badge = it.badge)
+        }
+        val trash = InvFolder(
+            doc.trash.id, doc.trash.name, doc.trash.theme, doc.trash.itemIds, cover(doc.trash.itemIds),
+            special = true, rationale = "Propuse pentru coșul cu păstrare 30 de zile.", badge = "COȘ 30 ZILE"
+        )
         val source = meta.tree?.let { Uri.parse(it) }
         return Snapshot(meta, doc, items, base, InvPlan(meta.runId, meta.kind, meta.createdAt, map, folders, trash, doc.provider, destOf(meta.kind, doc.dest), source))
     }

@@ -77,11 +77,16 @@ class Migration10To11Test {
         assertEquals(11, ForjaDatabase.MIGRATION_10_11.endVersion)
 
         val roomDb = Room.databaseBuilder(RuntimeEnvironment.getApplication(), ForjaDatabase::class.java, name)
-            .addMigrations(ForjaDatabase.MIGRATION_8_9, ForjaDatabase.MIGRATION_9_10, ForjaDatabase.MIGRATION_10_11)
+            .addMigrations(
+                ForjaDatabase.MIGRATION_8_9,
+                ForjaDatabase.MIGRATION_9_10,
+                ForjaDatabase.MIGRATION_10_11,
+                ForjaDatabase.MIGRATION_11_12
+            )
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals(11, roomDb.openHelper.writableDatabase.version)
+            assertTrue(roomDb.openHelper.writableDatabase.version >= 11)
             val activities = roomDb.activityDao().all().first()
             assertEquals(1, activities.size)
             val aid = activities.first().id

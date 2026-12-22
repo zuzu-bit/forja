@@ -6,6 +6,7 @@ import { mediaGetOptions, mediaResponse } from "./media-serve.mjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { visionJson, textJson, audioJson, transcribe, hasAudioProvider, providers, diagProviders, triesSummary, ALL_PROVIDERS } from "./ai-router.mjs";
 import { parseClustersRequest, nameClusters, CLUSTERS_MAX_BODY } from "./ai-clusters.mjs";
+import { parseClassifyRequest, classifyItems, CLASSIFY_MAX_BODY, parsePlanRequest, planOrganization, parseRefineRequest, refineOrganization, PLAN_MAX_BODY } from "./ai-organizer-v3.mjs";
 import { MEAL_SCHEMA, ORGANIZE_SCHEMA, SLEEP_AUDIO_SCHEMA, SLEEP_EVENTS_SCHEMA, SUMMARY_SCHEMA, normalizeMeal, mealTotalsConsistent, extractJsonStrict } from "./ai-schemas.mjs";
 import { runWithAgree, runText, WORKERS_VISION_MODELS, WORKERS_TEXT_MODELS } from "./ai-workers.mjs";
 import { bytesToB64, b64Size, looksLikeB64, errorText } from "./ai-common.mjs";
@@ -364,6 +365,69 @@ async function handleOrganizeClusters(request, env) {
     const detalii = String(e && e.message ? e.message : e).slice(0, 600);
     try { await logEvent(env, "AI clusters: " + detalii.slice(0, 180), 422, 0); } catch (_) { }
     return json({ error: aiErrorMessage(e, "AI-ul n-a putut numi grupurile. Mai încearcă."), detalii }, 422);
+  }
+}
+
+async function readBoundedJson(request, maxBytes, labelMb) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes) return { error: `Cererea e prea mare (${labelMb}).`, status: 413 };
+  try {
+    const buf = await request.arrayBuffer();
+    if (buf.byteLength > maxBytes) return { error: `Cererea e prea mare (${labelMb}).`, status: 413 };
+    return { body: JSON.parse(new TextDecoder().decode(buf)) };
+  } catch (_) {
+    return { error: "Cerere invalidă.", status: 400 };
+  }
+}
+
+async function handleOrganizeClassify(request, env) {
+  const rd = await readBoundedJson(request, CLASSIFY_MAX_BODY, "max 6 MB");
+  if (rd.error) return json({ error: rd.error }, rd.status);
+  const parsed = parseClassifyRequest(rd.body);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  try {
+    const { out, r } = await classifyItems(env, parsed);
+    await logAiOk(env, "organize-classify", r);
+    return json(out);
+  } catch (e) {
+    if (e && e.kind === "unsupported") return json({ error: "AI indisponibil pe server." }, 503);
+    const detalii = String(e && e.message ? e.message : e).slice(0, 600);
+    try { await logEvent(env, "AI classify: " + detalii.slice(0, 180), 422, 0); } catch (_) { }
+    return json({ error: aiErrorMessage(e, "AI-ul n-a putut clasifica elementele. Mai încearcă."), detalii }, 422);
+  }
+}
+
+async function handleOrganizePlan(request, env) {
+  const rd = await readBoundedJson(request, PLAN_MAX_BODY, "max 512 KB");
+  if (rd.error) return json({ error: rd.error }, rd.status);
+  const parsed = parsePlanRequest(rd.body);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  try {
+    const { out, r } = await planOrganization(env, parsed);
+    await logAiOk(env, "organize-plan", r);
+    return json(out);
+  } catch (e) {
+    if (e && e.kind === "unsupported") return json({ error: "AI indisponibil pe server." }, 503);
+    const detalii = String(e && e.message ? e.message : e).slice(0, 600);
+    try { await logEvent(env, "AI plan: " + detalii.slice(0, 180), 422, 0); } catch (_) { }
+    return json({ error: aiErrorMessage(e, "AI-ul n-a putut construi planul de dosare. Mai încearcă."), detalii }, 422);
+  }
+}
+
+async function handleOrganizeRefine(request, env) {
+  const rd = await readBoundedJson(request, PLAN_MAX_BODY, "max 512 KB");
+  if (rd.error) return json({ error: rd.error }, rd.status);
+  const parsed = parseRefineRequest(rd.body);
+  if (parsed.error) return json({ error: parsed.error }, parsed.status);
+  try {
+    const { out, r } = await refineOrganization(env, parsed);
+    await logAiOk(env, "organize-refine", r);
+    return json(out);
+  } catch (e) {
+    if (e && e.kind === "unsupported") return json({ error: "AI indisponibil pe server." }, 503);
+    const detalii = String(e && e.message ? e.message : e).slice(0, 600);
+    try { await logEvent(env, "AI refine: " + detalii.slice(0, 180), 422, 0); } catch (_) { }
+    return json({ error: aiErrorMessage(e, "AI-ul n-a putut ajusta planul. Mai încearcă."), detalii }, 422);
   }
 }
 
@@ -4897,6 +4961,9 @@ async function route(request, env, url, ctx, auth = requireUser) {
     if (url.pathname === "/v1/meal") return handleMeal(request, env);
     if (url.pathname === "/v1/organize") return handleOrganize(request, env, uid);
     if (url.pathname === "/v1/organize/clusters") return handleOrganizeClusters(request, env);
+    if (url.pathname === "/v1/organize/classify") return handleOrganizeClassify(request, env);
+    if (url.pathname === "/v1/organize/plan") return handleOrganizePlan(request, env);
+    if (url.pathname === "/v1/organize/refine") return handleOrganizeRefine(request, env);
     if (url.pathname === "/v1/sleep-audio") return handleSleepAudio(request, env);
     if (url.pathname === "/v1/sleep-analyze") return handleSleepAnalyze(request, env, uid, ctx);
     if (url.pathname === "/v1/sleep-summary") return handleSleepSummary(request, env);

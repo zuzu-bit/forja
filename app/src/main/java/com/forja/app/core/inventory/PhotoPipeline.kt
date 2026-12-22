@@ -83,7 +83,7 @@ internal object PhotoPipeline {
         if (items.isEmpty()) throw InvFailure("Nu am găsit poze de pus în ordine.")
         val byId = items.associateBy { it.id }
 
-        val clusters: List<ClusterRec> = withContext(Dispatchers.IO) { InventoryStore.readClusters(ctx, ctl.runId) } ?: run {
+        val rawClusters: List<ClusterRec> = withContext(Dispatchers.IO) { InventoryStore.readClusters(ctx, ctl.runId) } ?: run {
             ctl.enter(InvStage.Grouping, "Grupez pe evenimente")
             val grouped = group(ctl, items, zone)
             ctl.checkAlive()
@@ -91,12 +91,208 @@ internal object PhotoPipeline {
             grouped
         }
 
-        ctl.enter(InvStage.Naming, "Dau nume dosarelor")
-        val names = name(ctl, byId, clusters, zone)
+        val (enrichedById, clusters, preNamed) = enrichWithSemanticClassify(ctl, byId, rawClusters)
         ctl.checkAlive()
 
-        val doc = InvAssemble.photos(ctl.meta.createdAt, byId, clusters, names.clusters, zone).copy(provider = names.provider)
-        Inventory.ready(ctl, doc, byId)
+        ctl.enter(InvStage.Naming, "Construiesc colecțiile")
+        val names = name(ctl, enrichedById, clusters, zone, preNamed)
+        ctl.checkAlive()
+
+        val baseDoc = InvAssemble.photos(ctl.meta.createdAt, enrichedById, clusters, names.clusters, zone).copy(provider = names.provider)
+        val doc = architectGlobalPlan(ctl, baseDoc, enrichedById) ?: baseDoc
+        Inventory.ready(ctl, doc, enrichedById)
+    }
+
+    /**
+     * Trecerea 1 (Inventar AI v3 · Gemini 3.8 Flash): extrage Acte, Facturi, Bonuri și Bilete ascunse în fluxurile
+     * WhatsApp / Primite și Capturi, și marchează ofertele expirate / cadrele accidentale fără a atinge amintirile.
+     */
+    private suspend fun enrichWithSemanticClassify(
+        ctl: RunCtl,
+        byId: Map<String, ItemRec>,
+        clusters: List<ClusterRec>
+    ): Triple<Map<String, ItemRec>, List<ClusterRec>, Map<String, NameRec>> {
+        val auth = AiGate.auth(ctl.app) ?: return Triple(byId, clusters, emptyMap())
+        val mixedClusters = clusters.filter { it.kind == InvRules.KIND_RECEIVED || it.kind == InvRules.KIND_SCREENS }
+        if (mixedClusters.isEmpty()) return Triple(byId, clusters, emptyMap())
+
+        val candidates = mixedClusters
+            .flatMap { c -> c.itemIds.mapNotNull { byId[it] } }
+            .filter { !it.video && it.localReason == null && !it.favorite }
+            .sortedByDescending { it.takenAt }
+            .take(32)
+        if (candidates.isEmpty()) return Triple(byId, clusters, emptyMap())
+
+        val engine = CleanupEngine(ctl.ctx, ctl.app.prefs)
+        val cacheDao = try { com.forja.app.core.data.db.ForjaDatabase.get(ctl.ctx).mediaIndexCacheDao() } catch (_: Throwable) { null }
+        val verdicts = HashMap<String, OrganizerV3Api.ClassifyItemOut>()
+
+        for (batch in candidates.chunked(16)) {
+            ctl.checkAlive()
+            val req = batch.mapNotNull { r ->
+                val b64 = MediaThumbs.base64(ctl.ctx, engine, r) ?: return@mapNotNull null
+                val hints = buildList {
+                    if (r.screenshot) add("screenshot")
+                    if (r.bucket.isNotBlank()) add(r.bucket.take(32))
+                }
+                OrganizerV3Api.ClassifyItemIn(
+                    id = r.id, kind = "photo", name = r.name, bucket = r.bucket,
+                    takenAt = r.takenAt, hints = hints, thumb = b64
+                )
+            }
+            if (req.isEmpty()) continue
+            when (val res = OrganizerV3Api.classify(auth, req, ctl.meta.userPrompt)) {
+                is OrganizerV3Api.Outcome.Ok -> {
+                    val nowMs = System.currentTimeMillis()
+                    for (v in res.data.items) {
+                        verdicts[v.id] = v
+                        val mid = byId[v.id]?.mediaId ?: 0L
+                        if (mid > 0L && cacheDao != null) {
+                            try { cacheDao.updateSemanticTag(mid, v.semanticTag, nowMs) } catch (_: Exception) { }
+                        }
+                    }
+                }
+                is OrganizerV3Api.Outcome.Fail -> break
+            }
+        }
+        if (verdicts.isEmpty()) return Triple(byId, clusters, emptyMap())
+
+        val updatedItems = HashMap(byId)
+        val extracted = LinkedHashMap<String, MutableList<String>>() // bucketKey → itemIds
+        val extractedMeta = HashMap<String, NameRec>()
+
+        for ((id, v) in verdicts) {
+            val rec = updatedItems[id] ?: continue
+            if (v.action == "trash" && !rec.favorite) {
+                val why = when (v.semanticTag) {
+                    "Accidental" -> DeleteReason.Accidental
+                    "Shopping expirat" -> if (rec.screenshot) DeleteReason.OldScreenshot else DeleteReason.AiSuggested
+                    "Dublură" -> DeleteReason.Duplicate
+                    else -> DeleteReason.AiSuggested
+                }
+                updatedItems[id] = rec.copy(localReason = why)
+                continue
+            }
+            val splitInfo: Pair<String, NameRec>? = when (v.semanticTag) {
+                "Acte", "Facturi" -> "sem_acte" to NameRec("Acte și Facturi", "Acte", "Acte", "da", v.reason.ifBlank { "Acte și facturi extrase din chat și capturi." }, ai = true)
+                "Bonuri" -> "sem_bonuri" to NameRec("Bonuri și Garanții", "Acte", "Acte", "da", v.reason.ifBlank { "Bonuri fiscale și garanții păstrate separat." }, ai = true)
+                "Bilete" -> "sem_bilete" to NameRec("Bilete și Rezervări", "Călătorii", "Călătorii", "da", v.reason.ifBlank { "Bilete și coduri de îmbarcare găsite în capturi." }, ai = true)
+                "Note" -> "sem_note" to NameRec("Note și Rețete", "Muncă", "Muncă", "da", v.reason.ifBlank { "Notițe, liste și informații salvate." }, ai = true)
+                else -> null
+            }
+            if (splitInfo != null) {
+                extracted.getOrPut(splitInfo.first) { ArrayList() } += id
+                extractedMeta.putIfAbsent(splitInfo.first, splitInfo.second)
+            }
+        }
+
+        if (extracted.isEmpty()) return Triple(updatedItems, clusters, emptyMap())
+
+        val movedOut = extracted.values.flatten().toHashSet()
+        val rebuilt = ArrayList<ClusterRec>()
+        for (c in clusters) {
+            val rem = c.itemIds.filter { it !in movedOut }
+            if (rem.isEmpty()) continue
+            val alive = rem.count { updatedItems[it]?.localReason == null }
+            val times = rem.mapNotNull { updatedItems[it]?.takenAt }
+            rebuilt += c.copy(
+                itemIds = rem,
+                count = alive,
+                from = times.minOrNull() ?: c.from,
+                to = times.maxOrNull() ?: c.to
+            )
+        }
+        val preNamed = HashMap<String, NameRec>()
+        var idx = clusters.size + 1
+        for ((key, ids) in extracted) {
+            val cid = "cs${idx++}"
+            val times = ids.mapNotNull { updatedItems[it]?.takenAt }
+            rebuilt += ClusterRec(
+                id = cid,
+                kind = InvRules.KIND_EVENT,
+                itemIds = ids,
+                from = times.minOrNull() ?: ctl.meta.createdAt,
+                to = times.maxOrNull() ?: ctl.meta.createdAt,
+                count = ids.size
+            )
+            extractedMeta[key]?.let { preNamed[cid] = it }
+        }
+        return Triple(updatedItems, rebuilt, preNamed)
+    }
+
+    /**
+     * Trecerea 2 (Inventar AI v3 · Gemini 3.1 Pro): rafinează arhitectura globală a dosarelor pe baza rezumatelor și a
+     * instrucțiunii utilizatorului (`ctl.meta.userPrompt`), fără re-trimiterea imaginilor.
+     */
+    private suspend fun architectGlobalPlan(ctl: RunCtl, baseDoc: PlanDoc, items: Map<String, ItemRec>): PlanDoc? {
+        if (baseDoc.folders.isEmpty()) return null
+        if (ctl.meta.userPrompt.isBlank() && baseDoc.folders.size <= 3) return null
+        val auth = AiGate.auth(ctl.app) ?: return null
+        val zone = ZoneId.systemDefault()
+        val groups = baseDoc.folders.map { f ->
+            val recs = f.itemIds.mapNotNull { items[it] }
+            val bytes = recs.sumOf { it.bytes }
+            val period = if (recs.isNotEmpty()) InvText.period(recs.minOf { it.takenAt }, recs.maxOf { it.takenAt }, zone) else null
+            OrganizerV3Api.PlanGroupIn(
+                id = f.id,
+                count = f.itemIds.size,
+                bytes = bytes,
+                period = period,
+                semanticTag = f.theme.ifBlank { "Diverse" },
+                defaultName = f.name,
+                canTrash = false,
+                sampleTitles = listOfNotNull(f.name, f.rationale.takeIf { it.isNotBlank() })
+            )
+        }
+        val res = OrganizerV3Api.plan(auth, groups, ctl.meta.userPrompt, "photos")
+        if (res !is OrganizerV3Api.Outcome.Ok) return null
+        return applyV3PlanResponse(baseDoc, items, res.data)
+    }
+
+    internal fun applyV3PlanResponse(baseDoc: PlanDoc, items: Map<String, ItemRec>, resp: OrganizerV3Api.PlanResponse): PlanDoc? {
+        if (resp.folders.isEmpty()) return null
+        val byFolderId = baseDoc.folders.associateBy { it.id }
+        val newFolders = ArrayList<FolderRec>()
+        val extraTrash = LinkedHashMap<String, String>() // itemId → originFolderId
+        val assignedFolders = HashSet<String>()
+
+        for ((idx, dto) in resp.folders.withIndex()) {
+            val matched = dto.groupIds.mapNotNull { gid -> byFolderId[gid]?.takeIf { assignedFolders.add(gid) } }
+            if (matched.isEmpty()) continue
+            val mergedIds = Folders.sortIds(matched.flatMap { it.itemIds }, items)
+            if (mergedIds.isEmpty()) continue
+            if (dto.action == "trash" && mergedIds.size <= InvRules.AI_TRASH_MAX) {
+                val orig = matched.first().id
+                for (itemId in mergedIds) if (items[itemId]?.favorite != true) extraTrash[itemId] = orig
+            } else {
+                val clean = InvText.cleanName(dto.name, 28).ifBlank { matched.first().name }
+                newFolders += FolderRec(
+                    id = matched.first().id.ifBlank { "fv${idx + 1}" },
+                    name = clean,
+                    theme = dto.category.ifBlank { matched.first().theme },
+                    itemIds = mergedIds,
+                    rationale = dto.rationale.ifBlank { matched.first().rationale },
+                    badge = dto.badge.ifBlank { matched.first().badge }
+                )
+            }
+        }
+        for (f in baseDoc.folders) {
+            if (f.id !in assignedFolders && f.itemIds.isNotEmpty()) newFolders += f
+        }
+        val trashIds = Folders.sortIds(baseDoc.trash.itemIds + extraTrash.keys, items)
+        val reasons = LinkedHashMap(baseDoc.reasons)
+        for (id in extraTrash.keys) reasons.putIfAbsent(id, DeleteReason.AiSuggested)
+        val provider = if (resp.provider.isNotBlank() || resp.model.isNotBlank()) providerLabel(resp.provider, resp.model) else baseDoc.provider
+        return PlanEdits.normalize(
+            baseDoc.copy(
+                folders = newFolders,
+                trash = baseDoc.trash.copy(itemIds = trashIds),
+                reasons = reasons,
+                origin = baseDoc.origin + extraTrash,
+                provider = provider
+            ),
+            items
+        )
     }
 
     // ─────────────────────────── 1. Scanare ───────────────────────────
@@ -253,10 +449,18 @@ internal object PhotoPipeline {
 
     private class BatchResult(val names: Map<String, NameRec>, val provider: String?)
 
-    private suspend fun name(ctl: RunCtl, items: Map<String, ItemRec>, clusters: List<ClusterRec>, zone: ZoneId): NamesFile {
+    private suspend fun name(
+        ctl: RunCtl,
+        items: Map<String, ItemRec>,
+        clusters: List<ClusterRec>,
+        zone: ZoneId,
+        preNamed: Map<String, NameRec> = emptyMap()
+    ): NamesFile {
         val ctx = ctl.ctx
         val now = ctl.meta.createdAt
-        var names = withContext(Dispatchers.IO) { InventoryStore.readNames(ctx, ctl.runId) } ?: NamesFile()
+        var names = (withContext(Dispatchers.IO) { InventoryStore.readNames(ctx, ctl.runId) } ?: NamesFile()).let {
+            if (preNamed.isEmpty()) it else it.copy(clusters = preNamed + it.clusters)
+        }
         // Cele mai mari grupuri se botează primele: „cutiile” de pe ecran primesc nume repede.
         val order = clusters.sortedWith(compareByDescending<ClusterRec> { it.count }.thenBy { it.from }.thenBy { it.id })
         val top = order.take(5)

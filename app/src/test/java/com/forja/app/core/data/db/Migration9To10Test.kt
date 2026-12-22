@@ -94,7 +94,12 @@ class Migration9To10Test {
 
         // Room real rulează migrările până la versiunea curentă și validează schema generată KSP.
         val roomDb = Room.databaseBuilder(RuntimeEnvironment.getApplication(), ForjaDatabase::class.java, name)
-            .addMigrations(ForjaDatabase.MIGRATION_8_9, ForjaDatabase.MIGRATION_9_10, ForjaDatabase.MIGRATION_10_11)
+            .addMigrations(
+                ForjaDatabase.MIGRATION_8_9,
+                ForjaDatabase.MIGRATION_9_10,
+                ForjaDatabase.MIGRATION_10_11,
+                ForjaDatabase.MIGRATION_11_12
+            )
             .allowMainThreadQueries()
             .build()
         try {

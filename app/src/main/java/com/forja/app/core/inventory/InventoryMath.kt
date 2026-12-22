@@ -259,7 +259,9 @@ internal data class Proto(
     val to: Long,
     val pinned: Boolean = false,
     /** Eticheta după care se unesc dosarele peste plafon: `categorie` de la AI (vocabular fix), altfel tema. */
-    val family: String = theme
+    val family: String = theme,
+    val rationale: String = "",
+    val badge: String = ""
 ) {
     val nameKey: String by lazy { InvText.normalize(name).ifBlank { id } }
     val familyKey: String by lazy { InvText.normalize(family) }
@@ -459,13 +461,16 @@ internal object InvAssemble {
             c.itemIds.forEach { origin[it] = fid }
             val screens = c.kind == InvRules.KIND_SCREENS
             val theme = if (screens) InvRules.SCREENS_THEME else v.tema.ifBlank { InvRules.DIVERSE }
+            val fam = if (screens) theme else v.categorie.ifBlank { theme }
             protos += Proto(
                 id = fid,
                 name = if (screens) InvRules.SCREENS_NAME else v.nume,
                 theme = theme,
                 itemIds = c.itemIds.filter { it !in reasons },
                 from = c.from, to = c.to, pinned = screens,
-                family = if (screens) theme else v.categorie.ifBlank { theme }
+                family = fam,
+                rationale = v.motiv,
+                badge = fam.uppercase(Locale.ROOT)
             )
         }
         return Folders.plan(protos, reasons, origin, items, zone, seq = clusters.size)
@@ -583,7 +588,9 @@ internal object Folders {
         itemIds = into.itemIds + other.itemIds,
         from = min(into.from, other.from),
         to = max(into.to, other.to),
-        pinned = into.pinned || other.pinned
+        pinned = into.pinned || other.pinned,
+        rationale = into.rationale.ifBlank { other.rationale },
+        badge = into.badge.ifBlank { other.badge }
     )
 
     fun mergeByName(list: List<Proto>, redirects: MutableMap<String, String>): List<Proto> {
@@ -671,7 +678,7 @@ internal object Folders {
             else redirects[g.id] = ghosts.first { InvText.normalize(it.name) == g.nameKey }.id
         }
         val folders = live.sortedWith(compareByDescending<Proto> { it.to }.thenBy { it.id })
-            .map { FolderRec(it.id, it.name, it.theme, sortIds(it.itemIds, items)) }
+            .map { FolderRec(it.id, it.name, it.theme, sortIds(it.itemIds, items), rationale = it.rationale, badge = it.badge) }
         val trashIds = sortIds(reasons.keys, items)
         val trashSet = trashIds.toHashSet()
         return PlanDoc(
