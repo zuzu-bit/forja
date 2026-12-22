@@ -330,9 +330,11 @@ jobs:
               echo "keyPassword=$FORJA_KEY_PASSWORD"
             } > keystore.properties
             echo "apk=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
-            echo "- Semnare: **cheia de release** (identitatea stabilă FORJA)" >> "$GITHUB_STEP_SUMMARY"
+            echo "aab=app/build/outputs/bundle/release/app-release.aab" >> "$GITHUB_OUTPUT"
+            echo "- Semnare: **cheia de release** (identitatea stabilă FORJA — APK + AAB Play Console)" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "apk=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "aab=app/build/outputs/bundle/debug/app-debug.aab" >> "$GITHUB_OUTPUT"
             echo "- Semnare: debug (secretele de release lipsesc — doar dev)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -352,7 +354,7 @@ jobs:
         run: |
           set -o pipefail
           echo "FORJA_API_URL=$FORJA_API_URL"
-          ./gradlew assembleDebug assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
+          ./gradlew assembleDebug assembleRelease bundleRelease --stacktrace --no-daemon 2>&1 | tee build.log
 
       - name: Verifică serviciile Firebase (forja-65093)
         id: fbcheck
@@ -402,6 +404,11 @@ jobs:
           API_DIAG: ${{ needs.deploy-api.outputs.diag }}
         run: |
           cp "${{ steps.signing.outputs.apk }}" FORJA.apk
+          AAB_FILES=""
+          if [ -n "${{ steps.signing.outputs.aab }}" ] && [ -f "${{ steps.signing.outputs.aab }}" ]; then
+            cp "${{ steps.signing.outputs.aab }}" FORJA.aab
+            AAB_FILES="FORJA.aab"
+          fi
           SIZE=$(du -h FORJA.apk | cut -f1)
           MEDIA_LIST=$(curl -s --max-time 30 "$FORJA_API_URL/media/_list" 2>/dev/null || echo "[]")
           MEDIA_COUNT=$(echo "$MEDIA_LIST" | jq 'length' 2>/dev/null || echo "?")
@@ -435,7 +442,7 @@ jobs:
           EOF
           )
           gh release delete apk-latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create apk-latest FORJA.apk --title "FORJA — ultimul APK (build #${{ github.run_number }})" --notes "$NOTES" --latest
+          gh release create apk-latest FORJA.apk $AAB_FILES --title "FORJA — ultimul APK & AAB (build #${{ github.run_number }})" --notes "$NOTES" --latest
 
       - name: Upload artifact (backup)
         if: success()

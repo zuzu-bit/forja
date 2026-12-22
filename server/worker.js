@@ -4866,7 +4866,49 @@ function historyPage() {
   });
 }
 
+const PRIVACY_HTML = `<!doctype html>
+<html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FORJA — Politica de confidențialitate & Ștergerea contului</title>
+<style>
+body{margin:0;padding:32px 18px;background:#0d0f12;color:#e8e6e1;font:16px/1.65 system-ui,-apple-system,sans-serif}
+main{max-width:760px;margin:0 auto;background:#151920;border:1px solid #262c36;border-radius:16px;padding:28px 26px}
+h1{margin:0 0 8px;font-size:26px;color:#f5b95f}
+h2{margin:24px 0 8px;font-size:18px;color:#f0ede6}
+p,li{color:#c9c6be}
+.meta{font-size:13px;color:#8e939e;margin-bottom:20px}
+a{color:#f5b95f}
+code{background:#1e2430;padding:2px 6px;border-radius:6px;font-size:14px}
+</style></head><body><main>
+<h1>FORJA — Politica de confidențialitate (Privacy Policy)</h1>
+<div class="meta">Ultima actualizare: 22 decembrie 2026 · Pachet Android: <code>com.forja.app.research</code></div>
+<p>FORJA este o aplicație de disciplină personală, alergare, exerciții, nutriție, somn, focus și organizare digitală. Respectăm confidențialitatea utilizatorilor: nu vindem date personale și nu afișăm reclame ale terților.</p>
+<h2>1. Date colectate și permisiuni (activate doar la cererea utilizatorului)</h2>
+<ul>
+<li><b>Cont (Firebase Authentication):</b> adresă de e-mail și identificator unic de cont (UID) pentru autentificare și sincronizarea opțională a progresului.</li>
+<li><b>Cameră și fotografii:</b> folosite doar când scanezi o masă pentru estimarea nutrițională, faci fotografii în alergare sau alegi să organizezi albumele locale în modulul Inventar.</li>
+<li><b>Microfon:</b> folosit doar când pornești explicit monitorizarea somnului (fragmentele audio analizate în cloud expiră și se șterg automat în 24 h – 7 zile) sau comenzile vocale „Hei FORJA”.</li>
+<li><b>Locație (inclusiv în fundal când alergi sau activezi Găsire):</b> folosită pentru traseul GPS de alergare/mers, partajarea voluntară cu camarazii aleși și găsirea propriului telefon din contul tău.</li>
+<li><b>Agendă (Contacte):</b> citită local pe telefon doar când alegi contactele permise în Scutul „Nu deranja” (Focus / Somn / Antrenament) sau când activezi opțional descoperirea prietenilor.</li>
+<li><b>Serviciul de Accesibilitate & Acces la notificări:</b> folosite exclusiv pentru funcțiile de Focus / Detox digital (blocarea aplicațiilor distractive alese de tine în intervalul activ), detectarea sesiunii media curente (Muzica ta) și oglindirea voluntară a ecranului în propriul panou web.</li>
+</ul>
+<h2>2. Stocare, securitate și retenție</h2>
+<p>Toate comunicațiile dintre aplicația FORJA și serverele noastre (Cloudflare Workers / R2 și Google Firebase) sunt criptate prin HTTPS/TLS. Înregistrările temporare de somn din cloud sunt șterse automat după cel mult 7 zile.</p>
+<h2 id="delete">3. Ștergerea contului și a tuturor datelor (Account & Data Deletion)</h2>
+<p>Îți poți șterge oricând, instant și ireversibil, contul FORJA și toate datele asociate din cloud (Firestore, fișiere R2, istoric somn, alergări și mese) prin oricare dintre metodele:</p>
+<ul>
+<li><b>Direct din aplicația Android FORJA:</b> deschide <b>Profil / Cont → Șterge contul și toate datele</b>.</li>
+<li><b>Din panoul web FORJA (fără telefon):</b> autentifică-te pe <a href="https://forja-insights.forja-22e7ea2d.workers.dev/insights">forja-insights.forja-22e7ea2d.workers.dev/insights</a> → secțiunea <b>Cont</b> → apasă <b>Uită tot / Șterge contul</b>. Ștergerea se execută imediat pe server.</li>
+</ul>
+<h2>4. Contact</h2>
+<p>Pentru orice întrebare legată de confidențialitate sau ștergerea datelor: <code>contact@forja.app</code>.</p>
+</main></body></html>`;
+
 async function route(request, env, url, ctx, auth = requireUser) {
+    if (request.method === "GET" && (url.pathname === "/privacy" || url.pathname === "/delete-account")) {
+      return new Response(PRIVACY_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=3600" },
+      });
+    }
     if (request.method === "GET" && url.pathname === "/") {
       const order = providers(env).map((p) => p.name);
       return json({

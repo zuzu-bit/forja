@@ -22,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 96 // 96 = Somn 5.6: bucăți audio 20 min cu VAD local, excludere sunete adormit, Auto-Somn pasiv, mod Noptieră, alarmă circadiană reală + trezire blândă 60 s + selector oră, Scut Nu deranja de noapte
+        versionCode = 97 // 97 = Google Play Console AAB release (Somn 5.6 + AI fixes)
         versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
