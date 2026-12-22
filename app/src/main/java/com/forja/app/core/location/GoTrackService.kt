@@ -20,6 +20,8 @@ import com.forja.app.MainActivity
 import com.forja.app.core.data.db.ActivityEntity
 import com.forja.app.core.data.db.ActivityMediaEntity
 import com.forja.app.core.focus.FocusContactShield
+import com.forja.app.core.music.Music
+import com.forja.app.core.music.MusicStarter
 import com.forja.app.core.util.Fmt
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -65,6 +67,8 @@ class GoTrackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var callback: LocationCallback? = null
     private var mediaJob: Job? = null
+    private var soundtrackJob: Job? = null
+    private val soundtrackTracker = RunSoundtrackTracker()
     private val capturedDrafts = Collections.synchronizedList(mutableListOf<RunCameraCapture.DraftMoment>())
     private var lastFirestorePush = 0L
     private var lastLivePush = 0L
@@ -134,6 +138,9 @@ class GoTrackService : Service() {
             FocusContactShield.activate(this, FocusContactShield.OWNER_RUNNING)
             scope.launch { FocusContactShield.syncFromPrefs(this@GoTrackService, app.prefs) }
         }
+        Music.ensureStarted(this)
+        MusicStarter.runBegan()
+        startSoundtrackLoop()
         if (mediaActive) startMediaLoop()
         val client = LocationServices.getFusedLocationProviderClient(this)
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
@@ -194,6 +201,9 @@ class GoTrackService : Service() {
             client.requestLocationUpdates(request, callback!!, Looper.getMainLooper())
         } catch (_: SecurityException) {
             FocusContactShield.deactivate(this, FocusContactShield.OWNER_RUNNING)
+            MusicStarter.endRun(this, stopMusic = false)
+            soundtrackJob?.cancel()
+            soundtrackJob = null
             state.value = GoState(sport = sport)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -225,6 +235,25 @@ class GoTrackService : Service() {
         val uid = liveUid ?: return
         liveUid = null
         try { FirebaseFirestore.getInstance().collection("users").document(uid).collection("live").document("go").delete() } catch (_: Exception) { }
+    }
+
+    /** Înregistrează melodiile ascultate în timpul cursei + distanța parcursă pe fiecare piesă (pentru Recap). */
+    private fun startSoundtrackLoop() {
+        soundtrackJob?.cancel()
+        soundtrackJob = scope.launch {
+            while (state.value.recording) {
+                val track = Music.nowPlaying.value
+                soundtrackTracker.onTick(
+                    title = track?.title,
+                    artist = track?.artist,
+                    app = track?.app,
+                    playing = track?.playing == true,
+                    distanceM = state.value.distanceM,
+                    nowMs = System.currentTimeMillis()
+                )
+                delay(2_000L)
+            }
+        }
     }
 
     /** Bucla de captură automată (foto + video scurt 5s) cu detecție inteligentă spate vs față. */
@@ -299,6 +328,9 @@ class GoTrackService : Service() {
 
     private fun finish() {
         FocusContactShield.deactivate(this, FocusContactShield.OWNER_RUNNING)
+        MusicStarter.endRun(this, stopMusic = false)
+        soundtrackJob?.cancel()
+        soundtrackJob = null
         mediaJob?.cancel()
         mediaJob = null
         callback?.let {
@@ -310,6 +342,7 @@ class GoTrackService : Service() {
         val app = ForjaApp.from(this)
         val drafts = synchronized(capturedDrafts) { capturedDrafts.toList().also { capturedDrafts.clear() } }
         val end = System.currentTimeMillis()
+        val splits = soundtrackTracker.finish(s.distanceM, end)
         val durS = ((end - s.startedAt) / 1000L).coerceAtLeast(0L)
         val shouldSave = s.recording && (s.distanceM > 30 || (drafts.isNotEmpty() && durS >= 10L))
         if (shouldSave) {
@@ -322,6 +355,9 @@ class GoTrackService : Service() {
                     type = s.sport
                 )
                 val newId = app.db.activityDao().insert(activity)
+                if (splits.isNotEmpty()) {
+                    RunSoundtrackStore.save(app, newId, splits)
+                }
                 if (drafts.isNotEmpty()) {
                     try {
                         val mediaDao = app.db.activityMediaDao()
@@ -405,6 +441,9 @@ class GoTrackService : Service() {
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
         FocusContactShield.deactivate(this, FocusContactShield.OWNER_RUNNING)
+        MusicStarter.endRun(this, stopMusic = false)
+        soundtrackJob?.cancel()
+        soundtrackJob = null
         mediaJob?.cancel()
         mediaJob = null
         val leftover = synchronized(capturedDrafts) { capturedDrafts.toList().also { capturedDrafts.clear() } }

@@ -95,9 +95,14 @@ object MusicKind {
         durationMs: Long = 0L,
         genre: String? = null,
         content: ContentHint = ContentHint.NONE,
-        category: AppCategory = AppCategory.OTHER
+        category: AppCategory = AppCategory.OTHER,
+        title: String? = null,
+        artist: String? = null
     ): MediaKind {
         if (pkg in SPOKEN_APPS) return MediaKind.SPOKEN
+        if (pkg == YOUTUBE) {
+            return if (isYouTubeMusicTrack(title, artist, durationMs, content)) MediaKind.MUSIC else MediaKind.VIDEO
+        }
         if (pkg in VIDEO_APPS) return MediaKind.VIDEO
         val id = mediaId?.trim()?.lowercase()
         if (!id.isNullOrEmpty()) {
@@ -136,6 +141,39 @@ object MusicKind {
         if (cut <= 0 || cut >= id.length - 1) return "other:${id.length}"
         val prefix = id.substring(0, cut + 1)
         return if (prefix.length <= 24 && prefix.all { it.isLetterOrDigit() || it == ':' }) "$prefix${id.length - cut - 1}" else "other:${id.length}"
+    }
+
+    private val YT_NON_MUSIC_WORDS = listOf(
+        "podcast", "interviu", "interview", "episod", "episode", "tutorial",
+        "review", "vlog", "stiri", "știri", "rezumat", "lecture", "documentary", "gameplay"
+    )
+    private val YT_MUSIC_CHANNEL_SUFFIXES = listOf(
+        "- topic", "vevo", "music", "records", "official", "recordings"
+    )
+    private val YT_MUSIC_TITLE_HINTS = listOf(
+        " - ", " – ", " — ", "official music video", "official video", "official audio",
+        "official lyric", "lyrics", "(audio)", "[audio]", "remix", "feat.", "ft.",
+        "videoclip oficial", "piesa oficiala", "piesă oficială", "acoustic"
+    )
+
+    /**
+     * Recunoaște melodiile ascultate în aplicația YouTube standard (durată de piesă 45s–10m + semnătură muzicală în
+     * titlu sau canal), fără a confunda vlogurile, podcasturile sau clipurile lungi cu muzica.
+     */
+    fun isYouTubeMusicTrack(
+        title: String?,
+        artist: String?,
+        durationMs: Long,
+        content: ContentHint = ContentHint.NONE
+    ): Boolean {
+        if (durationMs !in 45_000L..600_000L) return false
+        val t = title?.trim()?.lowercase().orEmpty()
+        val a = artist?.trim()?.lowercase().orEmpty()
+        if (t.isEmpty()) return false
+        if (YT_NON_MUSIC_WORDS.any { t.contains(it) || a.contains(it) }) return false
+        if (content == ContentHint.MUSIC) return true
+        if (a.isNotEmpty() && YT_MUSIC_CHANNEL_SUFFIXES.any { a.endsWith(it) }) return true
+        return YT_MUSIC_TITLE_HINTS.any { t.contains(it) }
     }
 
     /** ID-ul unei piese Spotify („spotify:track:<id>”), dacă ID-ul media are forma asta. */

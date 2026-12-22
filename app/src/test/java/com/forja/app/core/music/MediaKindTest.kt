@@ -19,6 +19,25 @@ class MediaKindTest {
         assertEquals(MediaKind.VIDEO, MusicKind.classify("com.android.chrome", category = AppCategory.AUDIO))
     }
 
+    @Test fun youtubeMusicTracksAreRecognizedWhileVlogsAndPodcastsStayVideo() {
+        assertEquals(
+            MediaKind.MUSIC,
+            MusicKind.classify(YOUTUBE, durationMs = 210_000L, title = "Subcarpați - Dă-i foale (Official Video)", artist = "Subcarpați")
+        )
+        assertEquals(
+            MediaKind.MUSIC,
+            MusicKind.classify(YOUTUBE, durationMs = 195_000L, title = "Blinding Lights", artist = "The Weeknd - Topic")
+        )
+        assertEquals(
+            MediaKind.VIDEO,
+            MusicKind.classify(YOUTUBE, durationMs = 210_000L, title = "Podcast Interviu - Episodul 12", artist = "Canal")
+        )
+        assertEquals(
+            MediaKind.VIDEO,
+            MusicKind.classify(YOUTUBE, durationMs = 25 * 60_000L, title = "Artist - Concert complet", artist = "ArtistVEVO")
+        )
+    }
+
     @Test fun spotifyEpisodesAndAudiobooksAreSpokenTracksAreMusic() {
         assertEquals(MediaKind.SPOKEN, MusicKind.classify(SPOTIFY, mediaId = "spotify:episode:0abc"))
         assertEquals(MediaKind.SPOKEN, MusicKind.classify(SPOTIFY, mediaId = "spotify:audiobook:7xyz"))

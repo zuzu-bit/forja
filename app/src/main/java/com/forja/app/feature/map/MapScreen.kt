@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
@@ -43,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -65,6 +67,14 @@ import com.forja.app.core.focus.FocusContactFilter
 import com.forja.app.core.focus.FocusContactShield
 import com.forja.app.core.location.BgLocation
 import com.forja.app.core.location.GoTrackService
+import com.forja.app.core.music.Music
+import com.forja.app.core.music.MusicSource
+import com.forja.app.core.music.MusicStarter
+import com.forja.app.core.music.MusicStats
+import com.forja.app.core.music.WorkoutVibe
+import com.forja.app.feature.workout.DiscPhase
+import com.forja.app.feature.workout.LiveSetMusicStrip
+import com.forja.app.feature.workout.discUi
 import com.forja.app.core.map.ExploreStats
 import com.forja.app.core.map.ForjaMap
 import com.forja.app.core.map.FriendPin
@@ -161,10 +171,40 @@ fun MapScreen(
     val dndPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         refreshRunDnd()
     }
+    var hasMusicAccess by remember { mutableStateOf(Music.hasAccess(context)) }
+    val musicAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        hasMusicAccess = Music.hasAccess(context)
+    }
+    LaunchedEffect(Unit) { Music.ensureStarted(context) }
+    val runMusicStored by remember { MusicStats.runMusicFlow(context) }.collectAsState(initial = null)
+    val runMusicOn = runMusicStored ?: hasMusicAccess
+    val runVibe by remember { MusicStats.runVibeFlow(context) }.collectAsState(initial = WorkoutVibe.CARDIO)
+    val customPlaylistUrl by remember { MusicStats.customPlaylistUrlFlow(context) }.collectAsState(initial = "")
+    val nowTrack by Music.nowPlaying.collectAsState()
+    val musicAudible by Music.audible.collectAsState()
+    val musicStart by MusicStarter.state.collectAsState()
+    val musicOrigin by MusicStarter.origin.collectAsState()
+    val musicArt = nowTrack?.art
+    val musicArtBitmap = remember(musicArt) { musicArt?.asImageBitmap() }
+    val runDisc = discUi(
+        state = musicStart,
+        fromWorkout = musicOrigin == MusicSource.RUNNING,
+        track = nowTrack,
+        art = musicArtBitmap,
+        positionMs = nowTrack?.positionMs ?: 0L,
+        queueActive = false,
+        audible = !hasMusicAccess && musicAudible
+    )
+    fun startRunMusicNow(forceSwitch: Boolean = false) {
+        MusicStarter.startVibe(context, runVibe, customPlaylistUrl, MusicSource.RUNNING, tap = true, forceSwitch = forceSwitch)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, e ->
-            if (e == Lifecycle.Event.ON_RESUME) refreshRunDnd()
+            if (e == Lifecycle.Event.ON_RESUME) {
+                refreshRunDnd()
+                hasMusicAccess = Music.hasAccess(context)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
@@ -852,6 +892,28 @@ fun MapScreen(
                             }
                         }
                     }
+                    if (runMusicOn || nowTrack != null || runDisc.phase != DiscPhase.IDLE) {
+                        Spacer(Modifier.height(8.dp))
+                        val retryRunMusic = runDisc.phase == DiscPhase.FAILED && runDisc.action == null
+                        LiveSetMusicStrip(
+                            ui = runDisc,
+                            onPrevious = { MusicStarter.previous(context) },
+                            onToggle = {
+                                when (runDisc.phase) {
+                                    DiscPhase.NEEDS_TAP -> MusicStarter.tap(context)
+                                    DiscPhase.FAILED -> if (retryRunMusic) startRunMusicNow(true) else MusicStarter.tap(context)
+                                    DiscPhase.IDLE -> startRunMusicNow(true)
+                                    DiscPhase.STARTING -> Unit
+                                    DiscPhase.PLAYING, DiscPhase.PAUSED -> MusicStarter.toggle(context, MusicSource.RUNNING) { startRunMusicNow(true) }
+                                }
+                            },
+                            onNext = { MusicStarter.next(context) },
+                            onOpen = { if (retryRunMusic) startRunMusicNow(true) else MusicStarter.tap(context) },
+                            onPowerSong = {
+                                MusicStarter.playPowerSong(context, MusicSource.RUNNING) { msg -> toast.show(msg) }
+                            }
+                        )
+                    }
                 }
             } else {
                 // Banda cu prieteni + butoane 3D/2D și recentrare (dreapta)
@@ -952,7 +1014,12 @@ fun MapScreen(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Surface1, shape = SheetShape
         ) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+            ) {
                 Text("Ce faci acum?", style = TitleModule.copy(fontSize = 20.sp))
                 Spacer(Modifier.height(4.dp))
                 Text("Consola și caloriile se adaptează sportului.", style = BodySmall)
@@ -1027,6 +1094,75 @@ fun MapScreen(
                         )
                     }
                 }
+                ForjaCard(Modifier.fillMaxWidth().padding(bottom = 12.dp), fill = Surface2, padding = 12.dp) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Filled.MusicNote,
+                                null,
+                                tint = if (runMusicOn) Accent2 else TextDim,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Muzică în cursă", style = BodyStrong.copy(fontSize = 14.sp))
+                                Text(
+                                    if (!hasMusicAccess) "Activează accesul la muzică pentru Power Song și coloana sonoră în recap."
+                                    else "Pornește odată cu tura · ${runVibe.label} + Power Song pe consolă.",
+                                    style = BodyTiny.copy(color = TextSecondary)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            ForjaSwitch(
+                                checked = runMusicOn,
+                                onCheckedChange = { want ->
+                                    scope.launch { MusicStats.setRunMusic(context, want) }
+                                    if (want && !hasMusicAccess) {
+                                        try { musicAccessLauncher.launch(Music.accessIntent(context)) } catch (_: Exception) {
+                                            try { musicAccessLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        if (runMusicOn) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val runChoices = listOf(
+                                    WorkoutVibe.CARDIO,
+                                    WorkoutVibe.POWER,
+                                    WorkoutVibe.PHONK,
+                                    WorkoutVibe.HIPHOP,
+                                    WorkoutVibe.ROCK,
+                                    WorkoutVibe.NONE,
+                                    WorkoutVibe.CUSTOM
+                                )
+                                for (v in runChoices) {
+                                    val sel = runVibe == v
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (sel) Accent.copy(alpha = 0.45f) else Surface1)
+                                            .border(1.dp, if (sel) Accent2 else StrokeCardStrong, RoundedCornerShape(6.dp))
+                                            .pressable({ scope.launch { MusicStats.setRunVibe(context, v) } })
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            v.label,
+                                            style = BodyStrong.copy(fontSize = 12.sp, color = if (sel) OnAccent else TextSecondary),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 @Composable
                 fun sportOption(label: String, sub: String, sport: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
                     ForjaCard(
@@ -1042,6 +1178,9 @@ fun MapScreen(
                                     autoMedia = runAutoMedia && hasCamera,
                                     dnd = useDnd
                                 )
+                                if (runMusicOn) {
+                                    startRunMusicNow(forceSwitch = false)
+                                }
                                 toast.show(
                                     if (useDnd) "GO · Nu deranja activat."
                                     else "GO. Fiecare metru se vede."

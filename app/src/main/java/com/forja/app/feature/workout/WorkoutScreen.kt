@@ -176,7 +176,8 @@ fun WorkoutScreen(onStartLive: () -> Unit) {
                 onStart = { vm.startSession(0); onStartLive() },
                 onMusicSwitch = ::onMusicSwitch,
                 onOpenSheet = { sheetOpen = true },
-                onDndSwitch = ::onDndSwitch
+                onDndSwitch = ::onDndSwitch,
+                onDiscTap = { vm.toggleHubMusic() }
             ),
             scroll = scroll,
             onMusicRow = { top, bottom -> musicRowTop = top; musicRowBottom = bottom },
@@ -191,7 +192,10 @@ fun WorkoutScreen(onStartLive: () -> Unit) {
             actions = MusicSheetActions(
                 onMix = { vm.setMix(it) },
                 onStopAtEnd = { vm.setMusicStopAtEnd(it) },
-                onDone = { sheetOpen = false }
+                onDone = { sheetOpen = false },
+                onVibe = { vm.setVibe(it) },
+                onCustomUrl = { vm.setCustomPlaylistUrl(it) },
+                onPlayNow = { vm.startMusicNow(forceSwitch = true) }
             ),
             onDismiss = { sheetOpen = false }
         )
@@ -214,7 +218,8 @@ data class HubActions(
     val onStart: () -> Unit = {},
     val onMusicSwitch: (Boolean) -> Unit = {},
     val onOpenSheet: () -> Unit = {},
-    val onDndSwitch: (Boolean) -> Unit = {}
+    val onDndSwitch: (Boolean) -> Unit = {},
+    val onDiscTap: (() -> Unit)? = null
 )
 
 /** Starea „Nu deranja” la Antrenament (fără dependențe Android, compatibilă cu testele și capturile). */
@@ -336,6 +341,7 @@ fun WorkoutHubContent(
             disc = disc,
             onToggle = actions.onMusicSwitch,
             onOpenSheet = actions.onOpenSheet,
+            onDiscTap = actions.onDiscTap,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)

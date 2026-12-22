@@ -1,10 +1,15 @@
 package com.forja.app.core.music
 
 import android.app.Activity
+import android.app.SearchManager
 import android.content.Context
+import android.content.Intent
 import android.media.session.MediaSession
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.KeyEvent
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -73,6 +78,7 @@ object MusicStarter {
     private val leases = LeaseBook()
     private var leasePkg: String? = null
     private var workoutLease: Lease? = null
+    private var runLease: Lease? = null
 
     private var learned: LearnedTable = LearnedTable.EMPTY
     private var top: TrackRef? = null
@@ -609,6 +615,189 @@ object MusicStarter {
     /** „Începe sesiunea” (cu sau fără „Muzică”): de acum până la [endWorkout], un inventar nu oprește muzica. */
     fun workoutBegan() {
         Music.onMain { leases.workoutLive = true }
+    }
+
+    /** Alergarea / tura GO a început: un inventar terminat nu oprește muzica din căști. */
+    fun runBegan() {
+        Music.onMain { leases.runningLive = true }
+    }
+
+    /** Tura GO s-a oprit: eliberează permisul de alergare (muzica utilizatorului continuă dacă nu se cere oprirea). */
+    fun endRun(context: Context, stopMusic: Boolean = false) {
+        val app = context.applicationContext
+        Music.onMain {
+            closeHop(MusicSource.RUNNING)
+            leases.runningLive = false
+            val lease = runLease
+            runLease = null
+            val ours = leases.release(lease)
+            if (ours && stopMusic && Music.isPlayingNow(app)) {
+                pause(app)
+            }
+        }
+    }
+
+    /**
+     * Pornește un Vibe instant (Gym Power, Phonk, Hip-Hop, Rock, Cardio BPM) sau un link de playlist propriu
+     * (Spotify / YouTube). Dacă playerul are deja sesiune activă, trimite comanda invizibil fără salt pe ecran.
+     */
+    fun startVibe(
+        context: Context,
+        vibe: WorkoutVibe,
+        customUrl: String = "",
+        source: MusicSource = MusicSource.WORKOUT,
+        tap: Boolean = true,
+        forceSwitch: Boolean = false
+    ) {
+        val app = context.applicationContext
+        if (vibe == WorkoutVibe.NONE) {
+            start(app, Want.MyMusic, source, tap = tap)
+            return
+        }
+        Music.ensureStarted(app)
+        Music.onMain {
+            if (!forceSwitch && Music.isPlayingNow(app)) {
+                _origin.value = source
+                _state.value = StartState.Playing(Rung.ALREADY, Badge.NONE)
+                return@onMain
+            }
+            abortPending()
+            machine.cancel()
+            stopQueue()
+            _origin.value = source
+
+            if (vibe == WorkoutVibe.CUSTOM) {
+                val parsed = CustomPlaylistParser.parse(customUrl)
+                if (parsed == null) {
+                    _notice.value = "Adaugă un link valid de Spotify sau YouTube în foaia Muzică."
+                    start(app, Want.MyMusic, source, tap = tap)
+                    return@onMain
+                }
+                val active = Music.sessions.value.firstOrNull { it.pkg == parsed.pkg && !it.remote }
+                val ctrl = Music.controller(active?.id)
+                if (parsed.pkg == MusicKind.SPOTIFY && active != null && ctrl != null && active.can(SessionView.ACTION_PLAY_FROM_URI)) {
+                    try {
+                        ctrl.transportControls.playFromUri(Uri.parse(parsed.mediaUri), Bundle())
+                        acquireSourceLease(source, parsed.pkg)
+                        _state.value = StartState.Playing(Rung.S_LIKED, Badge.FORJA)
+                        return@onMain
+                    } catch (_: Exception) { }
+                }
+                if (tap) {
+                    val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(parsed.viewUri)).apply {
+                        if (parsed.pkg == MusicKind.SPOTIFY) setPackage(MusicKind.SPOTIFY)
+                    }
+                    if (launchVibeIntent(app, viewIntent, parsed.pkg, source)) return@onMain
+                }
+                start(app, Want.MyMusic, source, tap = tap)
+                return@onMain
+            }
+
+            // Vibe preset (Gym Power, Phonk, Hip-Hop, Rock, Cardio BPM)
+            val query = vibe.searchQuery
+            val activeSession = Music.sessions.value
+                .filter { !it.remote && (it.pkg == preferred || MusicKind.isMusicPlayer(it.pkg, historyPkgs)) }
+                .sortedByDescending { it.pkg == preferred || it.pkg == MusicKind.SPOTIFY }
+                .firstOrNull { it.can(SessionView.ACTION_PLAY_FROM_SEARCH) }
+            val activeCtrl = Music.controller(activeSession?.id)
+            if (activeSession != null && activeCtrl != null) {
+                try {
+                    val extras = Bundle().apply {
+                        putString(SearchManager.QUERY, query)
+                        putString(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                    }
+                    activeCtrl.transportControls.playFromSearch(query, extras)
+                    acquireSourceLease(source, activeSession.pkg)
+                    _state.value = StartState.Playing(Rung.S_ANY, Badge.FORJA)
+                    return@onMain
+                } catch (_: Exception) { }
+            }
+
+            if (tap) {
+                val targetPkg = preferred?.takeIf { it !in absent }
+                    ?: MusicKind.SPOTIFY.takeIf { it !in absent && MusicRungs.installed(app, it) }
+                    ?: MusicKind.YT_MUSIC.takeIf { MusicRungs.installed(app, it) }
+                    ?: installed.firstOrNull { MusicKind.isMusicPlayer(it, historyPkgs) }
+                if (targetPkg != null) {
+                    val pfs = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                        .setPackage(targetPkg)
+                        .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                        .putExtra(SearchManager.QUERY, query)
+                    if (MusicRungs.searchable(app, targetPkg) && launchVibeIntent(app, pfs, targetPkg, source)) return@onMain
+                    if (targetPkg == MusicKind.SPOTIFY) {
+                        val spSearch = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:${Uri.encode(query)}"))
+                            .setPackage(MusicKind.SPOTIFY)
+                        if (launchVibeIntent(app, spSearch, MusicKind.SPOTIFY, source)) return@onMain
+                    }
+                }
+                if (MusicRungs.installed(app, MusicKind.YOUTUBE)) {
+                    val yt = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}"))
+                        .setPackage(MusicKind.YOUTUBE)
+                    if (launchVibeIntent(app, yt, MusicKind.YOUTUBE, source)) return@onMain
+                }
+            }
+            start(app, Want.MyMusic, source, tap = tap)
+        }
+    }
+
+    /**
+     * Power Song (pentru ultimul kilometru la alergare sau seria grea): pornește instant piesa #1 cea mai ascultată,
+     * sau — dacă istoricul e încă gol — pornește Gym Power pentru boost imediat.
+     */
+    fun playPowerSong(context: Context, source: MusicSource = MusicSource.RUNNING, onToast: ((String) -> Unit)? = null) {
+        val app = context.applicationContext
+        Music.ensureStarted(app)
+        scope.launch {
+            val best = try { Music.topRef(app, 30) } catch (_: Exception) { null }
+            if (best != null) {
+                val active = Music.sessions.value.firstOrNull { !it.remote && (it.pkg == best.pkg || it.pkg == preferred || it.pkg == MusicKind.SPOTIFY) }
+                val ctrl = Music.controller(active?.id)
+                if (active != null && ctrl != null && MusicRungs.playTrack(ctrl, best) is SendResult.Sent) {
+                    acquireSourceLease(source, active.pkg)
+                    _origin.value = source
+                    _state.value = StartState.Playing(Rung.S_TOP, Badge.FORJA)
+                } else {
+                    start(app, Want.Top, source, tap = true)
+                }
+                onToast?.invoke("Power Song · ${best.title}")
+            } else {
+                startVibe(app, WorkoutVibe.POWER, "", source, tap = true, forceSwitch = true)
+                onToast?.invoke("Power Song activat · Gym Power")
+            }
+        }
+    }
+
+    private fun acquireSourceLease(source: MusicSource, pkg: String?) {
+        val lease = leases.acquire(source)
+        leasePkg = pkg
+        when (source) {
+            MusicSource.WORKOUT -> workoutLease = lease
+            MusicSource.RUNNING -> runLease = lease
+            else -> Unit
+        }
+    }
+
+    private fun launchVibeIntent(app: Context, intent: Intent, pkg: String, source: MusicSource): Boolean {
+        val act = host?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+        val sentSub = if (act != null) {
+            try {
+                act.startActivityForResult(intent, MusicRungs.REQ_HOP)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        } else false
+        val opened = if (sentSub) true else try {
+            app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!opened) return false
+        hops.sent("vibe", pkg, source, sentSub, SystemClock.elapsedRealtime())
+        acquireSourceLease(source, pkg)
+        _state.value = StartState.Playing(Rung.V_PFS_ANY, Badge.FORJA)
+        return true
     }
 
     // ───────────────────────────── Saltul și întoarcerea (RET_SUB) ─────────────────────────────

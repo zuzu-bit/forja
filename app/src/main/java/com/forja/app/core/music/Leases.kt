@@ -16,13 +16,14 @@ class LeaseBook {
     private var seq = 0L
     private var current: Lease? = null
 
-    /** O sesiune de Antrenament e în curs (cu sau fără muzica pornită de FORJA). */
+    /** O sesiune de Antrenament sau Alergare (GO) e în curs (cu sau fără muzica pornită de FORJA). */
     var workoutLive: Boolean = false
+    var runningLive: Boolean = false
 
     fun acquire(source: MusicSource): Lease {
-        // Muzica de sală rămâne a Antrenamentului: un Play din ecranul Muzică în timpul sesiunii nu-i ia împrumutul.
+        // Muzica de sală / alergare rămâne a sesiunii active: un Play din ecranul Muzică nu-i ia împrumutul.
         val cur = current
-        if (source == MusicSource.INVENTORY && cur != null && cur.source == MusicSource.WORKOUT) return cur
+        if (source == MusicSource.INVENTORY && cur != null && (cur.source == MusicSource.WORKOUT || cur.source == MusicSource.RUNNING)) return cur
         val l = Lease(++seq, source)
         current = l
         return l
@@ -52,5 +53,6 @@ class LeaseBook {
      * înainte ca ecranul live să seteze workoutLive). Lista de antrenament pornită cu vocea fără sesiune (4.9:
      * „pornește un playlist”) nu ia împrumutul WORKOUT, deci se oprește ca orice muzică.
      */
-    fun inventoryMayPause(): Boolean = !workoutLive && current?.source != MusicSource.WORKOUT
+    fun inventoryMayPause(): Boolean =
+        !workoutLive && !runningLive && current?.source != MusicSource.WORKOUT && current?.source != MusicSource.RUNNING
 }

@@ -213,7 +213,10 @@ class FocusMonitorService : Service() {
         try {
             val now = System.currentTimeMillis()
             if (detoxOn) FocusJournal.ensureOpen(app, "detox", ((detoxUntil - now) / 60_000L).toInt() + 1, emptyList())
-            else if (FocusJournal.openId(this, "detox") != 0L) FocusJournal.end(app, "detox", if (detoxUntil == 0L) "user" else "timer")
+            else if (FocusJournal.openId(this, "detox") != 0L) {
+                FocusJournal.end(app, "detox", if (detoxUntil == 0L) "user" else "timer")
+                if (active.isEmpty()) FocusSoundEngine.onSessionEnded(this)
+            }
             if (active.isNotEmpty()) {
                 if (FocusJournal.openId(this, "focus") == 0L) {
                     grownAtFocusOpen = app.prefs.focusForest.first().first
@@ -225,6 +228,7 @@ class FocusMonitorService : Service() {
                 val grownNow = app.prefs.focusForest.first().first
                 FocusJournal.end(app, "focus", "timer", grown = grownAtFocusOpen >= 0 && grownNow > grownAtFocusOpen)
                 app.prefs.setFocusActive(false)
+                if (!detoxOn) FocusSoundEngine.onSessionEnded(this)
             }
         } catch (_: Exception) { }
     }

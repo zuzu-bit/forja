@@ -152,6 +152,13 @@ object Playlist {
             } else if (c.total >= 3 && lastUser in 1 until monthAgo && lastUser >= now - 400 * DAY) {
                 val since = (now - lastUser).toDouble() / DAY
                 oldT += Scored(c, c.total * 0.5.pow(maxOf(0.0, since - 30) / 180.0), Tier.OLD)
+            } else if (week.size == 1 && c.skips == 0) {
+                // O piesă ascultată integral azi/săptămâna asta (fără skip) intră deja cu scor mic sub favoritele repetate,
+                // ca Mix și Noi să se deblocheze din prima zi după 5 melodii ascultate.
+                val score = 0.45 * 0.5.pow(((now - week[0]).toDouble() / DAY) / 3.0)
+                newT += Scored(c, score, Tier.NEW)
+            } else if (month == 1 && c.skips == 0) {
+                steadyT += Scored(c, 0.5, Tier.STEADY)
             }
         }
         val order = compareByDescending<Scored> { it.score }.thenBy { it.c.key }

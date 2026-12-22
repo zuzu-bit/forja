@@ -22,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 94 // 94 = Polish bara live Antrenament pe 360dp (buton circular DND ⊝ fără rupere pe S23)
+        versionCode = 95 // 95 = Muzică 5.6: fix cold-start Spotify S23, YouTube music, Vibe-uri & link playlist, Running Power Song + Soundtrack recap, Sunete Focus offline
         versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).

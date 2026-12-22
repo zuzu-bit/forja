@@ -317,6 +317,7 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                                 app.prefs.setDetoxUntil(0L)
                                 app.prefs.witherFocusTree()
                                 try { FocusJournal.end(app, "detox", "user") } catch (_: Exception) { }
+                                com.forja.app.core.focus.FocusSoundEngine.onSessionEnded(context)
                                 toast.show("Detox oprit. Cât ai rezistat, contează.")
                             }
                         }, modifier = Modifier.fillMaxWidth())
@@ -340,6 +341,14 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                         }
                     }
                 }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Sunete Focus generate local (0 internet, 0 reclame): Foc în forjă, Ploaie, Brown Noise, Binaural 40 Hz.
+                FocusSoundCard(
+                    cardFill = FocusCardFill,
+                    cardStroke = FocusCardStroke
+                )
 
                 Spacer(Modifier.height(16.dp))
 

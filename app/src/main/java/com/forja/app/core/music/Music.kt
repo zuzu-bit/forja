@@ -380,17 +380,20 @@ object Music {
         val mediaId = md?.let { text(it, MediaMetadata.METADATA_KEY_MEDIA_ID) }?.take(HistoryCodec.ID_MAX)
         val title = titleOf(md)
         val remote = try { c.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE } catch (_: Exception) { false }
+        val artist = md?.let { artistOf(it) }
         val kind = MusicKind.classify(
             pkg = pkg,
             mediaId = mediaId,
             durationMs = duration,
             genre = md?.let { text(it, MediaMetadata.METADATA_KEY_GENRE) },
             content = hintFor(t.id, title),
-            category = categoryOf(app, pkg)
+            category = categoryOf(app, pkg),
+            title = title,
+            artist = artist
         )
         return SessionView(
             id = t.id, pkg = pkg, kind = kind, state = PState.of(st?.state), actions = st?.actions ?: 0L,
-            title = title, artist = md?.let { artistOf(it) }, mediaId = mediaId, durationMs = duration,
+            title = title, artist = artist, mediaId = mediaId, durationMs = duration,
             positionMs = positionOf(st, duration), speed = st?.playbackSpeed ?: 0f, remote = remote
         )
     }
@@ -480,7 +483,7 @@ object Music {
                 AudioAttributes.CONTENT_TYPE_MOVIE -> ContentHint.MOVIE
                 else -> ContentHint.NONE
             }
-            if (hint == ContentHint.NONE && ownVideos > 0 && Build.VERSION.SDK_INT < 35) return@mapNotNull null
+            if (hint == ContentHint.NONE && ownVideos > 0) return@mapNotNull null
             ConfigView(c.hashCode(), hint)
         }
         val now = SystemClock.elapsedRealtime()

@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,8 +17,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.forja.app.ForjaApp
@@ -27,6 +30,9 @@ import com.forja.app.core.designsystem.*
 import com.forja.app.core.designsystem.components.*
 import com.forja.app.core.location.RunCameraCapture
 import com.forja.app.core.location.RunCameraSelector
+import com.forja.app.core.location.RunSongSplit
+import com.forja.app.core.location.RunSoundtrackStore
+import com.forja.app.core.location.RunSoundtrackTracker
 import com.forja.app.core.map.ForjaMap
 import com.forja.app.core.map.MapController
 import com.forja.app.core.map.MapGeo
@@ -46,6 +52,7 @@ fun ActivityDetailScreen(activityId: Long, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
     var activity by remember { mutableStateOf<ActivityEntity?>(null) }
+    var soundtrack by remember { mutableStateOf<List<RunSongSplit>>(emptyList()) }
     val media by app.db.activityMediaDao().observeForActivity(activityId).collectAsState(initial = emptyList())
     var shareOpen by remember { mutableStateOf(false) }
     var movieOpen by remember { mutableStateOf(false) }
@@ -66,6 +73,7 @@ fun ActivityDetailScreen(activityId: Long, onBack: () -> Unit) {
 
     LaunchedEffect(activityId) {
         activity = app.db.activityDao().byId(activityId)
+        soundtrack = withContext(Dispatchers.IO) { RunSoundtrackStore.load(context, activityId) }
     }
 
     Column(
@@ -206,6 +214,17 @@ fun ActivityDetailScreen(activityId: Long, onBack: () -> Unit) {
             )
         }
 
+        if (soundtrack.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            RunSoundtrackRecapSection(
+                sport = a.type,
+                splits = soundtrack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+            )
+        }
+
         Spacer(Modifier.height(20.dp))
         ActivityMediaRecapSection(
             activity = a,
@@ -304,4 +323,134 @@ private suspend fun importGalleryMoments(
     }
     if (inserted.isNotEmpty()) app.db.activityMediaDao().insertAll(inserted)
     return inserted.size
+}
+
+@Composable
+private fun RunSoundtrackRecapSection(
+    sport: String,
+    splits: List<RunSongSplit>,
+    modifier: Modifier = Modifier
+) {
+    val bestIdx = remember(splits) { RunSoundtrackTracker.bestSpeedIndex(splits) }
+    val amber = Color(0xFFF3B952)
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionLabel("Coloana sonoră a cursei")
+            Text(
+                "${splits.size} ${if (splits.size == 1) "MELODIE" else "MELODII"}",
+                style = monoLabel(9, 0.12f).copy(color = Accent2)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        ForjaCard(Modifier.fillMaxWidth(), padding = 14.dp) {
+            if (bestIdx in splits.indices) {
+                val best = splits[bestIdx]
+                val metric = if (sport == "ride") {
+                    "${Fmt.km(best.avgSpeedMps * 3600.0, 1)} km/h"
+                } else {
+                    "${Fmt.pace(best.paceSecPerKm)} /km"
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(amber.copy(alpha = 0.12f))
+                        .border(1.dp, amber.copy(alpha = 0.4f), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "CEL MAI BUN RITM PE TRASEU",
+                            style = monoLabel(8, 0.12f).copy(color = amber)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            best.title,
+                            style = BodyStrong.copy(fontSize = 14.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (best.artist.isNotBlank()) {
+                            Text(
+                                best.artist.uppercase(),
+                                style = monoLabel(8, 0.08f).copy(color = TextSecondary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        metric,
+                        style = BodyStrong.copy(fontSize = 15.sp, color = amber)
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            splits.forEachIndexed { idx, s ->
+                val isBest = idx == bestIdx
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(if (isBest) amber.copy(alpha = 0.18f) else Surface2),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "${idx + 1}",
+                            style = monoLabel(10, 0f).copy(color = if (isBest) amber else TextSecondary)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            s.title,
+                            style = BodyStrong.copy(fontSize = 13.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val kmSpan = if (s.endDistanceM > 10.0) {
+                            "km ${Fmt.km(s.startDistanceM, 2)}–${Fmt.km(s.endDistanceM, 2)}"
+                        } else {
+                            Fmt.durationMs(s.listenedSec)
+                        }
+                        val sub = listOfNotNull(
+                            s.artist.takeIf { it.isNotBlank() }?.uppercase(),
+                            kmSpan
+                        ).joinToString(" · ")
+                        Text(
+                            sub,
+                            style = monoLabel(8, 0.08f).copy(color = TextDim),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (s.avgSpeedMps > 0.25) {
+                        Spacer(Modifier.width(8.dp))
+                        val paceLabel = if (sport == "ride") {
+                            "${Fmt.km(s.avgSpeedMps * 3600.0, 1)} km/h"
+                        } else {
+                            "${Fmt.pace(s.paceSecPerKm)} /km"
+                        }
+                        Text(
+                            paceLabel,
+                            style = monoLabel(9, 0.06f).copy(color = if (isBest) amber else TextSecondary)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

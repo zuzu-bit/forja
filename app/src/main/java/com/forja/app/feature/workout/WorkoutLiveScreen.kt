@@ -159,7 +159,8 @@ fun WorkoutLiveScreen(onExit: () -> Unit) {
             onNext = { MusicStarter.next(context) },
             onPrevious = { MusicStarter.previous(context) },
             onOpen = { if (retry) vm.startMusicNow() else MusicStarter.tap(context) },
-            onToggleDnd = { vm.toggleLiveDnd() }
+            onToggleDnd = { vm.toggleLiveDnd() },
+            onPowerSong = { vm.triggerPowerSong() }
         )
     )
 }
@@ -178,7 +179,8 @@ data class LiveActions(
     val onNext: () -> Unit = {},
     val onPrevious: () -> Unit = {},
     val onOpen: () -> Unit = {},
-    val onToggleDnd: () -> Unit = {}
+    val onToggleDnd: () -> Unit = {},
+    val onPowerSong: (() -> Unit)? = null
 )
 
 /** Sesiunea live, fără ViewModel (și pentru capturi): video, serii / pauză, discul și banda muzicii, „Urmează”. */
@@ -248,7 +250,7 @@ fun WorkoutLiveContent(live: LiveState, elapsedSec: Long, disc: DiscUi, showMusi
             Column(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = if (showMusic && !live.resting) 84.dp else 16.dp)
+                    .padding(16.dp)
             ) {
                 Text(
                     "EXERCIȚIUL ${live.exPos + 1} / ${live.exercises.size}",
@@ -262,20 +264,23 @@ fun WorkoutLiveContent(live: LiveState, elapsedSec: Long, disc: DiscUi, showMusi
                     onClick = actions.onToggleAngle
                 )
             }
-
-            // Discul doar cât faci seria; în pauză, comenzile sunt în banda de sub inel.
-            if (showMusic && !live.resting) {
-                VideoMusicDisc(
-                    ui = disc,
-                    onTap = actions.onDisc,
-                    onLongPress = actions.onOpenPlayer,
-                    onNext = actions.onNext,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 14.dp)
-                )
-            }
         }
 
-        Spacer(Modifier.height(18.dp))
+        if (showMusic && !live.resting) {
+            Spacer(Modifier.height(10.dp))
+            LiveSetMusicStrip(
+                ui = disc,
+                onPrevious = actions.onPrevious,
+                onToggle = actions.onDisc,
+                onNext = actions.onNext,
+                onOpen = actions.onOpen,
+                onPowerSong = actions.onPowerSong,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+        } else {
+            Spacer(Modifier.height(18.dp))
+        }
 
         if (!live.resting) {
             // Numerale mari: SERIA n/total · REPETĂRI · SARCINĂ — pe un singur rând, fără rupere. Etichetele stau pe un

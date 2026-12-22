@@ -31,7 +31,11 @@ internal object MusicStats {
     private val SHARE_ON_MAP = booleanPreferencesKey("share_on_map")
     private val WORKOUT_MUSIC = booleanPreferencesKey("workout_music")
     private val WORKOUT_MIX = stringPreferencesKey("workout_mix")
+    private val WORKOUT_VIBE = stringPreferencesKey("workout_vibe")
+    private val CUSTOM_PLAYLIST_URL = stringPreferencesKey("custom_playlist_url")
     private val WORKOUT_STOP = booleanPreferencesKey("workout_stop_at_end")
+    private val RUN_MUSIC = booleanPreferencesKey("run_music")
+    private val RUN_VIBE = stringPreferencesKey("run_vibe")
     private val LEARNED = stringPreferencesKey("learned")
     private val DIAG = stringPreferencesKey("diag")
     private val DIAG_PENDING = stringPreferencesKey("diag_pending")
@@ -163,6 +167,49 @@ internal object MusicStats {
 
     suspend fun setWorkoutStop(context: Context, on: Boolean) {
         context.musicStore.edit { it[WORKOUT_STOP] = on }
+    }
+
+    fun workoutVibeFlow(context: Context): Flow<WorkoutVibe> =
+        context.musicStore.data.map { WorkoutVibe.of(it[WORKOUT_VIBE]) }.distinctUntilChanged()
+
+    suspend fun workoutVibe(context: Context): WorkoutVibe =
+        WorkoutVibe.of(context.musicStore.data.first()[WORKOUT_VIBE])
+
+    suspend fun setWorkoutVibe(context: Context, vibe: WorkoutVibe) {
+        context.musicStore.edit { it[WORKOUT_VIBE] = vibe.code }
+    }
+
+    fun customPlaylistUrlFlow(context: Context): Flow<String> =
+        context.musicStore.data.map { it[CUSTOM_PLAYLIST_URL].orEmpty() }.distinctUntilChanged()
+
+    suspend fun customPlaylistUrl(context: Context): String =
+        context.musicStore.data.first()[CUSTOM_PLAYLIST_URL].orEmpty()
+
+    suspend fun setCustomPlaylistUrl(context: Context, url: String) {
+        context.musicStore.edit {
+            val clean = url.trim()
+            if (clean.isEmpty()) it.remove(CUSTOM_PLAYLIST_URL) else it[CUSTOM_PLAYLIST_URL] = clean
+        }
+    }
+
+    fun runMusicFlow(context: Context): Flow<Boolean?> =
+        context.musicStore.data.map { it[RUN_MUSIC] }.distinctUntilChanged()
+
+    suspend fun runMusic(context: Context): Boolean? =
+        context.musicStore.data.first()[RUN_MUSIC]
+
+    suspend fun setRunMusic(context: Context, on: Boolean) {
+        context.musicStore.edit { it[RUN_MUSIC] = on }
+    }
+
+    fun runVibeFlow(context: Context): Flow<WorkoutVibe> =
+        context.musicStore.data.map { WorkoutVibe.of(it[RUN_VIBE] ?: WorkoutVibe.CARDIO.code) }.distinctUntilChanged()
+
+    suspend fun runVibe(context: Context): WorkoutVibe =
+        WorkoutVibe.of(context.musicStore.data.first()[RUN_VIBE] ?: WorkoutVibe.CARDIO.code)
+
+    suspend fun setRunVibe(context: Context, vibe: WorkoutVibe) {
+        context.musicStore.edit { it[RUN_VIBE] = vibe.code }
     }
 
     // ───────────────────────────── Motorul de pornire ─────────────────────────────

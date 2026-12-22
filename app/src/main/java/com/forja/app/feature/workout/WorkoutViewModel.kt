@@ -18,6 +18,7 @@ import com.forja.app.core.music.MusicSource
 import com.forja.app.core.music.MusicStats
 import com.forja.app.core.music.Playlist
 import com.forja.app.core.music.Want
+import com.forja.app.core.music.WorkoutVibe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -116,12 +117,30 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { WorkoutLink.requests.collect { apply(it) } }
         viewModelScope.launch {
-            combine(MusicStats.workoutMusicFlow(app), MusicStats.workoutMixFlow(app), MusicStats.workoutStopFlow(app)) { on, mix, stop ->
-                Triple(on, mix, stop)
-            }.collect { (on, mix, stop) ->
+            combine(
+                MusicStats.workoutMusicFlow(app),
+                MusicStats.workoutMixFlow(app),
+                MusicStats.workoutStopFlow(app),
+                MusicStats.workoutVibeFlow(app),
+                MusicStats.customPlaylistUrlFlow(app)
+            ) { on, mix, stop, vibe, customUrl ->
+                listOf(on, mix, stop, vibe, customUrl)
+            }.collect { parts ->
+                val on = parts[0] as Boolean?
+                val mix = parts[1] as Mix
+                val stop = parts[2] as Boolean
+                val vibe = parts[3] as WorkoutVibe
+                val customUrl = parts[4] as String
                 val access = Music.hasAccess(forja)
                 // Nealeasă: pornită dacă FORJA vede muzica (acces dat), oprită altfel.
-                _music.value = _music.value.copy(on = on ?: access, access = access, mix = mix, stopAtEnd = stop)
+                _music.value = _music.value.copy(
+                    on = on ?: access,
+                    access = access,
+                    mix = mix,
+                    stopAtEnd = stop,
+                    vibe = vibe,
+                    customPlaylistUrl = customUrl
+                )
             }
         }
         viewModelScope.launch {
@@ -243,12 +262,30 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Alegerea unei liste pornește și muzica. */
     fun setMix(mix: Mix) {
-        _music.value = _music.value.copy(mix = mix, on = true)
+        _music.value = _music.value.copy(mix = mix, vibe = WorkoutVibe.NONE, on = true)
         viewModelScope.launch {
             try {
                 MusicStats.setWorkoutMix(forja, mix)
+                MusicStats.setWorkoutVibe(forja, WorkoutVibe.NONE)
                 MusicStats.setWorkoutMusic(forja, true)
             } catch (_: Exception) { }
+        }
+    }
+
+    fun setVibe(vibe: WorkoutVibe) {
+        _music.value = _music.value.copy(vibe = vibe, on = true)
+        viewModelScope.launch {
+            try {
+                MusicStats.setWorkoutVibe(forja, vibe)
+                MusicStats.setWorkoutMusic(forja, true)
+            } catch (_: Exception) { }
+        }
+    }
+
+    fun setCustomPlaylistUrl(url: String) {
+        _music.value = _music.value.copy(customPlaylistUrl = url)
+        viewModelScope.launch {
+            try { MusicStats.setCustomPlaylistUrl(forja, url) } catch (_: Exception) { }
         }
     }
 
@@ -257,10 +294,29 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { try { MusicStats.setWorkoutStop(forja, on) } catch (_: Exception) { } }
     }
 
-    /** O atingere pe disc când nu cântă nimic: lista sesiunii, cu voie de salt în player (e o atingere). */
-    fun startMusicNow() {
+    /** O atingere pe disc când nu cântă nimic (sau „Pornește acum” din foaie): pornește lista sau Vibe-ul ales. */
+    fun startMusicNow(forceSwitch: Boolean = false) {
         val m = _music.value
-        MusicStarter.startWorkout(forja, m.effective, targetMinutes(), tap = true, ready = m.lists[m.effective])
+        if (!m.on) setMusicOn(true)
+        if (m.vibe != WorkoutVibe.NONE) {
+            MusicStarter.startVibe(forja, m.vibe, m.customPlaylistUrl, MusicSource.WORKOUT, tap = true, forceSwitch = forceSwitch)
+        } else {
+            MusicStarter.startWorkout(forja, m.effective, targetMinutes(), tap = true, ready = m.lists[m.effective], session = sessionLive)
+        }
+    }
+
+    /** Atingerea discului ▶ direct din hubul Antrenament: Play / Pauză pe loc. */
+    fun toggleHubMusic() {
+        val playing = Music.nowPlaying.value?.playing == true || (!Music.hasAccess(forja) && Music.audible.value)
+        if (playing) {
+            MusicStarter.pause(forja)
+        } else {
+            startMusicNow(forceSwitch = true)
+        }
+    }
+
+    fun triggerPowerSong() {
+        MusicStarter.playPowerSong(forja, MusicSource.WORKOUT) { msg -> toast(msg) }
     }
 
     private fun targetMinutes(): Int = Playlist.targetMinutes(_live.value.exercises.ifEmpty { _planExercises.value }.map { it.sets to it.reps })
@@ -382,7 +438,13 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
         // „Începe sesiunea” e o atingere (4.4.1): fără nicio cale invizibilă, cel mult un salt în Spotify, în 1,5 s de la ea.
         // Lista e cea clădită de hub (cea arătată), deci pornirea n-o mai clădește în fereastra saltului.
         val m = _music.value
-        if (m.on) MusicStarter.startWorkout(forja, m.effective, targetMinutes(), tap = true, ready = m.lists[m.effective])
+        if (m.on) {
+            if (m.vibe != WorkoutVibe.NONE) {
+                MusicStarter.startVibe(forja, m.vibe, m.customPlaylistUrl, MusicSource.WORKOUT, tap = true, forceSwitch = false)
+            } else {
+                MusicStarter.startWorkout(forja, m.effective, targetMinutes(), tap = true, ready = m.lists[m.effective])
+            }
+        }
     }
 
     private fun toast(msg: String) {

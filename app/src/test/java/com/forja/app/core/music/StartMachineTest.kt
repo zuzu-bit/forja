@@ -102,6 +102,26 @@ class StartMachineTest {
         assertEquals(listOf("S_PLAY:ok"), p.results())
     }
 
+    @Test fun coldSpotifyBufferingThenBriefPausedBeforePlayingIsNotRefused() {
+        val p = machine(snap(sessions = emptyList(), keyTarget = SPOTIFY))
+        p.onSend = { step ->
+            if (step.rung == Rung.K_PLAY) {
+                p.add(session("sp", SPOTIFY, state = PState.BUFFERING, title = "Unde"))
+            }
+            SendResult.Sent()
+        }
+        p.machine.start(Want.Workout(null), MusicSource.WORKOUT, tap = true)
+        p.advance(900)
+        // La rece pe S23 (Spotify 9.2.10), sesiunea trece scurt prin PAUSED la ~1,2 s înainte de PLAYING.
+        p.setState("sp", PState.PAUSED)
+        p.advance(350)
+        assertTrue("tranziția BUFFERING -> PAUSED la rece nu trebuie marcată fals refuzat", p.results().isEmpty())
+        p.setState("sp", PState.PLAYING)
+        p.advance(3_000)
+        assertTrue(p.last is StartState.Playing)
+        assertEquals(listOf("K_PLAY:ok"), p.results())
+    }
+
     @Test fun alreadyPlayingMusicSendsNothing() {
         val p = machine(snap(sessions = listOf(session("sp", SPOTIFY, state = PState.PLAYING))))
         p.machine.start(Want.MyMusic, MusicSource.INVENTORY, tap = true)

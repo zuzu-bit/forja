@@ -12,7 +12,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,12 +49,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -66,11 +73,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.forja.app.core.designsystem.Accent
 import com.forja.app.core.designsystem.Accent2
+import com.forja.app.core.designsystem.BodySmall
 import com.forja.app.core.designsystem.BodyStrong
+import com.forja.app.core.designsystem.BodyTiny
 import com.forja.app.core.designsystem.EmberWarm
 import com.forja.app.core.designsystem.LocalReducedMotion
 import com.forja.app.core.designsystem.OnAccent
 import com.forja.app.core.designsystem.OverVideoFill
+import com.forja.app.core.designsystem.Positive
 import com.forja.app.core.designsystem.SheetShape
 import com.forja.app.core.designsystem.StrokeCardStrong
 import com.forja.app.core.designsystem.Surface0
@@ -99,6 +109,8 @@ import com.forja.app.core.music.Tier
 import com.forja.app.core.music.TierCounts
 import com.forja.app.core.music.Track
 import com.forja.app.core.music.MusicKind
+import com.forja.app.core.music.CustomPlaylistParser
+import com.forja.app.core.music.WorkoutVibe
 
 /*
  * Muzica la Antrenament (workout-music.md §1.3): rândul „Muzică” din hub (comutator + eticheta listei), foaia
@@ -128,7 +140,9 @@ data class WorkoutMusicState(
      * Pornirea ar sări o clipă în player (nicio sesiune Spotify, tasta media la alt player): ↗ lângă etichetă,
      * spus „Spotify se deschide o clipă”. Fără propoziție pe ecran.
      */
-    val hop: Boolean = false
+    val hop: Boolean = false,
+    val vibe: WorkoutVibe = WorkoutVibe.NONE,
+    val customPlaylistUrl: String = ""
 ) {
     val list: FPlaylist? get() = lists[mix]
 
@@ -143,6 +157,8 @@ data class WorkoutMusicState(
     /** Eticheta mono de sub „Muzică” (≤ 3 cuvinte). */
     val label: String get() = when {
         !on -> "OPRITĂ"
+        vibe == WorkoutVibe.CUSTOM && CustomPlaylistParser.parse(customPlaylistUrl) != null -> "PLAYLIST PROPRIU"
+        vibe != WorkoutVibe.NONE && vibe != WorkoutVibe.CUSTOM -> "VIBE · ${vibe.shortLabel}"
         effective == Mix.LIKED -> "APRECIATE"
         effective == Mix.NEW -> "NOI · ${list?.items?.size ?: 0}"
         effective == Mix.OLD -> "VECHI · ${list?.items?.size ?: 0}"
@@ -237,7 +253,8 @@ fun WorkoutMusicRow(
     disc: DiscUi,
     onToggle: (Boolean) -> Unit,
     onOpenSheet: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDiscTap: (() -> Unit)? = null
 ) {
     ForjaCard(modifier.coachTarget("antrenament.muzica"), padding = 0.dp) {
         Row(
@@ -247,6 +264,22 @@ fun WorkoutMusicRow(
                 .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (onDiscTap != null) {
+                Box(
+                    Modifier
+                        .padding(start = 10.dp, top = 8.dp, bottom = 8.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .pressable(onDiscTap, scaleDown = 0.94f)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = discDescription(disc)
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    MusicDisc(disc, size = 40.dp, dim = !state.on && disc.phase != DiscPhase.PLAYING)
+                }
+            }
             Row(
                 Modifier
                     .weight(1f)
@@ -257,18 +290,32 @@ fun WorkoutMusicRow(
                         contentDescription = "Muzica sesiunii: ${state.label.lowercase()}" +
                             if (state.on && state.hop) ". ${state.hopLabel}" else ""
                     }
-                    .padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(
+                        start = if (onDiscTap != null) 8.dp else 12.dp,
+                        end = 8.dp,
+                        top = 12.dp,
+                        bottom = 12.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MusicDisc(disc, size = 40.dp, dim = !state.on)
-                Spacer(Modifier.width(12.dp))
+                if (onDiscTap == null) {
+                    MusicDisc(disc, size = 40.dp, dim = !state.on)
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(Modifier.weight(1f)) {
+                    val subtitleTrack = disc.title?.takeIf { disc.phase == DiscPhase.PLAYING && it.isNotBlank() }
                     Text("Muzică", style = BodyStrong.copy(fontSize = 15.sp))
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(state.label, style = monoLabel(9, 0.12f).copy(color = if (state.on) Accent2 else TextDim), maxLines = 1)
+                        Text(
+                            if (subtitleTrack != null) "${state.label} · ${subtitleTrack.uppercase()}" else state.label,
+                            style = monoLabel(9, 0.12f).copy(color = if (state.on || subtitleTrack != null) Accent2 else TextDim),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                         // Pornirea va sări o clipă în Spotify: un ↗ amber, fără propoziție (o spune cititorul de ecran).
-                        if (state.on && state.hop) {
+                        if (state.on && state.hop && subtitleTrack == null) {
                             Spacer(Modifier.width(5.dp))
                             Icon(MusicIcons.Open, null, tint = Amber, modifier = Modifier.size(10.dp))
                         }
@@ -300,7 +347,10 @@ fun WorkoutMusicRow(
 data class MusicSheetActions(
     val onMix: (Mix) -> Unit = {},
     val onStopAtEnd: (Boolean) -> Unit = {},
-    val onDone: () -> Unit = {}
+    val onDone: () -> Unit = {},
+    val onVibe: (WorkoutVibe) -> Unit = {},
+    val onCustomUrl: (String) -> Unit = {},
+    val onPlayNow: (() -> Unit)? = null
 )
 
 internal const val SHEET_INFO =
@@ -325,7 +375,13 @@ fun WorkoutMusicSheet(state: WorkoutMusicState, actions: MusicSheetActions, onDi
 /** Conținutul foii (separat, ca să se poată fotografia fără ModalBottomSheet). */
 @Composable
 fun WorkoutMusicSheetContent(state: WorkoutMusicState, actions: MusicSheetActions, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+    val clipboard = LocalClipboardManager.current
+    Column(
+        modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SectionLabel("Muzica sesiunii", color = Accent2)
@@ -335,10 +391,117 @@ fun WorkoutMusicSheetContent(state: WorkoutMusicState, actions: MusicSheetAction
             InfoDot(SHEET_INFO, title = "Muzica sesiunii")
         }
         Spacer(Modifier.height(16.dp))
-        MixSegments(state, actions.onMix)
-        Spacer(Modifier.height(16.dp))
-        Preview(state)
+        MixSegments(state, onMix = {
+            if (state.vibe != WorkoutVibe.NONE) actions.onVibe(WorkoutVibe.NONE)
+            actions.onMix(it)
+        })
         Spacer(Modifier.height(14.dp))
+        if (state.vibe == WorkoutVibe.NONE) {
+            Preview(state)
+            Spacer(Modifier.height(14.dp))
+        }
+
+        SectionLabel("Vibe instant & Playlist propriu")
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (v in WorkoutVibe.presets) {
+                val selected = state.vibe == v
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (selected) Accent.copy(alpha = 0.45f) else Surface2)
+                        .border(1.dp, if (selected) Accent2 else StrokeCardStrong, RoundedCornerShape(7.dp))
+                        .pressable({ actions.onVibe(v) })
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        v.label,
+                        style = BodyStrong.copy(fontSize = 13.sp, color = if (selected) OnAccent else TextSecondary),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        if (state.vibe != WorkoutVibe.NONE) {
+            Spacer(Modifier.height(10.dp))
+            if (state.vibe == WorkoutVibe.CUSTOM) {
+                val parsed = remember(state.customPlaylistUrl) { CustomPlaylistParser.parse(state.customPlaylistUrl) }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Surface2)
+                        .border(1.dp, if (parsed != null) Positive.copy(alpha = 0.6f) else StrokeCardStrong, RoundedCornerShape(7.dp))
+                        .padding(12.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (parsed != null) "Link ${parsed.displayKind} pregătit" else "Link Spotify sau YouTube",
+                            style = monoLabel(9, 0.10f).copy(color = if (parsed != null) Positive else TextSecondary)
+                        )
+                        Text(
+                            "LIPEȘTE",
+                            style = monoLabel(9, 0.12f).copy(color = Accent2),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .pressable({
+                                    val clipText = clipboard.getText()?.text?.trim().orEmpty()
+                                    if (clipText.isNotEmpty()) actions.onCustomUrl(clipText)
+                                })
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Surface0)
+                            .border(1.dp, StrokeCardStrong, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        if (state.customPlaylistUrl.isBlank()) {
+                            Text(
+                                "https://open.spotify.com/playlist/… sau youtube.com/…",
+                                style = BodySmall.copy(color = TextDim, fontSize = 12.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = state.customPlaylistUrl,
+                            onValueChange = actions.onCustomUrl,
+                            singleLine = true,
+                            textStyle = BodySmall.copy(color = TextPrimary, fontSize = 12.sp),
+                            cursorBrush = SolidColor(Accent2),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Surface2)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${state.vibe.label} · ${state.vibe.subtitle}",
+                        style = BodyTiny.copy(color = TextSecondary),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
         Row(
             Modifier
                 .fillMaxWidth()
@@ -358,7 +521,28 @@ fun WorkoutMusicSheetContent(state: WorkoutMusicState, actions: MusicSheetAction
             ForjaSwitch(checked = state.stopAtEnd, onCheckedChange = actions.onStopAtEnd)
         }
         Spacer(Modifier.height(18.dp))
-        PrimaryButton("Gata", onClick = actions.onDone, modifier = Modifier.fillMaxWidth())
+        if (actions.onPlayNow != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Surface2)
+                        .border(1.dp, Accent2.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                        .pressable({
+                            actions.onPlayNow.invoke()
+                            actions.onDone()
+                        })
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Pornește acum", style = BodyStrong.copy(fontSize = 14.sp, color = OnAccent))
+                }
+                PrimaryButton("Gata", onClick = actions.onDone, modifier = Modifier.weight(1f))
+            }
+        } else {
+            PrimaryButton("Gata", onClick = actions.onDone, modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -706,12 +890,119 @@ fun RestMusicStrip(
 }
 
 @Composable
-private fun StripButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+private fun StripButton(icon: ImageVector, description: String, onClick: () -> Unit, size: Dp = 48.dp) {
     Box(
-        Modifier.size(48.dp).clip(CircleShape).pressable(onClick).semantics { role = Role.Button; contentDescription = description },
+        Modifier.size(size).clip(CircleShape).pressable(onClick).semantics { role = Role.Button; contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = TextPrimary, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = TextPrimary, modifier = Modifier.size(if (size < 42.dp) 18.dp else 20.dp))
+    }
+}
+
+/**
+ * Bara compactă de muzică vizibilă direct în timpul seriilor (și la alergare): copertă rotativă, Titlu · Artist,
+ * butoane clare ⏮ ⏯ ⏭ și buton Power Song (⚡) pentru energie instant pe seria grea / ultimul km.
+ */
+@Composable
+fun LiveSetMusicStrip(
+    ui: DiscUi,
+    onPrevious: () -> Unit,
+    onToggle: () -> Unit,
+    onNext: () -> Unit,
+    onOpen: () -> Unit,
+    onPowerSong: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(shape)
+            .background(Surface1)
+            .border(1.dp, StrokeCardStrong, shape)
+            .padding(start = 8.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MusicDisc(ui, 34.dp)
+        Spacer(Modifier.width(8.dp))
+        val hasTrack = ui.phase == DiscPhase.PLAYING || ui.phase == DiscPhase.PAUSED
+        val line = when (ui.phase) {
+            DiscPhase.PLAYING, DiscPhase.PAUSED -> ui.title?.takeIf { it.isNotBlank() } ?: "Muzica ta"
+            DiscPhase.STARTING -> "Pornește…"
+            DiscPhase.NEEDS_TAP -> ui.action ?: OPEN_PLAYER
+            DiscPhase.FAILED -> ui.action ?: "Pornește muzica"
+            DiscPhase.IDLE -> "Pornește muzica"
+        }
+        val artist = ui.artist?.takeIf { hasTrack && it.isNotBlank() && ui.title?.isNotBlank() == true }
+        Column(
+            Modifier
+                .weight(1f)
+                .pressable(if (ui.phase == DiscPhase.NEEDS_TAP || ui.phase == DiscPhase.FAILED) onOpen else onToggle)
+        ) {
+            Text(
+                line,
+                style = BodyStrong.copy(
+                    fontSize = 13.sp,
+                    color = if (ui.phase == DiscPhase.NEEDS_TAP) Amber else TextPrimary
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (artist != null) {
+                Text(
+                    artist.uppercase(),
+                    style = monoLabel(8, 0.08f).copy(color = TextDim),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        when (ui.phase) {
+            DiscPhase.NEEDS_TAP -> StripButton(MusicIcons.Open, ui.action ?: OPEN_PLAYER, onOpen, size = 40.dp)
+            DiscPhase.FAILED -> {
+                if (ui.action != null) StripButton(MusicIcons.Open, ui.action, onOpen, size = 40.dp)
+                else StripButton(MusicIcons.Play, "Încearcă din nou", onOpen, size = 40.dp)
+            }
+            DiscPhase.STARTING -> Unit
+            else -> {
+                StripButton(MusicIcons.Previous, "Piesa anterioară", onPrevious, size = 38.dp)
+                StripButton(
+                    if (ui.phase == DiscPhase.PLAYING) MusicIcons.Pause else MusicIcons.Play,
+                    if (ui.phase == DiscPhase.PLAYING) "Pauză" else "Pornește",
+                    onToggle,
+                    size = 38.dp
+                )
+                StripButton(MusicIcons.Next, "Piesa următoare", onNext, size = 38.dp)
+            }
+        }
+        if (onPowerSong != null) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Amber.copy(alpha = 0.14f))
+                    .border(1.dp, Amber.copy(alpha = 0.45f), CircleShape)
+                    .pressable(onPowerSong)
+                    .semantics { role = Role.Button; contentDescription = "Power Song" },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(Modifier.size(14.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val bolt = Path().apply {
+                        moveTo(w * 0.58f, 0f)
+                        lineTo(w * 0.16f, h * 0.54f)
+                        lineTo(w * 0.48f, h * 0.54f)
+                        lineTo(w * 0.38f, h)
+                        lineTo(w * 0.84f, h * 0.44f)
+                        lineTo(w * 0.52f, h * 0.44f)
+                        close()
+                    }
+                    drawPath(bolt, color = Amber)
+                }
+            }
+        }
     }
 }
 

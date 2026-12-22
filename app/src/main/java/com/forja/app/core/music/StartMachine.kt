@@ -421,7 +421,9 @@ class StartMachine(private val port: StartPort) {
                 }
                 else -> {
                     val wasOurs = v.playingId == null || v.playingId == t.id
-                    if (v.firstActiveAt > 0L && wasOurs && now - v.firstActiveAt < REFUSE_MS) return Outcome.Refused
+                    // Doar dacă sesiunea chiar a ajuns în PLAYING și s-a oprit singură sub 3 s e refuz real;
+                    // la rece pe S23, Spotify trece prin BUFFERING → PAUSED ~0,9 s înainte de PLAYING.
+                    if (v.firstPlayingAt > 0L && wasOurs && now - v.firstPlayingAt < REFUSE_MS) return Outcome.Refused
                     if (v.playingId == t.id) v.playingId = null
                 }
             }

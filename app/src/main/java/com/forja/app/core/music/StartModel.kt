@@ -71,8 +71,8 @@ sealed interface Want {
     data class Probe(val rung: Rung, val pkg: String) : Want { override val wire = "probe" }
 }
 
-/** Cine a pornit muzica (împrumutul): Inventarul, Antrenamentul sau proba. */
-enum class MusicSource(val wire: String) { INVENTORY("inv"), WORKOUT("workout"), PROBE("probe") }
+/** Cine a pornit muzica (împrumutul): Inventarul, Antrenamentul, Alergarea (GO) sau proba. */
+enum class MusicSource(val wire: String) { INVENTORY("inv"), WORKOUT("workout"), RUNNING("run"), PROBE("probe") }
 
 /** Starea sesiunii (PlaybackState.STATE_*), strânsă la ce contează pentru verificare. */
 enum class PState {

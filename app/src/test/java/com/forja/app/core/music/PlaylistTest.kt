@@ -92,6 +92,13 @@ class PlaylistTest {
         assertTrue(p.counts.cold)
     }
 
+    @Test fun fiveDistinctSinglePlaySongsUnlockMixOnDayOne() {
+        val rows = (1..6).flatMap { i -> plays("Melodie Ziua 1 #$i", "Artist $i", 0.3) }
+        val p = Playlist.build(rows, HistoryCodec.fold(rows), Mix.MIX, 25, now)
+        assertFalse("5+ melodii ascultate integral deblochează Mix din prima zi", p.liked)
+        assertTrue(p.items.size >= 5)
+    }
+
     @Test fun emptyTierDoesNotPretend() {
         val rows = ArrayList<PlayRow>()
         for (i in 1..8) rows += plays("Nouă $i", "Artist $i", 0.2, 1.2)
