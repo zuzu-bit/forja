@@ -27,6 +27,7 @@ import com.forja.app.ForjaApp
 import com.forja.app.MainActivity
 import com.forja.app.core.data.db.SleepEventEntity
 import com.forja.app.core.data.db.SleepSessionEntity
+import com.forja.app.core.focus.FocusContactShield
 import com.forja.app.core.network.SleepApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +88,12 @@ class SleepTrackService : Service(), SensorEventListener {
     private var lpF = 0.0
     private var recentZcr = 0.04
     private var recentHigh = 0.30
+    /** true cât timp sunetul de adormit era activ la eșantionul anterior — la oprire resetăm pragul camerei. */
+    private var soundWasExcluded = false
+    /** Ultima foșnire / voce ne-ritmică în cameră — ajută alarma circadiană și când telefonul stă pe noptieră. */
+    @Volatile private var lastAcousticStirAt = 0L
+    /** Modul audio ales de utilizator: true = analiză AI în cloud pe bucățile active; false = 100 % doar pe telefon. */
+    @Volatile private var cloudAiAllowed = true
 
     private var sessionId: Long = 0
     private var sessionStartAt: Long = 0
@@ -237,21 +244,35 @@ class SleepTrackService : Service(), SensorEventListener {
         app.auth.currentUid?.let { app.presence.publishState(it, "sleep") }
         sessionStartAt = System.currentTimeMillis()
         scope.launch {
+            cloudAiAllowed = try { app.prefs.sleepCloudAiOn.first() } catch (_: Exception) { true }
+            // Scutul „Nu deranja” peste noapte (cu contactele VIP permise și fără să oprească sunetele de adormit).
+            try {
+                if (app.prefs.sleepDndOn.first() && FocusContactShield.hasDndAccess(this@SleepTrackService)) {
+                    FocusContactShield.syncFromPrefs(this@SleepTrackService, app.prefs)
+                    FocusContactShield.activate(this@SleepTrackService, FocusContactShield.OWNER_SLEEP)
+                }
+            } catch (_: Exception) { }
+
             val existing = app.db.sleepDao().activeSessionOnce()
             sessionId = existing?.id ?: app.db.sleepDao().insert(
-                SleepSessionEntity(startAt = sessionStartAt)
+                SleepSessionEntity(startAt = sessionStartAt, ownerUid = app.auth.currentUid)
             )
             if (existing != null) sessionStartAt = existing.startAt
-            // Site-ul (Somn, Azi): „Stingerea e activă de la …” cât ține veghea.
+            // Site-ul (Somn, Azi): „Stingerea e activă de la …” cât ține veghea + plasa internă de alarmă.
             try {
                 val on = app.prefs.alarmEnabled.first()
                 val alarm = if (on) {
                     val win = app.prefs.alarmWindowMin.first().coerceIn(10, 90)
-                    SleepNightDoc.Alarm(true, alarmDeadline(app.prefs.alarmHour.first(), app.prefs.alarmMinute.first(), sessionStartAt), win)
-                } else null
+                    val dl = alarmDeadline(app.prefs.alarmHour.first(), app.prefs.alarmMinute.first(), sessionStartAt)
+                    SleepAlarmClock.scheduleAt(this@SleepTrackService, dl)
+                    SleepNightDoc.Alarm(true, dl, win)
+                } else {
+                    SleepAlarmClock.cancel(this@SleepTrackService)
+                    null
+                }
                 SleepCloud.started(app.auth.currentUid, sessionId, sessionStartAt, alarm, SleepCloud.bedtime(app))
             } catch (_: Exception) { }
-            // Înregistrarea completă a nopții (AAC, bucăți de 10 s) — pornită după ce știm sesiunea.
+            // Înregistrarea completă a nopții (AAC, bucăți inteligente de 20 min cu VAD local — fără treziri radio la 10 s).
             try {
                 val root = File(filesDir, "sleep_full").apply { mkdirs() }
                 cleanupRecordings(root)
@@ -264,10 +285,8 @@ class SleepTrackService : Service(), SensorEventListener {
                         sampleRate,
                         AacRecorder.sessionDir(filesDir, sessionId),
                         sessionId,
-                        chunkMs = AacRecorder.REALTIME_CHUNK_MS,
-                        onChunkClosed = { chunk, file -> uploadChunkRealtime(sessionId, chunk, file) }
+                        chunkMs = AacRecorder.SMART_CHUNK_MS
                     )
-                    startUploadRetry()
                 }
             } catch (_: Exception) { }
         }
@@ -391,6 +410,21 @@ class SleepTrackService : Service(), SensorEventListener {
      * sus în frecvență, ZCR mai mare, neregulată. Estimare, nu diagnostic.
      */
     private fun processChunk(chunk: ShortArray, n: Int) {
+        val now = System.currentTimeMillis()
+        // Excludere acustică: cât timp cântă sunetul de adormit (Ploaie/Furtună/Foc) pe difuzorul telefonului
+        // + 10 s după fade-out, nu poluăm pragul camerei și nu declanșăm falsuri de sforăit sau vorbit.
+        if (SleepSounds.isAudibleOrCoolingDown(now)) {
+            soundWasExcluded = true
+            peakTimes.clear()
+            burstCount = 0
+            burstStartAt = 0L
+            return
+        }
+        if (soundWasExcluded) {
+            soundWasExcluded = false
+            baseline = 250.0
+        }
+
         var sum = 0.0
         var lowSum = 0.0
         var crossings = 0
@@ -405,15 +439,18 @@ class SleepTrackService : Service(), SensorEventListener {
         val zcr = crossings.toDouble() / n
         val fullE = sum / n
         val highRatio = if (fullE > 1.0) (1.0 - (lowSum / n) / fullE).coerceIn(0.0, 1.0) else 0.0
-        val now = System.currentTimeMillis()
 
         // baseline: urmărește lent zgomotul de fond
         if (rms < baseline * 1.5) baseline = baseline * 0.995 + rms * 0.005
         val threshold = maxOf(baseline * 2.5, 300.0)
 
         if (rms > threshold) {
+            fullRecorder?.markActivity()
             recentZcr = recentZcr * 0.85 + zcr * 0.15
             recentHigh = recentHigh * 0.85 + highRatio * 0.15
+            if (highRatio > 0.28 || zcr > 0.045) {
+                lastAcousticStirAt = now
+            }
             if (peakTimes.isEmpty() || now - peakTimes.last() > 300) {
                 peakTimes.addLast(now)
                 while (peakTimes.size > 8) peakTimes.removeFirst()
@@ -496,14 +533,14 @@ class SleepTrackService : Service(), SensorEventListener {
         }
     }
 
-    /** Vorbit — serverul (Whisper) confirmă vorbirea REALĂ; altfel rămâne „Sunet", nu inventăm. */
+    /** Vorbit — în modul AI serverul confirmă vorbirea REALĂ; în modul „Doar pe telefon” rămâne 100 % local. */
     private fun saveTalk(at: Long, intensity: Int) {
         val app = ForjaApp.from(this)
         val (wavBytes, path) = snapshotClip()
         scope.launch {
             var type = "sound"
             var transcript: String? = null
-            if (app.forjaApi.available && wavBytes != null) {
+            if (cloudAiAllowed && app.forjaApi.available && wavBytes != null) {
                 val verdict = try { app.forjaApi.classifySleepAudio(wavBytes) } catch (_: Exception) { null }
                 if (verdict != null && verdict.speech) {
                     type = "talk"
@@ -521,58 +558,65 @@ class SleepTrackService : Service(), SensorEventListener {
 
     /**
      * Alarma circadiană: „treaz cel târziu la H:M".
-     * În fereastra aleasă (20/30/40 min înainte), te trezește la primul dintre:
-     * · finalul unui ciclu de somn (~90 min, cu ~15 min latență la adormire)
-     * · un moment de somn ușor (mișcare recentă)
-     * · ora-limită — niciodată mai târziu.
+     * În fereastra aleasă (20/30/40 min înainte), te trezește DOAR dacă detectează semne reale de somn ușor
+     * (mișcare recentă, micro-mișcări repetate sau foșnet/voce în cameră) — NICIODATĂ pe o formulă fixă de ceas
+     * când ești nemișcat în somn profund. Altfel te lasă să dormi până la ora-limită.
      */
     private fun startAlarmWatcher(app: ForjaApp) {
         alarmJob?.cancel()
         alarmJob = scope.launch {
             while (isActive && !alarmFired) {
-                delay(20_000)
+                delay(15_000)
                 try {
                     val now = System.currentTimeMillis()
+                    val gentle = try { app.prefs.alarmGentleOn.first() } catch (_: Exception) { true }
                     // Amânare activă: singura regulă e ora la care revine alarma.
                     if (snoozeUntil > 0) {
                         if (now >= snoozeUntil) {
                             snoozeUntil = 0L
                             alarmFired = true
-                            // motivul rămâne al primei sunări (ciclu, mișcare, limită); amânările sunt în `snoozes`
-                            fireAlarm()
+                            SleepAlarmClock.cancel(this@SleepTrackService)
+                            fireAlarm(gentle = gentle, reason = "snooze")
                         }
                         continue
                     }
                     val enabled = app.prefs.alarmEnabled.first()
-                    if (!enabled) continue
+                    if (!enabled) {
+                        if (alarmTarget > 0L) {
+                            alarmTarget = 0L
+                            SleepAlarmClock.cancel(this@SleepTrackService)
+                        }
+                        continue
+                    }
                     val h = app.prefs.alarmHour.first()
                     val m = app.prefs.alarmMinute.first()
                     val windowMs = app.prefs.alarmWindowMin.first().coerceIn(10, 90) * 60_000L
-                    val zone = ZoneId.systemDefault()
-                    var deadline = LocalDate.now().atTime(h, m).atZone(zone).toInstant().toEpochMilli()
-                    if (deadline <= sessionStartAt) {
-                        deadline = LocalDate.now().plusDays(1).atTime(h, m).atZone(zone).toInstant().toEpochMilli()
-                    }
+                    val deadline = alarmDeadline(h, m, sessionStartAt)
                     val windowStart = deadline - windowMs
-                    alarmTarget = deadline
+                    if (alarmTarget != deadline) {
+                        alarmTarget = deadline
+                        SleepAlarmClock.scheduleAt(this@SleepTrackService, deadline)
+                    }
                     alarmWindowMin = (windowMs / 60_000L).toInt()
 
-                    // Granițele ciclurilor: adormire ~15 min + k × 90 min.
-                    var cycleTarget = 0L
-                    var t = sessionStartAt + 15 * 60_000L
-                    while (t <= deadline) {
-                        if (t >= windowStart) cycleTarget = t
-                        t += 90 * 60_000L
-                    }
-
                     val inWindow = now in windowStart until deadline
-                    val recentMovement = synchronized(movementTimes) { movementTimes.any { now - it < 3 * 60_000 } }
-                    val atCycleEnd = cycleTarget in 1..now
-                    if (now >= deadline || (inWindow && (recentMovement || atCycleEnd))) {
+                    val curMin = ((now - sessionStartAt) / 60_000L).toInt()
+                    val recentMicro = synchronized(microPerMinute) {
+                        ((curMin - 2)..curMin).sumOf { microPerMinute[it] ?: 0 } >= 3
+                    }
+                    val recentMovement = synchronized(movementTimes) { movementTimes.any { now - it < 3 * 60_000 } } || recentMicro
+                    val recentAcoustic = (now - lastAcousticStirAt) in 1 until (2 * 60_000L)
+
+                    if (now >= deadline || (inWindow && (recentMovement || recentAcoustic))) {
                         alarmFired = true
                         alarmFiredAt = now
-                        alarmReason = when { now >= deadline -> "deadline"; atCycleEnd -> "cycle"; else -> "movement" }
-                        fireAlarm()
+                        alarmReason = when {
+                            now >= deadline -> "deadline"
+                            recentMovement -> "movement"
+                            else -> "acoustic"
+                        }
+                        SleepAlarmClock.cancel(this@SleepTrackService)
+                        fireAlarm(gentle = gentle, reason = alarmReason)
                     }
                 } catch (_: Exception) { }
             }
@@ -586,6 +630,7 @@ class SleepTrackService : Service(), SensorEventListener {
         alarmFired = false
         snoozes++
         snoozeUntil = System.currentTimeMillis() + SNOOZE_MS
+        SleepAlarmClock.scheduleAt(this, snoozeUntil)
         startAlarmWatcher(app)
     }
 
@@ -595,8 +640,10 @@ class SleepTrackService : Service(), SensorEventListener {
      * sună chiar serviciul. Dacă AlarmActivity nu apare în câteva secunde, tot serviciul sună.
      */
     @SuppressLint("MissingPermission")
-    private fun fireAlarm() {
+    private fun fireAlarm(gentle: Boolean = true, reason: String = "movement") {
         val i = Intent(this, AlarmActivity::class.java).apply {
+            putExtra(AlarmActivity.EXTRA_REASON, reason)
+            putExtra(AlarmActivity.EXTRA_GENTLE, gentle)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val nmc = NotificationManagerCompat.from(this)
@@ -605,11 +652,12 @@ class SleepTrackService : Service(), SensorEventListener {
             try { (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).canUseFullScreenIntent() } catch (_: Exception) { false }
         } else true
         try {
-            val pi = PendingIntent.getActivity(this, 7, i, PendingIntent.FLAG_IMMUTABLE)
+            val pi = PendingIntent.getActivity(this, 7, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val subtitle = if (reason == "deadline") "Am ajuns la ora-limită aleasă." else "E fereastra ta de trezire ușoară."
             val notif = NotificationCompat.Builder(this, "alarm")
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle("Bună dimineața")
-                .setContentText("E fereastra ta de trezire.")
+                .setContentText(subtitle)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setContentIntent(pi)
@@ -620,11 +668,11 @@ class SleepTrackService : Service(), SensorEventListener {
             if (notificationsOn) nmc.notify(ALARM_NOTIF_ID, notif)
         } catch (_: Exception) { }
         try { startActivity(i) } catch (_: Exception) { }
-        if (!notificationsOn || !fullScreenOk) AlarmRinger.start(this)
+        if (!notificationsOn || !fullScreenOk) AlarmRinger.start(this, gentle = gentle)
         scope.launch {
             delay(4_000)
             // Doar cât veghea e vie și alarma încă e „în așteptare”: după „M-am trezit” nu mai sunăm.
-            if (running && alarmFired && !AlarmActivity.visible) AlarmRinger.start(this@SleepTrackService)
+            if (running && alarmFired && !AlarmActivity.visible) AlarmRinger.start(this@SleepTrackService, gentle = gentle)
         }
     }
 
@@ -683,8 +731,10 @@ class SleepTrackService : Service(), SensorEventListener {
         finishing = true
         alarmFired = false
         snoozeUntil = 0L
+        SleepAlarmClock.cancel(this)
         AlarmRinger.stop()
         cancelAlarmNotification()
+        try { FocusContactShield.deactivate(this, FocusContactShield.OWNER_SLEEP) } catch (_: Exception) { }
         alarmJob?.cancel()
         uploadRetryJob?.cancel()
         val sounds = soundUses()
@@ -714,21 +764,31 @@ class SleepTrackService : Service(), SensorEventListener {
             dao.activeSessionOnce()?.let { s ->
                 val end = System.currentTimeMillis()
                 val totalMin = ((end - s.startAt) / 60000).toInt().coerceAtLeast(1)
-                // Stadii estimate din mișcare (Cole-Kripke simplificat) — vezi SleepStaging.
-                val staging = SleepStaging.stage(SleepStaging.epochs(s.startAt, totalMin, moveTimes, micro))
+                val events = dao.eventsForSessionOnce(s.id)
+                val snoreCount = events.count { it.type == "snore" }
+                val talkCount = events.count { it.type == "talk" }
+                val snoreMinLocal = (events.filter { it.type == "snore" }.sumOf { it.durationS } / 60).coerceAtLeast(if (snoreCount > 0) 1 else 0)
+                val acousticMin = events
+                    .filter { it.type in setOf("snore", "talk", "sound") && it.intensity >= 2 }
+                    .map { ((it.at - s.startAt) / 60_000L).toInt() }
+                    .filter { it in 0 until totalMin }
+                    .toSet()
+
+                // Stadii estimate din mișcare (sau mod Noptieră automat când telefonul a stat pe masă fixă).
+                val staging = SleepStaging.stage(
+                    epochs = SleepStaging.epochs(s.startAt, totalMin, moveTimes, micro),
+                    acousticDisturbancesMin = acousticMin
+                )
                 val phases = staging.phases
                 val deep = staging.deepMin
                 val light = staging.lightMin
                 val rem = staging.remMin
                 val score = staging.score
-                // Și fără microfon: dosarul sesiunii (fără chunks.json) ține doar staging.json, ca raportul să explice scorul.
                 try {
                     val dir = AacRecorder.sessionDir(filesDir, s.id).apply { mkdirs() }
                     File(dir, STAGING_FILE).writeText(SleepStaging.toJson(staging))
                 } catch (_: Exception) { }
 
-                // Înregistrarea completă: bucățile rămân local 24 h; urcarea pe server o face SleepUpload
-                // (Wi-Fi, baterie ≥ 15 %), care prelungește la 7 zile când bucățile au ajuns pe server.
                 var recordedUntil = 0L
                 val manifest = AacRecorder.manifestFor(filesDir, s.id, s.startAt)
                 val hasAudio = manifest != null && manifest.chunks.any { c ->
@@ -736,17 +796,21 @@ class SleepTrackService : Service(), SensorEventListener {
                 }
                 if (hasAudio) recordedUntil = end + 24 * 3600_000L
 
-                val events = dao.eventsForSessionOnce(s.id)
-                val snoreCount = events.count { it.type == "snore" }
-                val talkCount = events.count { it.type == "talk" }
-                val snoreMinLocal = (events.filter { it.type == "snore" }.sumOf { it.durationS } / 60).coerceAtLeast(if (snoreCount > 0) 1 else 0)
-
-                // Rezumatul de dimineață — două propoziții din cifre reale.
-                val summary = if (app.forjaApi.available) {
+                val allowCloud = try { app.prefs.sleepCloudAiOn.first() } catch (_: Exception) { cloudAiAllowed }
+                val localFallback = SleepStaging.localSummary(
+                    totalMin = totalMin,
+                    score = score,
+                    awakenings = staging.awakenings,
+                    snoreCount = snoreCount,
+                    talkCount = talkCount,
+                    measurement = staging.measurement
+                )
+                val summary = if (allowCloud && app.forjaApi.available) {
                     try {
-                        app.forjaApi.sleepSummary(totalMin, score, deep, rem, moves, snoreCount, talkCount) ?: ""
-                    } catch (_: Exception) { "" }
-                } else ""
+                        app.forjaApi.sleepSummary(totalMin, score, deep, rem, moves, snoreCount, talkCount)
+                            ?.takeIf { it.isNotBlank() } ?: localFallback
+                    } catch (_: Exception) { localFallback }
+                } else localFallback
 
                 val updated = s.copy(
                     endAt = end, movements = moves, score = score,
@@ -754,13 +818,9 @@ class SleepTrackService : Service(), SensorEventListener {
                     summary = summary, recordedUntil = recordedUntil
                 )
                 dao.update(updated)
-                // Urcarea pornește abia după ce rândul sesiunii e închis (endAt, recordedUntil): lucrarea o caută printre
-                // sesiunile încheiate și îi prelungește recordedUntil la 7 zile când bucățile ajung pe server.
-                if (hasAudio && app.forjaApi.available) {
+                if (hasAudio && allowCloud && app.forjaApi.available) {
                     try { SleepUpload.schedule(this@SleepTrackService, s.id) } catch (_: Exception) { }
                 }
-                // Raportul urcă în baza companiei — cifrele + rezumatul, nu audio-ul brut.
-                // Minutele de sforăit/acoperirea se completează după analiza serverului (SleepUpload).
                 try {
                     SleepCloud.sleep(
                         app.auth.currentUid, updated,
@@ -769,6 +829,7 @@ class SleepTrackService : Service(), SensorEventListener {
                         soundCount = events.count { it.type == "sound" },
                         snoreMin = snoreMinLocal,
                         coverageMin = 0,
+                        measurement = staging.measurement,
                         extras = mapOf(
                             "state" to "done",
                             "alarm" to SleepNightDoc.alarmMap(alarmOut),
@@ -833,6 +894,7 @@ class SleepTrackService : Service(), SensorEventListener {
     override fun onDestroy() {
         running = false
         finishing = false
+        try { FocusContactShield.deactivate(this, FocusContactShield.OWNER_SLEEP) } catch (_: Exception) { }
         try { wakeLock?.release() } catch (_: Exception) { }
         sensorManager?.unregisterListener(this)
         audioJob?.cancel()
@@ -878,7 +940,11 @@ class SleepTrackService : Service(), SensorEventListener {
         private fun send(context: Context, action: String) {
             val i = Intent(context, SleepTrackService::class.java).setAction(action)
             if (!running) {
-                if (action == ACTION_STOP && !finishing) closeStaleSession(context)
+                if (action == ACTION_STOP) {
+                    SleepAlarmClock.cancel(context)
+                    try { FocusContactShield.deactivate(context, FocusContactShield.OWNER_SLEEP) } catch (_: Exception) { }
+                    if (!finishing) closeStaleSession(context)
+                }
                 AlarmRinger.stop()
                 try { NotificationManagerCompat.from(context).cancel(ALARM_NOTIF_ID) } catch (_: Exception) { }
                 return
@@ -896,6 +962,8 @@ class SleepTrackService : Service(), SensorEventListener {
          * deja închise (manifestul se scrie după fiecare) sunt bune: urcă și ele, ca la orice noapte.
          */
         fun closeStaleSession(context: Context) {
+            SleepAlarmClock.cancel(context)
+            try { FocusContactShield.deactivate(context, FocusContactShield.OWNER_SLEEP) } catch (_: Exception) { }
             val app = ForjaApp.from(context)
             app.appScope.launch {
                 try {
@@ -924,7 +992,8 @@ class SleepTrackService : Service(), SensorEventListener {
                             SleepCloud.timeline(app, s.id)
                         } catch (_: Exception) { }
                         // după ce rândul e închis (endAt) — lucrarea caută sesiunea printre cele încheiate
-                        if (chunks.isNotEmpty() && app.forjaApi.available) {
+                        val allowCloud = try { app.prefs.sleepCloudAiOn.first() } catch (_: Exception) { true }
+                        if (chunks.isNotEmpty() && allowCloud && app.forjaApi.available) {
                             try { SleepUpload.schedule(context, s.id) } catch (_: Exception) { }
                         }
                     }

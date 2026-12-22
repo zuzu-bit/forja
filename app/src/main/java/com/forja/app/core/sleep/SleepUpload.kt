@@ -129,11 +129,18 @@ class SleepUploadWorker(
         val sessionId = inputData.getLong("session", 0L)
         if (sessionId <= 0L) return Result.failure()
         val app = ForjaApp.from(applicationContext)
+        val cloudAiOn = try { app.prefs.sleepCloudAiOn.first() } catch (_: Exception) { true }
+        val dir = AacRecorder.sessionDir(applicationContext.filesDir, sessionId)
+        val manifest = AacRecorder.manifestFor(applicationContext.filesDir, sessionId, 0L) ?: return Result.failure()
+        if (!cloudAiOn) {
+            // Modul „Doar pe telefon”: nu urcăm niciun fișier audio în cloud.
+            val pLocal = (SleepUpload.loadProgress(dir) ?: SleepUpload.Progress()).copy(done = true, lastError = "")
+            SleepUpload.saveProgress(dir, pLocal)
+            return Result.success()
+        }
         val api = SleepApi.get(app.forjaApi)
         if (!api.available) return Result.failure()
 
-        val dir = AacRecorder.sessionDir(applicationContext.filesDir, sessionId)
-        val manifest = AacRecorder.manifestFor(applicationContext.filesDir, sessionId, 0L) ?: return Result.failure()
         var p = SleepUpload.loadProgress(dir) ?: SleepUpload.Progress()
         if (p.done) return Result.success()
         if (p.attempts >= SleepUpload.MAX_ATTEMPTS) return Result.failure()
@@ -148,8 +155,22 @@ class SleepUploadWorker(
         // bateria e bună acum: o eroare veche („baterie sub 15 %”, o bucată amânată) nu mai descrie urcarea
         if (p.lastError.isNotEmpty()) { p = p.copy(lastError = ""); SleepUpload.saveProgress(dir, p) }
 
-        // 1. bucățile, în ordine; ce s-a urcat deja se sare
-        val chunksToSend = manifest.chunks.filter { it.dur > 0 || manifest.chunks.size == 1 }
+        // 1. bucățile cu activitate sonoră (VAD local), în ordine; bucățile complet tăcute rămân pe telefon 24 h
+        //    fără să consume baterie, trafic sau cota gratuită Gemini.
+        val allValidChunks = manifest.chunks.filter { it.dur > 0 || manifest.chunks.size == 1 }
+        val chunksToSend = allValidChunks.filter { it.active }
+        if (allValidChunks.isNotEmpty() && chunksToSend.isEmpty()) {
+            val totalMin = ((allValidChunks.sumOf { it.dur } + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+            val quietTimeline = SleepTimeline(
+                status = "done",
+                events = emptyList(),
+                stats = SleepTimeline.Stats(coverageMin = totalMin, totalMin = totalMin),
+                startedAt = manifest.startedAt,
+                provider = "vad-local"
+            )
+            finish(app, dir, sessionId, manifest, quietTimeline, p)
+            return Result.success()
+        }
         for (c in chunksToSend) {
             if (c.index in p.uploaded || c.index in p.rejected) continue
             val f = AacRecorder.chunkFile(applicationContext.filesDir, sessionId, c)
@@ -204,7 +225,7 @@ class SleepUploadWorker(
             delay(SleepUpload.POLL_EVERY_MS)
             var t = api.analysis(sessionId, manifest.startedAt, sent) ?: continue
             if (t.status == "processing" && t.stale) {
-                api.analyze(sessionId, sent, manifest.startedAt, sessionMs)?.let { t = it }
+                api.analyzeBatched(sessionId, sent, manifest.startedAt, sessionMs)?.let { t = it }
             }
             timeline = t
             if (t.partial) last = t

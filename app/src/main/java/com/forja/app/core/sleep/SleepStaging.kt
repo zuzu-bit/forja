@@ -102,10 +102,30 @@ object SleepStaging {
     /** Lungimea ferestrei REM la finalul ciclului `cycleNo` (0-based): 10, 15, 20, 25, 25… */
     fun remWindowMin(cycleNo: Int): Int = minOf(10 + 5 * cycleNo, 25)
 
-    /** Stadializarea completă, doar din epocile de mișcare (pașii din antet). */
-    fun stage(epochs: List<Epoch>): Result {
+    /**
+     * Detectează dacă telefonul a stat pe noptieră (masă fixă) în loc de saltea:
+     * pe o sesiune de ≥ 90 min, un corp pe saltea produce inevitabil micro-mișcări din respirație/întoarceri,
+     * pe când noptiera rămâne aproape complet nemișcată (≤ 1 mișcare și ≤ 3 micro-mișcări).
+     */
+    fun isNightstand(epochs: List<Epoch>): Boolean {
+        if (epochs.size < 90) return false
+        val totalMoves = epochs.sumOf { it.movements }
+        val totalMicro = epochs.sumOf { it.micro }
+        return totalMoves <= 1 && totalMicro <= 3
+    }
+
+    /** Stadializarea completă, cu detecție automată saltea vs noptieră. */
+    fun stage(
+        epochs: List<Epoch>,
+        acousticDisturbancesMin: Set<Int> = emptySet(),
+        forcePlacement: String? = null
+    ): Result {
         val n = epochs.size
         if (n == 0) return Result("", 0, 0, 0, 0, 0, 0, 0, listOf(ScoreLine(0, "fără date")))
+        val useNightstand = forcePlacement == "nightstand" || (forcePlacement == null && isNightstand(epochs))
+        if (useNightstand) {
+            return stageNightstand(n, acousticDisturbancesMin)
+        }
         val d = weightedActivity(epochs)
         val onsetRaw = sleepOnset(d)
         val onset = if (onsetRaw < 0) n else maxOf(onsetRaw, minOf(3, n))
@@ -219,6 +239,151 @@ object SleepStaging {
             lines += ScoreLine(-5, "eficiență sub 85 %")
         }
         return total.coerceIn(15, 98) to lines
+    }
+
+    /**
+     * Mod Noptieră: când telefonul nu e pe saltea, nu inventăm 150 min de somn profund din nemișcarea mesei.
+     * Estimăm conservator ciclurile din durată și tulburările acustice ale camerei, marcând onest `measurement = "nightstand"`.
+     */
+    fun stageNightstand(totalMin: Int, acousticDisturbancesMin: Set<Int> = emptySet()): Result {
+        if (totalMin <= 0) return Result("", 0, 0, 0, 0, 0, 0, 0, listOf(ScoreLine(0, "fără date")), "nightstand")
+        val latency = minOf(15, (totalMin / 5).coerceAtLeast(3))
+        val stages = Array(totalMin) { i -> if (i < latency) "awake" else "light" }
+        for (k in latency until totalMin) {
+            val rel = k - latency
+            val cycle = rel / CYCLE_MIN
+            val pos = rel % CYCLE_MIN
+            val remWin = minOf(10 + 4 * cycle, 22)
+            when {
+                k in acousticDisturbancesMin -> stages[k] = if ((k - 1) in acousticDisturbancesMin || (k + 1) in acousticDisturbancesMin) "awake" else "light"
+                pos >= CYCLE_MIN - remWin -> stages[k] = "rem"
+                cycle < 3 && pos in 22 until (22 + if (cycle == 0) 24 else if (cycle == 1) 20 else 14) -> stages[k] = "deep"
+                else -> stages[k] = "light"
+            }
+        }
+        return summarizeStages(
+            stages = stages,
+            latency = latency,
+            measurement = "nightstand",
+            extraLine = ScoreLine(0, "telefon pe noptieră (durată + acustică)"),
+            maxScore = 88
+        )
+    }
+
+    /**
+     * Mod Auto-Somn pasiv: estimare retrospectivă din fereastra de inactivitate nocturnă a telefonului
+     * (cu eventualele verificări scurte ale ecranului ca treziri reale), fără microfon și fără baterie consumată.
+     */
+    fun stagePassiveAuto(totalMin: Int, wakeRangesMin: List<IntRange> = emptyList()): Result {
+        if (totalMin <= 0) return Result("", 0, 0, 0, 0, 0, 0, 0, listOf(ScoreLine(0, "fără date")), "passive_auto")
+        val latency = minOf(12, (totalMin / 6).coerceAtLeast(3))
+        val stages = Array(totalMin) { i -> if (i < latency) "awake" else "light" }
+        for (k in latency until totalMin) {
+            val rel = k - latency
+            val cycle = rel / CYCLE_MIN
+            val pos = rel % CYCLE_MIN
+            val remWin = minOf(10 + 4 * cycle, 20)
+            stages[k] = when {
+                pos >= CYCLE_MIN - remWin -> "rem"
+                cycle < 3 && pos in 25 until (25 + if (cycle == 0) 22 else 16) -> "deep"
+                else -> "light"
+            }
+        }
+        for (r in wakeRangesMin) {
+            for (m in r.first.coerceAtLeast(latency)..r.last.coerceAtMost(totalMin - 1)) {
+                stages[m] = "awake"
+            }
+        }
+        return summarizeStages(
+            stages = stages,
+            latency = latency,
+            measurement = "passive_auto",
+            extraLine = ScoreLine(0, "detectat automat din liniștea telefonului"),
+            maxScore = 86
+        )
+    }
+
+    private fun summarizeStages(
+        stages: Array<String>,
+        latency: Int,
+        measurement: String,
+        extraLine: ScoreLine,
+        maxScore: Int
+    ): Result {
+        val n = stages.size
+        var awakenings = 0
+        var awakeMin = 0
+        var k = latency
+        while (k < n) {
+            if (stages[k] == "awake") {
+                var j = k
+                while (j < n && stages[j] == "awake") j++
+                if (j < n) {
+                    awakeMin += (j - k)
+                    if (j - k >= 1) awakenings++
+                }
+                k = j
+            } else k++
+        }
+        var deep = 0
+        var light = 0
+        var rem = 0
+        for (s in stages) when (s) {
+            "deep" -> deep++
+            "light" -> light++
+            "rem" -> rem++
+        }
+        val segs = StringBuilder()
+        var segStart = 0
+        for (m in 1..n) {
+            if (m == n || stages[m] != stages[segStart]) {
+                segs.append("$segStart,$m,${stages[segStart]};")
+                segStart = m
+            }
+        }
+        val (rawScore, baseLines) = score(totalMin = n, latencyMin = latency, awakeMin = awakeMin, awakenings = awakenings, deepMin = deep)
+        val finalScore = rawScore.coerceIn(15, maxScore)
+        val lines = baseLines + extraLine
+        return Result(segs.toString(), deep, light, rem, awakeMin, latency, awakenings, finalScore, lines, measurement)
+    }
+
+    /** Rezumat local cald și onest (folosit în modul „Doar pe telefon”, la Auto-Somn pasiv sau fără conexiune). */
+    fun localSummary(
+        totalMin: Int,
+        score: Int,
+        awakenings: Int,
+        snoreCount: Int,
+        talkCount: Int,
+        measurement: String
+    ): String {
+        val h = totalMin / 60
+        val m = totalMin % 60
+        val dur = if (h > 0) "$h h ${"%02d".format(m)} min" else "$m min"
+        return when (measurement) {
+            "passive_auto" -> {
+                val wakeTxt = when (awakenings) {
+                    0 -> "fără deschideri ale ecranului peste noapte"
+                    1 -> "cu o scurtă aprindere a ecranului peste noapte"
+                    else -> "cu $awakenings aprinderi scurte ale ecranului"
+                }
+                "Am estimat automat $dur de somn ($wakeTxt, scor $score/100). Apasă «Mă culc» diseară dacă vrei și ascultarea camerei sau alarma circadiană."
+            }
+            "nightstand" -> {
+                val audioTxt = when {
+                    snoreCount > 0 && talkCount > 0 -> "s-au auzit $snoreCount episoade de sforăit și $talkCount de vorbit"
+                    snoreCount > 0 -> "s-au auzit $snoreCount episoade de sforăit"
+                    talkCount > 0 -> "s-au auzit $talkCount episoade de vorbit"
+                    else -> "camera a fost liniștită"
+                }
+                "Noapte de $dur cu telefonul pe noptieră ($audioTxt, scor $score/100). Dacă pui telefonul pe saltea lângă pernă, pot măsura și mișcările din somn."
+            }
+            else -> {
+                val wakeTxt = if (awakenings == 0) "fără treziri notabile" else "cu $awakenings treziri"
+                val tip = if (totalMin < 420) "Încearcă să te bagi în pat cu 30 de minute mai devreme diseară."
+                else "Păstrează aceeași oră de culcare și diseară pentru un ritm stabil."
+                "Ai dormit aproximativ $dur, $wakeTxt, cu scorul $score/100. $tip"
+            }
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }

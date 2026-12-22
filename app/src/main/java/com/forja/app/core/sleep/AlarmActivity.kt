@@ -54,8 +54,15 @@ class AlarmActivity : ComponentActivity() {
         } catch (_: Exception) { }
 
         // Sunetele de adormit tac; sună alarma (un singur player pentru serviciu + activitate).
+        val reason = intent?.getStringExtra(EXTRA_REASON) ?: "movement"
+        val gentle = intent?.getBooleanExtra(EXTRA_GENTLE, true) ?: true
+        val subtitle = when (reason) {
+            "movement", "acoustic" -> "Te-am prins într-o fază de somn ușor — trezirea e mai blândă."
+            "snooze" -> "Au trecut cele 10 minute de amânare."
+            else -> "Am ajuns la ora-limită aleasă de tine."
+        }
         SleepSounds.stop()
-        AlarmRinger.start(this)
+        AlarmRinger.start(this, gentle = gentle)
 
         setContent {
             ForjaTheme {
@@ -98,7 +105,7 @@ class AlarmActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Te-am prins în somn ușor — de-asta e mai blând.",
+                            subtitle,
                             style = Body.copy(fontSize = 15.sp),
                             textAlign = TextAlign.Center
                         )
@@ -106,6 +113,7 @@ class AlarmActivity : ComponentActivity() {
                         PrimaryButton(
                             text = "M-am trezit",
                             onClick = {
+                                SleepAlarmClock.cancel(this@AlarmActivity)
                                 stopAlarm()
                                 SleepTrackService.stop(this@AlarmActivity)
                                 finish()
@@ -117,7 +125,14 @@ class AlarmActivity : ComponentActivity() {
                             text = "Încă 10 minute",
                             onClick = {
                                 stopAlarm()
-                                SleepTrackService.snooze(this@AlarmActivity)
+                                if (SleepTrackService.running) {
+                                    SleepTrackService.snooze(this@AlarmActivity)
+                                } else {
+                                    SleepAlarmClock.scheduleAt(
+                                        this@AlarmActivity,
+                                        System.currentTimeMillis() + SleepTrackService.SNOOZE_MS
+                                    )
+                                }
                                 finish()
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -149,6 +164,9 @@ class AlarmActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_REASON = "alarm_reason"
+        const val EXTRA_GENTLE = "alarm_gentle"
+
         /** true cât timp ecranul alarmei e la vedere — serviciul verifică asta ca să nu rămână alarma mută. */
         @Volatile
         var visible: Boolean = false

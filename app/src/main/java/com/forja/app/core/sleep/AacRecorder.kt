@@ -38,9 +38,9 @@ class AacRecorder(
     private val chunkMs: Long = DEFAULT_CHUNK_MS,
     private val onChunkClosed: ((Chunk, File) -> Unit)? = null
 ) {
-    /** O bucată de înregistrare: `from`/`dur` în ms față de începutul audio-ului (nu al sesiunii). */
+    /** O bucată de înregistrare: `from`/`dur` în ms față de începutul audio-ului; `active` = a avut sunet peste pragul VAD. */
     @Serializable
-    data class Chunk(val index: Int, val file: String, val from: Long, val dur: Long)
+    data class Chunk(val index: Int, val file: String, val from: Long, val dur: Long, val active: Boolean = true)
 
     /** Manifestul unei sesiuni: când a pornit microfonul (epoch ms) și bucățile scrise. */
     @Serializable
@@ -57,6 +57,9 @@ class AacRecorder(
     /** Bucățile închise — atinse DOAR de pe firul [closer] (o singură coadă, în ordine). */
     private val chunks = ArrayList<Chunk>()
     private var segment: Segment? = null
+    /** true dacă în bucata curentă s-a detectat cel puțin un vârf acustic peste pragul camerei. */
+    @Volatile
+    private var currentSegmentActive = false
     private val startedAt = System.currentTimeMillis()
     /** Un singur fir pentru închiderea bucăților și scrierea manifestului. */
     private val closer = Executors.newSingleThreadExecutor { r -> Thread(r, "forja-aac-close").apply { isDaemon = true } }
@@ -94,16 +97,23 @@ class AacRecorder(
         }
     }
 
+    /** Marchează bucata curentă ca având activitate sonoră reală (apelată din detectorul VAD local). */
+    fun markActivity() {
+        currentSegmentActive = true
+    }
+
     /**
      * Rotația: bucata nouă se deschide imediat (aici, pe firul audio — un encoder nou), iar cea veche
      * se închide pe [closer] (EOS, golire, index MP4) și abia apoi intră în manifest.
      */
     private fun rotate() {
         val old = segment ?: return
+        val wasActive = currentSegmentActive
+        currentSegmentActive = false
         segment = Segment(old.index + 1, totalSamples)
         closer.execute {
             old.close()
-            val c = old.toChunk()
+            val c = old.toChunk(wasActive)
             chunks += c
             writeManifest(closed = false)
             onChunkClosed?.invoke(c, old.file)
@@ -115,13 +125,19 @@ class AacRecorder(
      * Durează până la câteva secunde — de apelat de pe un fir de fundal, nu de pe cel principal.
      */
     fun stop() {
-        val seg = synchronized(this) { val s = segment; segment = null; s }   // de aici, feed() nu mai scrie nimic
+        val (seg, wasActive) = synchronized(this) {
+            val s = segment
+            val act = currentSegmentActive
+            segment = null
+            currentSegmentActive = false
+            s to act
+        }   // de aici, feed() nu mai scrie nimic
         if (seg != null) try { seg.close() } catch (_: Exception) { }
         var lastChunk: Chunk? = null
         try {
             closer.submit {
                 if (seg != null) {
-                    if (seg.samples > 0) lastChunk = seg.toChunk().also { chunks += it }
+                    if (seg.samples > 0) lastChunk = seg.toChunk(wasActive).also { chunks += it }
                     else seg.file.delete()
                 }
                 writeManifest(closed = true)
@@ -253,17 +269,20 @@ class AacRecorder(
             }
         }
 
-        fun toChunk() = Chunk(
+        fun toChunk(active: Boolean = true) = Chunk(
             index = index,
             file = file.name,
             from = startSample * 1000L / sampleRate,
-            dur = samples * 1000L / sampleRate
+            dur = samples * 1000L / sampleRate,
+            active = active
         )
     }
 
     companion object {
         const val DEFAULT_CHUNK_MS = 30L * 60_000L
-        /** Bucăți de 10 s pentru urcarea în timp real. */
+        /** Bucăți inteligente de 20 min (≤ 24 bucăți pe o noapte de 8 h, sub limita de 48 a serverului, fără treziri radio la 10 s). */
+        const val SMART_CHUNK_MS = 20L * 60_000L
+        /** Păstrat doar pentru compatibilitate cu testele vechi. */
         const val REALTIME_CHUNK_MS = 10_000L
         const val MANIFEST = "chunks.json"
         private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }

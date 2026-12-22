@@ -108,7 +108,15 @@ class ForjaApp : Application(), coil.ImageLoaderFactory {
                     this@ForjaApp,
                     com.forja.app.core.focus.FocusContactShield.OWNER_WORKOUT
                 )
+                if (!com.forja.app.core.sleep.SleepTrackService.running) {
+                    com.forja.app.core.focus.FocusContactShield.deactivate(
+                        this@ForjaApp,
+                        com.forja.app.core.focus.FocusContactShield.OWNER_SLEEP
+                    )
+                }
             } catch (_: Exception) { }
+            // Auto-Somn pasiv: dacă utilizatorul a adormit azi-noapte fără să apese „Mă culc”, estimăm somnul la deschiderea de dimineață.
+            try { com.forja.app.core.sleep.AutoSleepDetector.checkAndRecordIfNeeded(this@ForjaApp) } catch (_: Exception) { }
             // Paznicul Focus/Detox repornește dacă era activ (ucis de sistem, update etc.).
             try {
                 val focusOn = prefs.focusActive.first()

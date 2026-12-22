@@ -43,6 +43,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -206,6 +207,10 @@
         <!-- Casca (core/notify): amintirea de culcare (AlarmManager.setWindow) și swipe-ul pe mesaje / pe notificarea permanentă. -->
         <receiver
             android:name=".core.notify.NudgeReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".core.sleep.SleepAlarmReceiver"
             android:exported="false" />
 
         <receiver

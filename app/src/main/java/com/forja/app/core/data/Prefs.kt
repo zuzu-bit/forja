@@ -31,6 +31,11 @@ class Prefs(private val context: Context) {
         val focusIncludeWhatsApp = booleanPreferencesKey("focus_include_whatsapp")
         val workoutDndOn = booleanPreferencesKey("workout_dnd_on")
         val runDndOn = booleanPreferencesKey("run_dnd_on")
+        val sleepDndOn = booleanPreferencesKey("sleep_dnd_on")
+        val sleepCloudAiOn = booleanPreferencesKey("sleep_cloud_ai_on")
+        val sleepAutoDetectOn = booleanPreferencesKey("sleep_auto_detect_on")
+        val sleepAutoLastDay = longPreferencesKey("sleep_auto_last_day")
+        val alarmGentleOn = booleanPreferencesKey("alarm_gentle_on")
         val cachedName = stringPreferencesKey("cached_name")
         val geminiKey = stringPreferencesKey("gemini_key")
         val alarmEnabled = booleanPreferencesKey("alarm_enabled")
@@ -295,6 +300,25 @@ class Prefs(private val context: Context) {
     /** Fereastra alarmei circadiene: cu câte minute înainte de ora-limită are voie să sune. */
     val alarmWindowMin: Flow<Int> = context.dataStore.data.map { it[K.alarmWindowMin] ?: 40 }
     suspend fun setAlarmWindowMin(v: Int) = context.dataStore.edit { it[K.alarmWindowMin] = v }
+
+    /** Trezire blândă: volumul alarmei urcă treptat în 60 s (de la 5 % la 100 %). */
+    val alarmGentleOn: Flow<Boolean> = context.dataStore.data.map { it[K.alarmGentleOn] ?: true }
+    suspend fun setAlarmGentleOn(v: Boolean) = context.dataStore.edit { it[K.alarmGentleOn] = v }
+
+    /** Scut de noapte „Nu deranja” (cu contactele VIP permise) cât ține veghea de somn. */
+    val sleepDndOn: Flow<Boolean> = context.dataStore.data.map { it[K.sleepDndOn] ?: true }
+    suspend fun setSleepDndOn(v: Boolean) = context.dataStore.edit { it[K.sleepDndOn] = v }
+
+    /** Analiza AI în cloud a bucăților cu activitate sonoră (oprit = 100 % local pe telefon, zero upload). */
+    val sleepCloudAiOn: Flow<Boolean> = context.dataStore.data.map { it[K.sleepCloudAiOn] ?: true }
+    suspend fun setSleepCloudAiOn(v: Boolean) = context.dataStore.edit { it[K.sleepCloudAiOn] = v }
+
+    /** Auto-Somn pasiv: estimează automat fereastra de somn din liniștea telefonului când uiți să apeși „Mă culc”. */
+    val sleepAutoDetectOn: Flow<Boolean> = context.dataStore.data.map { it[K.sleepAutoDetectOn] ?: true }
+    suspend fun setSleepAutoDetectOn(v: Boolean) = context.dataStore.edit { it[K.sleepAutoDetectOn] = v }
+
+    val sleepAutoLastDay: Flow<Long> = context.dataStore.data.map { it[K.sleepAutoLastDay] ?: 0L }
+    suspend fun setSleepAutoLastDay(epochDay: Long) = context.dataStore.edit { it[K.sleepAutoLastDay] = epochDay }
 
     /** Detox: totul blocat (în afară de esențiale) până la această oră. 0 = oprit. */
     val detoxUntil: Flow<Long> = context.dataStore.data.map { it[K.detoxUntil] ?: 0L }

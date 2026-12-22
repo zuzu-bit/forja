@@ -32,10 +32,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -43,8 +45,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.forja.app.ForjaApp
 import com.forja.app.core.data.db.SleepEventEntity
 import com.forja.app.core.data.db.SleepSessionEntity
+import com.forja.app.core.focus.FocusContactShield
 import com.forja.app.core.network.SleepApi
+import com.forja.app.core.notify.Bedtime
 import com.forja.app.core.sleep.AacRecorder
+import com.forja.app.core.sleep.AutoSleepDetector
+import com.forja.app.core.sleep.SleepAlarmClock
+import com.forja.app.core.sleep.SleepSounds
 import com.forja.app.core.sleep.SleepStaging
 import com.forja.app.core.sleep.SleepTimeline
 import com.forja.app.core.sleep.SleepUpload
@@ -74,7 +81,7 @@ private val SOMN_STEPS = listOf(
 
 /** „Despre somn”, la punctul „i”: tot ce era scris pe ecran înainte, pentru cine vrea să citească. */
 private const val SOMN_DETAILS =
-    "FORJA nu pune diagnostice. Stadiile somnului sunt o estimare din mișcare, pe ferestre de 1 minut și cicluri de ~90 de minute.\n\n" +
+    "FORJA nu pune diagnostice. Stadiile somnului sunt o estimare din mișcare (când telefonul e pe saltea) sau din durată și liniștea camerei (când stă pe noptieră ori în Auto-Somn pasiv).\n\n" +
         "Veghea de noapte: FORJA trebuie scoasă de la optimizarea bateriei și, pe Android 14+, lăsată să pornească alarma pe tot ecranul. " +
         "Altfel, dimineața rămâne doar o notificare.\n\n" +
         "Dacă somnul e fragmentat în mod constant, vorbește cu un medic — ai istoricul aici."
@@ -96,6 +103,12 @@ fun SleepScreen() {
     val alarmHour by app.prefs.alarmHour.collectAsState(initial = 7)
     val alarmMinute by app.prefs.alarmMinute.collectAsState(initial = 0)
     val alarmWindow by app.prefs.alarmWindowMin.collectAsState(initial = 40)
+    val alarmGentleOn by app.prefs.alarmGentleOn.collectAsState(initial = true)
+    val sleepDndOn by app.prefs.sleepDndOn.collectAsState(initial = true)
+    val sleepCloudAiOn by app.prefs.sleepCloudAiOn.collectAsState(initial = true)
+    val sleepAutoDetectOn by app.prefs.sleepAutoDetectOn.collectAsState(initial = true)
+    val shieldStats by FocusContactShield.stats.collectAsState()
+    var showTimePicker by remember { mutableStateOf(false) }
 
     // Veghea de noapte: FORJA trebuie scoasă de la optimizarea bateriei și, pe Android 14+,
     // lăsată să pornească alarma pe tot ecranul. Re-verificăm la fiecare revenire în ecran.
@@ -117,6 +130,16 @@ fun SleepScreen() {
                 context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true
             } catch (_: Exception) { true }
         } else true
+    }
+    val hasDndAccess = remember(refresh) { FocusContactShield.hasDndAccess(context) }
+    val exactAlarmOk = remember(refresh) { SleepAlarmClock.canScheduleExact(context) }
+
+    // Auto-Somn pasiv: verificăm dimineața dacă azi-noapte utilizatorul a adormit fără „Mă culc”.
+    LaunchedEffect(refresh, sleepAutoDetectOn) {
+        if (sleepAutoDetectOn) {
+            val added = AutoSleepDetector.checkAndRecordIfNeeded(context)
+            if (added) refresh++
+        }
     }
     fun requestVigil() {
         if (!batteryExempt) {
@@ -150,13 +173,9 @@ fun SleepScreen() {
     }
 
     fun startSleepExtras() {
-        // Plasa de siguranță (ca Gemini): alarma de sistem la ora-limită.
-        if (alarmEnabled) {
-            val ok = com.forja.app.core.sleep.SystemAlarm.set(
-                context, alarmHour, alarmMinute,
-                "FORJA · plasă de siguranță — trebuia să fii treaz"
-            )
-            if (ok) toast.show("Alarmă setată și în Ceasul telefonului, la %02d:%02d — plasă de siguranță.".format(alarmHour, alarmMinute))
+        // Plasa de siguranță e acum internă în FORJA (SleepAlarmClock) — nu mai poluăm Ceasul telefonului cu alarme duplicate.
+        scope.launch {
+            try { Bedtime.sync(app) } catch (_: Exception) { }
         }
     }
 
@@ -304,8 +323,11 @@ fun SleepScreen() {
 
             Spacer(Modifier.height(16.dp))
 
+            val playingSound by SleepSounds.current.collectAsState()
+
             // Pornire/oprire sesiune
             if (active != null) {
+                val sleepDndActive = FocusContactShield.OWNER_SLEEP in shieldStats.owners
                 ForjaCard(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     fill = SleepCard, stroke = SleepStroke
@@ -315,9 +337,15 @@ fun SleepScreen() {
                         Text("DE LA ${Fmt.clock(active!!.startAt)}", style = monoLabel(9, 0.12f).copy(color = SleepRem))
                     }
                     Spacer(Modifier.height(4.dp))
+                    val modeText = when {
+                        !hasMic -> "DOAR MIȘCARE"
+                        playingSound != null -> "SUNET ACTIV · MICROFON ÎN PAUZĂ"
+                        sleepCloudAiOn -> "MICROFON (AI) + MIȘCARE"
+                        else -> "MICROFON (100 % LOCAL) + MIȘCARE"
+                    }
                     Text(
-                        if (hasMic) "MICROFON + MIȘCARE" else "DOAR MIȘCARE",
-                        style = monoLabel(8, 0.12f).copy(color = SleepTextDim)
+                        modeText + if (sleepDndActive) " · NU DERANJA ACTIV" else "",
+                        style = monoLabel(8, 0.12f).copy(color = if (sleepDndActive) Accent2 else SleepTextDim)
                     )
                     Spacer(Modifier.height(12.dp))
                     PrimaryButton(
@@ -340,7 +368,7 @@ fun SleepScreen() {
                             startSleepExtras()
                             toast.show(
                                 if (alarmEnabled && !fullScreenOk) "Permite alarma pe tot ecranul din cardul „Veghea de noapte”."
-                                else "Noapte bună. Lasă telefonul lângă tine, cu fața în jos."
+                                else "Noapte bună. Veghea a pornit."
                             )
                         } else {
                             permLauncher.launch(need.toTypedArray())
@@ -382,6 +410,36 @@ fun SleepScreen() {
                 }
             }
 
+            Spacer(Modifier.height(16.dp))
+
+            // Setările de veghe: Scut de noapte Nu deranja, confidențialitate audio (AI vs Local) și Auto-Somn pasiv.
+            SleepVigilSettingsCard(
+                sleepDndOn = sleepDndOn,
+                hasDndAccess = hasDndAccess,
+                onToggleDnd = { want ->
+                    if (want && !FocusContactShield.hasDndAccess(context)) {
+                        FocusContactShield.openDndSettings(context)
+                        toast.show("Permite accesul FORJA la Nu deranja, apoi revino.")
+                    } else {
+                        scope.launch {
+                            app.prefs.setSleepDndOn(want)
+                            if (active != null && FocusContactShield.hasDndAccess(context)) {
+                                if (want) {
+                                    FocusContactShield.syncFromPrefs(context, app.prefs)
+                                    FocusContactShield.activate(context, FocusContactShield.OWNER_SLEEP)
+                                } else {
+                                    FocusContactShield.deactivate(context, FocusContactShield.OWNER_SLEEP)
+                                }
+                            }
+                        }
+                    }
+                },
+                sleepCloudAiOn = sleepCloudAiOn,
+                onSelectCloudAi = { cloud -> scope.launch { app.prefs.setSleepCloudAiOn(cloud) } },
+                sleepAutoDetectOn = sleepAutoDetectOn,
+                onToggleAutoDetect = { on -> scope.launch { app.prefs.setSleepAutoDetectOn(on) } }
+            )
+
             Spacer(Modifier.height(20.dp))
 
             // Sunete de adormit — fișiere reale, carduri mari cu imagini
@@ -401,24 +459,24 @@ fun SleepScreen() {
 
                 // Temporizator — se oprește peste…
                 val selTimer by com.forja.app.core.sleep.SleepSounds.timerMinutes.collectAsState()
-                Row {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(15 to "15 min", 30 to "30 min", 45 to "45 min", 60 to "1 oră", 0 to "∞").forEach { (m, lbl) ->
                         val sel = selTimer == m
                         Box(
-                            Modifier.padding(end = 8.dp).clip(ChipShape)
+                            Modifier.clip(ChipShape)
                                 .then(
                                     if (sel) Modifier.background(AccentGradient)
                                     else Modifier.background(Color(0xFF152233)).border(1.dp, SleepStroke, ChipShape)
                                 )
                                 .pressable({ com.forja.app.core.sleep.SleepSounds.setTimer(m) })
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) { Text(lbl, style = BodyStrong.copy(fontSize = 13.sp, color = if (sel) OnAccent else SleepRem)) }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text(lbl, style = BodyStrong.copy(fontSize = 12.sp, color = if (sel) OnAccent else SleepRem), maxLines = 1) }
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
 
-            val playingSound by com.forja.app.core.sleep.SleepSounds.current.collectAsState()
             val sounds = listOf(
                 Triple("rain", "Ploaie", "snd_rain.jpg"),
                 Triple("storm", "Furtună", "snd_storm.jpg"),
@@ -452,90 +510,63 @@ fun SleepScreen() {
                 Spacer(Modifier.width(8.dp))
                 InfoDot(
                     title = "Alarma circadiană",
-                    text = "Te trezesc la finalul unui ciclu de somn, cu cel mult $alarmWindow min înainte de ora aleasă — " +
-                        "niciodată mai târziu. La culcare setez și alarma din Ceas, ca plasă de siguranță."
+                    text = "Te trezesc cu cel mult $alarmWindow min înainte de ora aleasă doar dacă simt mișcare sau somn ușor — " +
+                        "altfel te las să dormi până la ora-limită. Alarma de siguranță e internă în FORJA și se anulează automat când te-ai trezit."
                 )
             }
             Spacer(Modifier.height(10.dp))
-            ForjaCard(
-                Modifier.padding(horizontal = 20.dp).coachTarget("somn.alarma").fillMaxWidth(),
-                fill = SleepCard, stroke = SleepStroke
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("CEL TÂRZIU", style = monoLabel(8, 0.14f).copy(color = SleepTextDim))
-                        Text(
-                            "%02d:%02d".format(alarmHour, alarmMinute),
-                            style = heroNumeral(34).copy(color = if (alarmEnabled) TextPrimary else SleepTextDim)
+            SleepCircadianAlarmCard(
+                alarmEnabled = alarmEnabled,
+                alarmHour = alarmHour,
+                alarmMinute = alarmMinute,
+                alarmWindow = alarmWindow,
+                alarmGentleOn = alarmGentleOn,
+                showExactAlarmButton = Build.VERSION.SDK_INT >= 31 && alarmEnabled && !exactAlarmOk,
+                onOpenTimePicker = { showTimePicker = true },
+                onToggleEnabled = { on ->
+                    scope.launch {
+                        app.prefs.setAlarmEnabled(on)
+                        try { Bedtime.sync(app) } catch (_: Exception) { }
+                        if (!on && active != null) SleepAlarmClock.cancel(context)
+                        if (on) toast.show(
+                            if (!fullScreenOk) "Permite alarma pe tot ecranul din cardul „Veghea de noapte”."
+                            else "Alarma circadiană e activă până cel târziu la %02d:%02d.".format(alarmHour, alarmMinute)
                         )
                     }
-                    ForjaSwitch(checked = alarmEnabled, onCheckedChange = { on ->
+                },
+                onSelectTime = { h, m ->
+                    scope.launch {
+                        app.prefs.setAlarmTime(h, m)
+                        try { Bedtime.sync(app) } catch (_: Exception) { }
+                    }
+                },
+                onSelectWindow = { w -> scope.launch { app.prefs.setAlarmWindowMin(w) } },
+                onToggleGentle = { on -> scope.launch { app.prefs.setAlarmGentleOn(on) } },
+                onRequestExactAlarm = {
+                    try {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (_: Exception) { }
+                },
+                modifier = Modifier.padding(horizontal = 20.dp).coachTarget("somn.alarma").fillMaxWidth()
+            )
+
+            if (showTimePicker) {
+                SleepTimePickerDialog(
+                    initialHour = alarmHour,
+                    initialMinute = alarmMinute,
+                    onDismiss = { showTimePicker = false },
+                    onConfirm = { h, m ->
+                        showTimePicker = false
                         scope.launch {
-                            app.prefs.setAlarmEnabled(on)
-                            if (on) toast.show(
-                                if (!fullScreenOk) "Permite alarma pe tot ecranul din cardul „Veghea de noapte”, altfel dimineața rămâne doar o notificare."
-                                else "La culcare setez și alarma din Ceas la %02d:%02d — plasă de siguranță.".format(alarmHour, alarmMinute)
-                            )
-                        }
-                    })
-                }
-                Spacer(Modifier.height(10.dp))
-                Row {
-                    listOf(6 to 30, 7 to 0, 7 to 30, 8 to 0).forEach { (h, m) ->
-                        val sel = h == alarmHour && m == alarmMinute
-                        Box(
-                            Modifier
-                                .padding(end = 8.dp)
-                                .clip(ChipShape)
-                                .background(if (sel) TabPillActive else Color(0x1A7896BE))
-                                .pressable({ scope.launch { app.prefs.setAlarmTime(h, m) } })
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                "%02d:%02d".format(h, m),
-                                style = BodyStrong.copy(fontSize = 13.sp, color = if (sel) Accent2 else SleepTextDim)
-                            )
+                            app.prefs.setAlarmTime(h, m)
+                            if (!alarmEnabled) app.prefs.setAlarmEnabled(true)
+                            try { Bedtime.sync(app) } catch (_: Exception) { }
                         }
                     }
-                    Box(
-                        Modifier
-                            .padding(end = 8.dp)
-                            .clip(ChipShape)
-                            .background(Color(0x1A7896BE))
-                            .pressable({
-                                scope.launch {
-                                    var m = alarmMinute + 15
-                                    var h = alarmHour
-                                    if (m >= 60) { m -= 60; h = (h + 1) % 24 }
-                                    app.prefs.setAlarmTime(h, m)
-                                }
-                            })
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text("+15 min", style = BodyStrong.copy(fontSize = 13.sp, color = SleepTextDim))
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text("FEREASTRA DE TREZIRE", style = monoLabel(8, 0.14f).copy(color = SleepTextDim))
-                Spacer(Modifier.height(6.dp))
-                Row {
-                    listOf(20, 30, 40).forEach { w ->
-                        val sel = w == alarmWindow
-                        Box(
-                            Modifier
-                                .padding(end = 8.dp)
-                                .clip(ChipShape)
-                                .background(if (sel) TabPillActive else Color(0x1A7896BE))
-                                .pressable({ scope.launch { app.prefs.setAlarmWindowMin(w) } })
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                "$w min",
-                                style = BodyStrong.copy(fontSize = 13.sp, color = if (sel) Accent2 else SleepTextDim)
-                            )
-                        }
-                    }
-                }
+                )
             }
 
             Spacer(Modifier.height(20.dp))
@@ -553,16 +584,35 @@ fun SleepScreen() {
                 Spacer(Modifier.height(20.dp))
             }
 
-            // Noaptea, analizată — cronologia, cu fragmente de 8 s în jurul fiecărui moment. Tot pe telefon.
+            // Noaptea, analizată — cronologia cu fragmente de 8 s în jurul fiecărui moment.
             last?.let { s ->
-                NightListenedSection(session = s, app = app, report = report, player = nightPlayer, onChanged = { refresh++ })
+                NightListenedSection(
+                    session = s,
+                    app = app,
+                    report = report,
+                    player = nightPlayer,
+                    sleepCloudAiOn = sleepCloudAiOn,
+                    onChanged = { refresh++ }
+                )
                 Spacer(Modifier.height(20.dp))
+                val timelineQuotes = report.timeline?.quotes(8).orEmpty()
+                if (timelineQuotes.isNotEmpty()) {
+                    Box(Modifier.padding(horizontal = 20.dp)) {
+                        SleepTalkSummary(
+                            phrases = timelineQuotes,
+                            snoreCount = report.timeline?.stats?.snoreEpisodes ?: 0,
+                            app = app,
+                            sessionId = s.id
+                        )
+                    }
+                    Spacer(Modifier.height(20.dp))
+                }
             }
 
-            // Înregistrarea completă a nopții — pe telefon 24 h, nu se trimite nicăieri.
+            // Înregistrarea completă a nopții — pe telefon 24 h (+ 7 zile în cloud doar dacă modul AI e pornit).
             last?.let { s ->
                 if (s.recordedUntil > System.currentTimeMillis() && nightChunks.isNotEmpty()) {
-                    NightRecordingCard(session = s, app = app, report = report, player = nightPlayer)
+                    NightRecordingCard(session = s, app = app, report = report, player = nightPlayer, sleepCloudAiOn = sleepCloudAiOn)
                     Spacer(Modifier.height(20.dp))
                 }
             }
@@ -603,9 +653,14 @@ fun SleepScreen() {
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    val measurementLabel = when (report.staging?.measurement) {
+                        "passive_auto" -> "DETECTAT AUTOMAT · INACTIVITATE TELEFON"
+                        "nightstand" -> "TELEFON PE NOPTIERĂ · DURATĂ + ACUSTICĂ"
+                        else -> "ESTIMARE DIN MIȘCARE · ${s.movements} MIȘCĂRI"
+                    }
                     Text(
-                        "ESTIMARE DIN MIȘCARE · ${s.movements} MIȘCĂRI",
-                        style = monoLabel(8, 0.10f).copy(color = SleepTextDim)
+                        measurementLabel,
+                        style = monoLabel(8, 0.10f).copy(color = if (report.staging?.measurement == "passive_auto") Accent2 else SleepTextDim)
                     )
                 }
             }
@@ -742,9 +797,20 @@ private fun NightRow(s: SleepSessionEntity, app: ForjaApp) {
         val fmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale("ro"))
         Instant.ofEpochMilli(s.startAt).atZone(ZoneId.systemDefault()).format(fmt).replace(".", "").uppercase()
     }
+    val isPassive = s.summary.startsWith("Am estimat automat")
+    val isNightstand = s.summary.contains("telefonul pe noptieră")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(dateLabel, style = monoLabel(8, 0.12f).copy(color = SleepTextDim))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(dateLabel, style = monoLabel(8, 0.12f).copy(color = SleepTextDim))
+                if (isPassive || isNightstand) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isPassive) "· AUTO" else "· NOPTIERĂ",
+                        style = monoLabel(8, 0.10f).copy(color = Accent2)
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(Fmt.durationHm(minutes), style = BodyStrong)
@@ -789,13 +855,20 @@ private fun NightRow(s: SleepSessionEntity, app: ForjaApp) {
  * pornește 5 s înainte de eveniment.
  */
 @Composable
-private fun NightRecordingCard(session: SleepSessionEntity, app: ForjaApp, report: NightReport, player: ChunkPlayer) {
+private fun NightRecordingCard(
+    session: SleepSessionEntity,
+    app: ForjaApp,
+    report: NightReport,
+    player: ChunkPlayer,
+    sleepCloudAiOn: Boolean
+) {
     val context = LocalContext.current
     val events by app.db.sleepDao().eventsForSession(session.id).collectAsState(initial = emptyList())
     val audioStart = report.manifest?.startedAt?.takeIf { it > 0L } ?: session.startAt
     val localLeft = remember(report.manifest) {
         report.manifest?.chunks?.count { c -> AacRecorder.chunkFile(context.filesDir, session.id, c).exists() } ?: 0
     }
+    val uploadedCount = report.progress?.uploaded?.size ?: 0
 
     ForjaCard(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -803,11 +876,15 @@ private fun NightRecordingCard(session: SleepSessionEntity, app: ForjaApp, repor
     ) {
         SectionLabel("Înregistrarea nopții", color = SleepTextDim)
         Spacer(Modifier.height(4.dp))
-        // Tot pe telefon: nu se trimite nicăieri.
         Text(
             listOf(
                 if (report.legacy) "un fișier" else "${player.chunks.size} ${if (player.chunks.size == 1) "bucată" else "bucăți"}",
-                if (localLeft > 0) "telefon 24 h" else "telefon: șters"
+                if (localLeft > 0) "telefon 24 h" else "telefon: șters",
+                when {
+                    uploadedCount > 0 -> "cloud AI: $uploadedCount bucăți (7 zile)"
+                    !sleepCloudAiOn -> "fără upload"
+                    else -> ""
+                }
             ).filter { it.isNotBlank() }.joinToString(" · ").uppercase(),
             style = monoLabel(8, 0.10f).copy(color = SleepTextDim)
         )
@@ -1054,8 +1131,14 @@ private class ChunkPlayer(
  * momentului. Tot pe telefon: nu se trimite nicăieri.
  */
 @Composable
-private fun NightListenedSection(session: SleepSessionEntity, app: ForjaApp, report: NightReport, player: ChunkPlayer, onChanged: () -> Unit) {
-    val toast = LocalToast.current
+private fun NightListenedSection(
+    session: SleepSessionEntity,
+    app: ForjaApp,
+    report: NightReport,
+    player: ChunkPlayer,
+    sleepCloudAiOn: Boolean,
+    onChanged: () -> Unit
+) {
     var showAll by remember(session.id) { mutableStateOf(false) }
     val t = report.timeline
     val audioStart = t?.startedAt?.takeIf { it > 0L } ?: report.manifest?.startedAt?.takeIf { it > 0L } ?: session.startAt
@@ -1067,6 +1150,10 @@ private fun NightListenedSection(session: SleepSessionEntity, app: ForjaApp, rep
         fill = SleepCard, stroke = SleepStroke
     ) {
         when {
+            report.staging?.measurement == "passive_auto" -> Text(
+                "Noapte detectată automat din inactivitatea telefonului (fără microfon pornit).",
+                style = BodySmall.copy(color = SleepTextDim)
+            )
             report.manifest == null -> Text(
                 if (session.recordedUntil > 0L) "Înregistrarea nu mai e pe telefon." else "Fără microfon azi-noapte.",
                 style = BodySmall.copy(color = SleepTextDim)
@@ -1075,6 +1162,17 @@ private fun NightListenedSection(session: SleepSessionEntity, app: ForjaApp, rep
                 "Înregistrare veche: doar redare.",
                 style = BodySmall.copy(color = SleepTextDim)
             )
+            !sleepCloudAiOn && t == null -> {
+                Text(
+                    "Mod 100 % pe telefon activ.",
+                    style = BodyStrong.copy(fontSize = 14.sp)
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Niciun fișier audio nu a fost urcat în cloud. Momentele prinse local apar mai jos în Evenimente.",
+                    style = BodySmall.copy(color = SleepTextDim)
+                )
+            }
             !app.forjaApi.available -> Text(
                 "Analiza nu e disponibilă în această versiune.",
                 style = BodySmall.copy(color = SleepTextDim)
@@ -1082,11 +1180,11 @@ private fun NightListenedSection(session: SleepSessionEntity, app: ForjaApp, rep
             t == null || t.status == "processing" -> {
                 Text(
                     if ((report.progress?.attempts ?: 0) >= SleepUpload.MAX_ATTEMPTS) "Analiza s-a oprit."
-                    else "Se analizează pe telefon.",
+                    else "Se analizează bucățile cu activitate sonoră.",
                     style = BodyStrong.copy(fontSize = 14.sp)
                 )
                 Spacer(Modifier.height(4.dp))
-                Text("Durează câteva minute — se lucrează bucată cu bucată.", style = BodySmall.copy(color = SleepTextDim))
+                Text("Bucățile complet tăcute rămân pe telefon și nu se trimit.", style = BodySmall.copy(color = SleepTextDim))
             }
             t.status == "clips_only" -> Text(
                 "Analiza nu a pornit.",
@@ -1162,7 +1260,8 @@ private fun TimelineBody(t: SleepTimeline, audioStart: Long, player: ChunkPlayer
         }
     }
     Spacer(Modifier.height(8.dp))
-    SourceBadge("pe telefon", tone = SleepTextDim)
+    val badgeText = if (t.provider == "vad-local") "pe telefon · liniște completă" else "analiză AI · bucăți active (șterse în 7 zile)"
+    SourceBadge(badgeText, tone = SleepTextDim)
 }
 
 /** „Încearcă din nou”: re-cere analiza de la zero. */
@@ -1236,7 +1335,14 @@ private fun SoundCard(
             coil.compose.AsyncImage(
                 model = imgUrl, contentDescription = label,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        // snd_forest.jpg are o ramă albă pe margini (89 px stânga/dreapta, 59 px sus, 142 px jos din 1024 px):
+                        // mărirea la 1.30× în interiorul cardului decupat elimină complet dungile albe.
+                        if (imageKey == "snd_forest.jpg") Modifier.graphicsLayer { scaleX = 1.30f; scaleY = 1.30f }
+                        else Modifier
+                    )
             )
         }
         Box(
@@ -1356,8 +1462,20 @@ private fun SleepTalkSummary(phrases: List<String>, snoreCount: Int, app: ForjaA
 @Composable
 private fun SleepEventCard(ev: SleepEventEntity, app: ForjaApp) {
     var expanded by remember { mutableStateOf(false) }
+    var playingClip by remember { mutableStateOf(false) }
+    var clipPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
+    val hasLocalClip = remember(ev.clipPath) { !ev.clipPath.isNullOrBlank() && File(ev.clipPath).exists() }
+
+    DisposableEffect(ev.id) {
+        onDispose {
+            try { clipPlayer?.release() } catch (_: Exception) { }
+            clipPlayer = null
+            playingClip = false
+        }
+    }
+
     val typeName = when (ev.type) {
         "snore" -> "Sforăit"
         "talk" -> "Vorbire"
@@ -1391,21 +1509,449 @@ private fun SleepEventCard(ev: SleepEventEntity, app: ForjaApp) {
                     "${Fmt.clock(ev.at)} · ${ev.durationS} s",
                     style = monoLabel(8, 0.10f).copy(color = SleepTextDim)
                 )
+                if (!ev.transcript.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text("„${ev.transcript}”", style = BodySmall.copy(color = SleepRem))
+                }
             }
             Text(intensityWord, style = BodySmall.copy(color = if (ev.intensity >= 3) Accent2 else SleepTextDim))
         }
         if (expanded) {
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasLocalClip) {
+                    SecondaryButton(
+                        text = if (playingClip) "⏸ Oprește" else "▶ Ascultă (5 s)",
+                        padV = 8.dp,
+                        onClick = {
+                            if (playingClip) {
+                                try { clipPlayer?.stop() } catch (_: Exception) { }
+                                try { clipPlayer?.release() } catch (_: Exception) { }
+                                clipPlayer = null
+                                playingClip = false
+                            } else {
+                                try {
+                                    clipPlayer?.release()
+                                    val mp = MediaPlayer().apply {
+                                        setDataSource(ev.clipPath)
+                                        setOnCompletionListener {
+                                            try { it.release() } catch (_: Exception) { }
+                                            clipPlayer = null
+                                            playingClip = false
+                                        }
+                                        prepare()
+                                        start()
+                                    }
+                                    clipPlayer = mp
+                                    playingClip = true
+                                } catch (_: Exception) {
+                                    playingClip = false
+                                    toast.show("Clipul nu mai poate fi redat.")
+                                }
+                            }
+                        }
+                    )
+                }
                 SecondaryButton("Șterge", padV = 8.dp, textColor = LogoutText, onClick = {
+                    try { clipPlayer?.release() } catch (_: Exception) { }
+                    clipPlayer = null
+                    playingClip = false
                     scope.launch {
                         ev.clipPath?.let { runCatching { File(it).delete() } }
                         app.db.sleepDao().deleteEvent(ev.id)
-                        // Și de pe site: cronologia nopții se rescrie fără momentul șters.
                         com.forja.app.core.sleep.SleepCloud.timeline(app, ev.sessionId)
                         toast.show("Șters. Doar tu decizi ce rămâne.")
                     }
                 })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SleepVigilSettingsCard(
+    sleepDndOn: Boolean,
+    hasDndAccess: Boolean,
+    onToggleDnd: (Boolean) -> Unit,
+    sleepCloudAiOn: Boolean,
+    onSelectCloudAi: (Boolean) -> Unit,
+    sleepAutoDetectOn: Boolean,
+    onToggleAutoDetect: (Boolean) -> Unit
+) {
+    ForjaCard(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        fill = SleepCard,
+        stroke = SleepStroke
+    ) {
+        SectionLabel("Pregătirea nopții", color = SleepTextDim)
+        Spacer(Modifier.height(10.dp))
+
+        // 1. Scut de noapte Nu deranja
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Scut Nu deranja peste noapte", style = BodyStrong.copy(fontSize = 14.sp))
+                Text(
+                    if (hasDndAccess) "Oprește notificările; lasă alarma, sunetele de adormit și contactele VIP"
+                    else "Atinge comutatorul ca să permiți accesul la Nu deranja",
+                    style = BodyTiny.copy(color = if (hasDndAccess) SleepTextDim else SleepRem)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            ForjaSwitch(checked = sleepDndOn && hasDndAccess, onCheckedChange = onToggleDnd)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(SleepStroke))
+        Spacer(Modifier.height(12.dp))
+
+        // 2. Mod ascultare & confidențialitate audio
+        Text("MOD ASCULTARE CAMERĂ", style = monoLabel(8, 0.14f).copy(color = SleepTextDim))
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(true to "Analiză AI", false to "Doar pe telefon").forEach { (isCloud, lbl) ->
+                val sel = sleepCloudAiOn == isCloud
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(ChipShape)
+                        .background(if (sel) TabPillActive else Color(0x1A7896BE))
+                        .border(1.dp, if (sel) Color(0x807896BE) else Color.Transparent, ChipShape)
+                        .pressable({ onSelectCloudAi(isCloud) })
+                        .padding(vertical = 8.dp, horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        lbl,
+                        style = BodyStrong.copy(fontSize = 13.sp, color = if (sel) Accent2 else SleepTextDim),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (sleepCloudAiOn) "Urcă la final doar bucățile cu sunet pentru transcriere și sforăit (șterse în 7 zile). Liniștea nu se trimite."
+            else "100 % local pe telefon timp de 24 h; niciun fișier audio nu pleacă în cloud.",
+            style = BodyTiny.copy(color = SleepTextDim)
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(SleepStroke))
+        Spacer(Modifier.height(12.dp))
+
+        // 3. Auto-Somn pasiv
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Auto-Somn pasiv", style = BodyStrong.copy(fontSize = 14.sp))
+                Text(
+                    "Estimează somnul din liniștea telefonului când adormi fără «Mă culc»",
+                    style = BodyTiny.copy(color = SleepTextDim)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            ForjaSwitch(checked = sleepAutoDetectOn, onCheckedChange = onToggleAutoDetect)
+        }
+    }
+}
+
+@Composable
+internal fun SleepCircadianAlarmCard(
+    alarmEnabled: Boolean,
+    alarmHour: Int,
+    alarmMinute: Int,
+    alarmWindow: Int,
+    alarmGentleOn: Boolean,
+    showExactAlarmButton: Boolean,
+    onOpenTimePicker: () -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectTime: (Int, Int) -> Unit,
+    onSelectWindow: (Int) -> Unit,
+    onToggleGentle: (Boolean) -> Unit,
+    onRequestExactAlarm: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ForjaCard(
+        modifier = modifier,
+        fill = SleepCard,
+        stroke = SleepStroke
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .pressable(onOpenTimePicker)
+            ) {
+                Text("CEL TÂRZIU · ATINGE PENTRU ORĂ", style = monoLabel(8, 0.12f).copy(color = SleepTextDim))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "%02d:%02d".format(alarmHour, alarmMinute),
+                        style = heroNumeral(34).copy(color = if (alarmEnabled) TextPrimary else SleepTextDim)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier
+                            .clip(ChipShape)
+                            .background(Color(0x1A7896BE))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("Schimbă", style = BodyTiny.copy(color = Accent2))
+                    }
+                }
+            }
+            ForjaSwitch(checked = alarmEnabled, onCheckedChange = onToggleEnabled)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(6 to 30, 7 to 0, 7 to 30, 8 to 0).forEach { (h, m) ->
+                val sel = h == alarmHour && m == alarmMinute
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(ChipShape)
+                        .background(if (sel) TabPillActive else Color(0x1A7896BE))
+                        .pressable({ onSelectTime(h, m) })
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "%02d:%02d".format(h, m),
+                        style = BodyStrong.copy(fontSize = 13.sp, color = if (sel) Accent2 else SleepTextDim),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(ChipShape)
+                    .background(Color(0x1A7896BE))
+                    .pressable({
+                        val total = Math.floorMod(alarmHour * 60 + alarmMinute - 15, 24 * 60)
+                        onSelectTime(total / 60, total % 60)
+                    })
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("−15 min", style = BodyStrong.copy(fontSize = 12.sp, color = SleepTextDim), maxLines = 1)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(ChipShape)
+                    .background(Color(0x1A7896BE))
+                    .pressable({
+                        val total = Math.floorMod(alarmHour * 60 + alarmMinute + 15, 24 * 60)
+                        onSelectTime(total / 60, total % 60)
+                    })
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+15 min", style = BodyStrong.copy(fontSize = 12.sp, color = SleepTextDim), maxLines = 1)
+            }
+            Box(
+                Modifier
+                    .weight(1.2f)
+                    .clip(ChipShape)
+                    .background(Color(0x1A7896BE))
+                    .border(1.dp, SleepStroke, ChipShape)
+                    .pressable(onOpenTimePicker)
+                    .padding(vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Oră exactă…", style = BodyStrong.copy(fontSize = 12.sp, color = SleepRem), maxLines = 1)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("FEREASTRA DE TREZIRE UȘOARĂ", style = monoLabel(8, 0.14f).copy(color = SleepTextDim))
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(20, 30, 40).forEach { w ->
+                val sel = w == alarmWindow
+                Box(
+                    Modifier
+                        .clip(ChipShape)
+                        .background(if (sel) TabPillActive else Color(0x1A7896BE))
+                        .pressable({ onSelectWindow(w) })
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "$w min",
+                        style = BodyStrong.copy(fontSize = 13.sp, color = if (sel) Accent2 else SleepTextDim),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(SleepStroke))
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Trezire blândă (60 s)", style = BodyStrong.copy(fontSize = 14.sp))
+                Text(
+                    "Volumul urcă lin de la 5 % la 100 %, vibrație după 20 s",
+                    style = BodyTiny.copy(color = SleepTextDim)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            ForjaSwitch(checked = alarmGentleOn, onCheckedChange = onToggleGentle)
+        }
+        if (showExactAlarmButton) {
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton(
+                text = "Permite ceasul exact de alarmă",
+                padV = 7.dp,
+                onClick = onRequestExactAlarm
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SleepTimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit
+) {
+    var hour by remember { mutableStateOf(initialHour.coerceIn(0, 23)) }
+    var minute by remember { mutableStateOf(initialMinute.coerceIn(0, 59)) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        ForjaCard(
+            Modifier.fillMaxWidth(),
+            fill = Color(0xFF101928),
+            stroke = SleepStroke,
+            padding = 18.dp
+        ) {
+            SectionLabel("Ora-limită de trezire", color = SleepTextDim)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "%02d:%02d".format(hour, minute),
+                style = heroNumeral(42),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // Selector oră
+            Text("ORA", style = monoLabel(8, 0.14f).copy(color = SleepTextDim))
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SecondaryButton("−1 h", padV = 7.dp, modifier = Modifier.weight(1f), onClick = {
+                    hour = Math.floorMod(hour - 1, 24)
+                })
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(ChipShape)
+                        .background(TabPillActive)
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("%02d".format(hour), style = BodyStrong.copy(fontSize = 16.sp, color = Accent2))
+                }
+                SecondaryButton("+1 h", padV = 7.dp, modifier = Modifier.weight(1f), onClick = {
+                    hour = Math.floorMod(hour + 1, 24)
+                })
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(5, 6, 7, 8, 9, 10).forEach { h ->
+                    val sel = hour == h
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(ChipShape)
+                            .background(if (sel) TabPillActive else Color(0x1A7896BE))
+                            .pressable({ hour = h })
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "%02d".format(h),
+                            style = BodyStrong.copy(fontSize = 12.sp, color = if (sel) Accent2 else SleepTextDim),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Selector minut (pas de 5 min + pas fin de 1 min)
+            Text("MINUTUL", style = monoLabel(8, 0.14f).copy(color = SleepTextDim))
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SecondaryButton("−5", padV = 7.dp, modifier = Modifier.weight(1f), onClick = {
+                    minute = Math.floorMod(minute - 5, 60)
+                })
+                SecondaryButton("−1", padV = 7.dp, modifier = Modifier.weight(1f), onClick = {
+                    minute = Math.floorMod(minute - 1, 60)
+                })
+                Box(
+                    Modifier
+                        .weight(1.1f)
+                        .clip(ChipShape)
+                        .background(TabPillActive)
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("%02d".format(minute), style = BodyStrong.copy(fontSize = 16.sp, color = Accent2))
+                }
+                SecondaryButton("+1", padV = 7.dp, modifier = Modifier.weight(1f), onClick = {
+                    minute = Math.floorMod(minute + 1, 60)
+                })
+                SecondaryButton("+5", padV = 7.dp, modifier = Modifier.weight(1f), onClick = {
+                    minute = Math.floorMod(minute + 5, 60)
+                })
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 15, 30, 45).forEach { m ->
+                    val sel = minute == m
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(ChipShape)
+                            .background(if (sel) TabPillActive else Color(0x1A7896BE))
+                            .pressable({ minute = m })
+                            .padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            ":%02d".format(m),
+                            style = BodyStrong.copy(fontSize = 12.sp, color = if (sel) Accent2 else SleepTextDim),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(
+                    text = "Anulează",
+                    modifier = Modifier.weight(1f),
+                    onClick = onDismiss
+                )
+                PrimaryButton(
+                    text = "Salvează",
+                    small = true,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onConfirm(hour, minute) }
+                )
             }
         }
     }

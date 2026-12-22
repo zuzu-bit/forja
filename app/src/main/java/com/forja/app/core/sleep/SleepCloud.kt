@@ -31,7 +31,8 @@ object SleepCloud {
      */
     fun sleep(
         uid: String?, s: SleepSessionEntity, snoreCount: Int, talkCount: Int, soundCount: Int,
-        snoreMin: Int = 0, coverageMin: Int = 0, extras: Map<String, Any?> = emptyMap()
+        snoreMin: Int = 0, coverageMin: Int = 0, measurement: String = "estimated",
+        extras: Map<String, Any?> = emptyMap()
     ) {
         uid ?: return
         try {
@@ -51,7 +52,7 @@ object SleepCloud {
                     "snoreMin" to snoreMin,
                     "talkCount" to talkCount,
                     "coverageMin" to coverageMin,
-                    "measurement" to "estimated"
+                    "measurement" to measurement
                 ) + extras.filterValues { it != null },
                 SetOptions.merge()
             )
@@ -84,7 +85,7 @@ object SleepCloud {
     fun audioOf(app: ForjaApp, sessionId: Long, recordedUntil: Long = 0L): SleepNightDoc.Audio {
         val dir = AacRecorder.sessionDir(app.filesDir, sessionId)
         val m = AacRecorder.manifestFor(app.filesDir, sessionId, 0L)
-        val chunks = m?.chunks?.count { it.dur > 0 || m.chunks.size == 1 } ?: 0
+        val chunks = m?.chunks?.count { (it.dur > 0 || m.chunks.size == 1) && it.active } ?: 0
         val p = SleepUpload.loadProgress(dir)
         val state = SleepNightDoc.audioState(
             chunks = chunks, uploaded = p?.uploaded?.size ?: 0, rejected = p?.rejected?.size ?: 0,

@@ -62,6 +62,7 @@ object FocusContactShield {
     const val OWNER_FOCUS = "focus"
     const val OWNER_WORKOUT = "workout"
     const val OWNER_RUNNING = "running"
+    const val OWNER_SLEEP = "sleep"
 
     internal fun parseOwners(raw: String?, legacyActive: Boolean): Set<String> {
         val parsed = (raw ?: "").split("|").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
@@ -182,7 +183,7 @@ object FocusContactShield {
     }
 
     private fun applyFilterForOwners(nm: NotificationManager, owners: Set<String>) {
-        val needsMedia = OWNER_WORKOUT in owners || OWNER_RUNNING in owners
+        val needsMedia = OWNER_WORKOUT in owners || OWNER_RUNNING in owners || OWNER_SLEEP in owners
         if (needsMedia && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 val mediaPolicy = NotificationManager.Policy(

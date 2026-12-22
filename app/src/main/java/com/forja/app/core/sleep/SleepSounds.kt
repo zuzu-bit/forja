@@ -33,6 +33,22 @@ object SleepSounds {
     private val main = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var stopRunnable: Runnable? = null
+    private var fadeRunnable: Runnable? = null
+
+    /** Momentul ultimei opriri a unui sunet de adormit (pentru excluderea ecoului din microfonul de veghe). */
+    @Volatile
+    var lastStoppedAtMs: Long = 0L
+        private set
+
+    /** true cât timp un sunet de adormit cântă pe difuzor sau în primele [cooldownMs] după oprire. */
+    fun isAudibleOrCoolingDown(
+        nowMs: Long = System.currentTimeMillis(),
+        cooldownMs: Long = 10_000L
+    ): Boolean {
+        if (current.value != null) return true
+        val stopped = lastStoppedAtMs
+        return stopped > 0L && nowMs >= stopped && (nowMs - stopped) <= cooldownMs
+    }
 
     fun toggle(context: Context, type: String, minutes: Int = timerMinutes.value) {
         if (current.value == type) stop() else start(context, type, minutes)
@@ -70,18 +86,40 @@ object SleepSounds {
     private fun scheduleTimer(minutes: Int) {
         stopRunnable?.let { main.removeCallbacks(it) }
         stopRunnable = null
+        fadeRunnable?.let { main.removeCallbacks(it) }
+        fadeRunnable = null
+        player?.volume = 1f
         if (minutes > 0) {
+            val totalMs = minutes * 60_000L
+            val fadeDurMs = minOf(60_000L, totalMs / 3).coerceAtLeast(4_000L)
+            val stopAt = System.currentTimeMillis() + totalMs
+            val fadeStartDelay = (totalMs - fadeDurMs).coerceAtLeast(0L)
+            val f = object : Runnable {
+                override fun run() {
+                    val p = player ?: return
+                    val rem = (stopAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                    val ratio = (rem.toFloat() / fadeDurMs.toFloat()).coerceIn(0.03f, 1f)
+                    try { p.volume = ratio * ratio } catch (_: Exception) { }
+                    if (rem > 1_000L) main.postDelayed(this, 1_500L)
+                }
+            }
+            fadeRunnable = f
+            main.postDelayed(f, fadeStartDelay)
             val r = Runnable { stopInternal() }
             stopRunnable = r
-            main.postDelayed(r, minutes * 60_000L)
+            main.postDelayed(r, totalMs)
         }
     }
 
     private fun stopInternal() {
         stopRunnable?.let { main.removeCallbacks(it) }
         stopRunnable = null
+        fadeRunnable?.let { main.removeCallbacks(it) }
+        fadeRunnable = null
+        val wasPlaying = current.value != null || player != null
         try { player?.release() } catch (_: Exception) { }
         player = null
         current.value = null
+        if (wasPlaying) lastStoppedAtMs = System.currentTimeMillis()
     }
 }
