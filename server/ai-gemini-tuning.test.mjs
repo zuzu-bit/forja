@@ -281,3 +281,25 @@ test('încercările ajung în rezultat (pentru jurnal) și în eroare; rezumatul
     return true;
   });
 });
+
+test('perModelTimeoutMs: un stream HTTP 200 blocat la citirea corpului pe 3.8-flash e tăiat dur în ~1,1 s și cade imediat pe 3.5-flash-lite', async () => {
+  const env = { GEMINI_API_KEY: 'g' };
+  const calls = mockFetch((url) => {
+    if (url.includes('gemini-3.8-flash:')) {
+      const hungStream = new ReadableStream({ start() { /* antetele HTTP 200 pleacă imediat, corpul îngheață */ } });
+      return new Response(hungStream, { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return ok(geminiReply(JSON.stringify(MEAL)));
+  });
+  const t0 = Date.now();
+  const r = await visionJson(env, { task: 'meal', prompt: 'x JSON', images: IMG, schema: MEAL_SCHEMA, timeoutMs: 8000, perModelTimeoutMs: 1100 });
+  const elapsed = Date.now() - t0;
+  assert.equal(r.provider, 'gemini');
+  assert.equal(r.model, 'gemini-3.5-flash-lite');
+  assert.ok(elapsed >= 1000 && elapsed < 3500, 'tăiat dur la ~1,1 s: ' + elapsed + ' ms');
+  assert.deepEqual(r.tries, [
+    { provider: 'gemini', model: 'gemini-3.8-flash', code: 'network' },
+    { provider: 'gemini', model: 'gemini-3.5-flash-lite', code: 'ok' },
+  ]);
+  assert.equal(gen(calls).length, 2);
+});

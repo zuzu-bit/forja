@@ -15,7 +15,7 @@
 //   routerul sare modelele în răcire (hook-ul `cooling`);
 // - preferința pe sarcină e o sortare peste lista descoperită (preferForTask): mese/rezumate → cel mai bun flash, curățenie în masă →
 //   flash-lite întâi, audio → omni întâi.
-import { AiError, fetchWithTimeout, labelText, readKey, readCached, writeCached, errorText } from "./ai-common.mjs";
+import { AiError, fetchWithTimeout, withTimeoutSignal, labelText, readKey, readCached, writeCached, errorText } from "./ai-common.mjs";
 import { geminiSchema } from "./gemini.mjs";
 
 export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
@@ -345,24 +345,33 @@ export async function retireGeminiModel(env, model) {
 const isRetired = (catalog, model) => Number(catalog.retired?.[model]) > Date.now();
 const retiredNow = (catalog) => Object.keys(catalog.retired || {}).filter((m) => isRetired(catalog, m));
 
-/** POST generateContent; la !ok citește corpul erorii DOAR pentru clasificare (err.gemini), mesajul rămâne „gemini a răspuns cu N”. */
+/** POST generateContent; la !ok citește corpul erorii DOAR pentru clasificare (err.gemini), mesajul rămâne „gemini a răspuns cu N”.
+ *  Atât primirea antetelor cât și citirea corpului (resp.json / resp.text) stau sub același plafon dur `withTimeoutSignal`, ca un stream
+ *  blocat după HTTP 200 să nu mănânce niciodată tot bugetul furnizorului. */
 async function geminiPost(env, model, body, timeoutMs) {
-  let resp;
   try {
-    resp = await fetchWithTimeout(GEMINI_BASE + model + ":generateContent", { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": readKey(env, "GEMINI_API_KEY") }, body: JSON.stringify(body) }, timeoutMs);
+    return await withTimeoutSignal(timeoutMs, async (signal) => {
+      const resp = await globalThis.fetch(GEMINI_BASE + model + ":generateContent", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": readKey(env, "GEMINI_API_KEY") },
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (!resp.ok) {
+        const status = resp.status;
+        let data = null;
+        try { const raw = await resp.text(); data = raw && raw.length < 65536 ? JSON.parse(raw) : null; } catch (_) { data = null; }
+        const info = parseGeminiError(status, data);
+        const err = new AiError(`gemini a răspuns cu ${status}`, { provider: "gemini", model, status, kind: "http", fatal: status === 429 || status === 401 || status === 403 || (status === 400 && info.badKey) });
+        err.gemini = info;
+        throw err;
+      }
+      try { return await resp.json(); } catch (_) {
+        if (signal.aborted) throw new AiError(`rețea: timeout după ${Math.round(Math.max(1000, Number(timeoutMs) || 60000) / 1000)} s`, { provider: "gemini", model, kind: "network" });
+        throw new AiError("gemini: răspuns care nu e JSON", { provider: "gemini", model, kind: "json" });
+      }
+    });
   } catch (e) { e.provider = "gemini"; e.model = model; throw e; }
-  if (!resp.ok) {
-    const status = resp.status;
-    let data = null;
-    try { const raw = await resp.text(); data = raw && raw.length < 65536 ? JSON.parse(raw) : null; } catch (_) { data = null; }
-    const info = parseGeminiError(status, data);
-    const err = new AiError(`gemini a răspuns cu ${status}`, { provider: "gemini", model, status, kind: "http", fatal: status === 429 || status === 401 || status === 403 || (status === 400 && info.badKey) });
-    err.gemini = info;
-    throw err;
-  }
-  try { return await resp.json(); } catch (_) {
-    throw new AiError("gemini: răspuns care nu e JSON", { provider: "gemini", model, kind: "json" });
-  }
 }
 
 export const gemini = {

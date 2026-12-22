@@ -138,7 +138,7 @@ const MEAL_MAX_BODY = 8 * 1024 * 1024;
 // Timp: 45 s pe fiecare furnizor, cel mult 90 s pe toată cererea (clientul are 5 min, dar nu așteaptă un lanț mort);
 // a doua trecere se sare când prima a durat peste 25 s sau când furnizorul e Workers (verificatorul lui nu vede poza).
 const MEAL_TIMEOUT_MS = 55000;
-const MEAL_PER_MODEL_TIMEOUT_MS = 20000;
+const MEAL_PER_MODEL_TIMEOUT_MS = 18000;
 const MEAL_TOTAL_TIMEOUT_MS = 90000;
 const MEAL_TWO_PASS_MAX_FIRST_MS = 25000;
 

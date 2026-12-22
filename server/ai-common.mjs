@@ -12,29 +12,47 @@ export class AiError extends Error {
 
 export const errorText = (e) => String(e && e.message ? e.message : e).slice(0, 200);
 
-/** Cere `fetch` din globalThis la fiecare apel — testele îl înlocuiesc. Timeout prin AbortSignal. */
-export async function fetchWithTimeout(url, init, timeoutMs) {
-  const signal = AbortSignal.timeout(Math.max(1000, timeoutMs || 60000));
+/** Rulează o operație (fetch + citirea corpului) sub un plafon dur de timp real (AbortController + Promise.race), curățând timerul la final. */
+export async function withTimeoutSignal(timeoutMs, run) {
+  const ms = Math.max(1000, Number(timeoutMs) || 60000);
+  const ctrl = new AbortController();
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      try { ctrl.abort(); } catch (_) { }
+      reject(new AiError(`rețea: timeout după ${Math.round(ms / 1000)} s`, { kind: "network" }));
+    }, ms);
+  });
   try {
-    return await globalThis.fetch(url, { ...init, signal });
+    return await Promise.race([run(ctrl.signal), timeoutPromise]);
   } catch (e) {
+    if (e instanceof AiError) throw e;
     throw new AiError("rețea: " + errorText(e), { kind: "network" });
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
+}
+
+/** Cere `fetch` din globalThis la fiecare apel — testele îl înlocuiesc. Timeout dur prin AbortController + Promise.race. */
+export async function fetchWithTimeout(url, init, timeoutMs) {
+  return withTimeoutSignal(timeoutMs, (signal) => globalThis.fetch(url, { ...init, signal }));
 }
 
 /** POST JSON → JSON; pe !ok aruncă AiError cu status (corpul răspunsului nu ajunge în mesaj: poate conține ecouri ale cererii). */
 export async function postJson(url, headers, body, timeoutMs, provider, model) {
-  let resp;
   try {
-    resp = await fetchWithTimeout(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }, timeoutMs);
+    return await withTimeoutSignal(timeoutMs, async (signal) => {
+      const resp = await globalThis.fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal });
+      if (!resp.ok) {
+        const status = resp.status;
+        throw new AiError(`${provider} a răspuns cu ${status}`, { provider, model, status, kind: "http", fatal: status === 429 || status === 401 || status === 403 });
+      }
+      try { return await resp.json(); } catch (_) {
+        if (signal.aborted) throw new AiError(`rețea: timeout după ${Math.round(Math.max(1000, Number(timeoutMs) || 60000) / 1000)} s`, { provider, model, kind: "network" });
+        throw new AiError(`${provider}: răspuns care nu e JSON`, { provider, model, kind: "json" });
+      }
+    });
   } catch (e) { e.provider = provider; e.model = model; throw e; }
-  if (!resp.ok) {
-    const status = resp.status;
-    throw new AiError(`${provider} a răspuns cu ${status}`, { provider, model, status, kind: "http", fatal: status === 429 || status === 401 || status === 403 });
-  }
-  try { return await resp.json(); } catch (_) {
-    throw new AiError(`${provider}: răspuns care nu e JSON`, { provider, model, kind: "json" });
-  }
 }
 
 export function bytesToB64(bytes) {

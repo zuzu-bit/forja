@@ -90,7 +90,7 @@ export const MEAL_COMPONENT_SCHEMA = {
     nume: str(80), grame: num({ maximum: 5000 }), kcal: num({ maximum: 10000 }),
     proteine: num({ maximum: 1000 }), carbo: num({ maximum: 1000 }), grasimi: num({ maximum: 1000 }), fibre: num({ maximum: 300 }),
     incredere: { type: "string", enum: INCREDERE },
-    bbox: { type: "array", minItems: 4, maxItems: 4, items: num({ maximum: 100 }) },
+    bbox: { type: "array", maxItems: 4, items: { type: "number" } },
   },
 };
 export const MEAL_SCHEMA = {
