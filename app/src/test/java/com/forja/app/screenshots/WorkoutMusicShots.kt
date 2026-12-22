@@ -140,6 +140,8 @@ abstract class WorkoutMusicShotsBase(private val suffix: String) {
         shot("workout_live_$name$suffix") { WorkoutLiveContent(state, elapsedSec = 754, disc = disc, showMusic = true, actions = LiveActions()) }
 
     @Test fun liveSetPlaying() = liveShot("set_playing", live, WorkoutMusicSamples.discPlaying)
+    @Test fun liveSetDndOn() = liveShot("set_dnd_on", live.copy(dndOn = true), WorkoutMusicSamples.discPlaying)
+    @Test fun livePausedDndOn() = liveShot("paused_dnd_on", live.copy(dndOn = true, paused = true), WorkoutMusicSamples.discPaused)
     @Test fun liveSetStarting() = liveShot("set_starting", live, WorkoutMusicSamples.discStarting)
     @Test fun liveSetNeedsTap() = liveShot("set_needs_tap", live, WorkoutMusicSamples.discNeedsTap)
     @Test fun liveRestPlaying() = liveShot("rest_playing", rest, WorkoutMusicSamples.discPlaying)

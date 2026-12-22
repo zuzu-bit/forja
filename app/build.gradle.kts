@@ -22,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 93 // 93 = Nu deranja (DND media-safe + VIP contacte) la Exerciții (Antrenament) și Running (GO)
+        versionCode = 94 // 94 = Polish bara live Antrenament pe 360dp (buton circular DND ⊝ fără rupere pe S23)
         versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).

@@ -114,7 +114,9 @@ fun SecondaryButton(
 fun OverVideoButton(
     text: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    padV: Dp = 12.dp,
+    padH: Dp = 16.dp
 ) {
     val shape = RoundedCornerShape(13.dp)
     Box(
@@ -123,10 +125,15 @@ fun OverVideoButton(
             .background(OverVideoFill)
             .border(1.dp, Color(0x24FFFFFF), shape)
             .pressable(onClick)
-            .padding(vertical = 12.dp, horizontal = 16.dp),
+            .padding(vertical = padV, horizontal = padH),
         contentAlignment = Alignment.Center
     ) {
-        androidx.compose.material3.Text(text, style = BodyStrong)
+        androidx.compose.material3.Text(
+            text = text,
+            style = BodyStrong,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

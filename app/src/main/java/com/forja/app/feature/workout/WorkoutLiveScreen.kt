@@ -9,8 +9,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -216,15 +218,30 @@ fun WorkoutLiveContent(live: LiveState, elapsedSec: Long, disc: DiscUi, showMusi
             ) {
                 Text(
                     if (live.paused) "ÎN PAUZĂ · ${Fmt.durationMs(elapsedSec)}" else "SESIUNE LIVE · ${Fmt.durationMs(elapsedSec)}",
-                    style = monoLabel(9, 0.14f).copy(color = if (live.paused) EmberHot else Accent2)
+                    style = monoLabel(9, 0.14f).copy(color = if (live.paused) EmberHot else Accent2),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
                 )
-                Row {
-                    OverVideoButton(if (live.dndOn) "DND ✓" else "DND", onClick = actions.onToggleDnd)
-                    Spacer(Modifier.width(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OverVideoDndButton(active = live.dndOn, onClick = actions.onToggleDnd)
+                    Spacer(Modifier.width(6.dp))
                     // Pauza cerută de om (și cu vocea: „pauză” / „continuă”): cronometrul stă, muzica FORJA tace.
-                    OverVideoButton(if (live.paused) "Continuă" else "Pauză", onClick = if (live.paused) actions.onResume else actions.onPause)
-                    Spacer(Modifier.width(8.dp))
-                    OverVideoButton("Încheie", onClick = actions.onEnd)
+                    OverVideoButton(
+                        text = if (live.paused) "Continuă" else "Pauză",
+                        onClick = if (live.paused) actions.onResume else actions.onPause,
+                        padV = 10.dp,
+                        padH = 12.dp
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    OverVideoButton(
+                        text = "Încheie",
+                        onClick = actions.onEnd,
+                        padV = 10.dp,
+                        padH = 12.dp
+                    )
                 }
             }
 
@@ -388,5 +405,35 @@ fun WorkoutLiveContent(live: LiveState, elapsedSec: Long, disc: DiscUi, showMusi
             }
         }
         Spacer(Modifier.height(40.dp))
+    }
+}
+
+/** Buton circular compact Nu deranja (⊝) peste video — nu rupe bara de sus pe ecrane înguste (360dp / S23). */
+@Composable
+private fun OverVideoDndButton(active: Boolean, onClick: () -> Unit) {
+    val borderTint = if (active) Positive.copy(alpha = 0.85f) else Color(0x24FFFFFF)
+    val fillTint = if (active) Color(0x382FBE71) else OverVideoFill
+    val iconTint = if (active) Positive else TextSecondary
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(fillTint)
+            .border(1.dp, borderTint, CircleShape)
+            .clearAndSetSemantics { contentDescription = if (active) "Nu deranja activ" else "Nu deranja oprit" }
+            .pressable(onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            val r = size.minDimension * 0.44f
+            drawCircle(color = iconTint, radius = r, style = Stroke(width = 1.7.dp.toPx()))
+            drawLine(
+                color = iconTint,
+                start = Offset(center.x - r * 0.48f, center.y),
+                end = Offset(center.x + r * 0.48f, center.y),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
