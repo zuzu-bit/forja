@@ -20,6 +20,8 @@ export const SEMANTIC_TAGS = [
 ];
 
 const PROTECTED_TAGS = new Set(["Acte", "Facturi", "Bonuri", "Bilete", "Școală", "Note", "Familie", "Călătorii", "Evenimente"]);
+const DOC_TAGS = new Set(["Acte", "Facturi", "Bonuri", "Bilete"]);
+const DOC_CLAIM_RE = /\b(acte?|facturi?|bonuri?|chitant[ae]|garanti[ei]|bilete?|contracte?|identitate|pasaport)\b/i;
 const TRASH_HINT_RE = /\b(accidental|dark|pocket|black|blur|blurry|duplicate|dup|expired|promo|old_screenshot)\b/i;
 const EMOJI_RE = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}‍️⃣]/gu;
 
@@ -268,11 +270,13 @@ export async function classifyItems(env, { items, userPrompt = "" }) {
   const prompt =
     "Clasifică fiecare element primit. Etichete permise pentru semanticTag: " + SEMANTIC_TAGS.join(", ") + ".\n" +
     "Reguli:\n" +
-    "- Separă clar Acte (CI, pașaport, RCA, contracte), Facturi (utilități, servicii), Bonuri (garanții, bonuri fiscale) și Bilete (boarding pass, QR) chiar dacă vin din WhatsApp sau Screenshots.\n" +
-    "- Alege action=\"trash\" DOAR pentru cadre accidentale/negre din buzunar, dubluri evidente, cadre mișcate secundare dintr-o rafală (burstGroup) sau oferte comerciale/capturi mod vădit expirate și inutile. Pentru acte, facturi, bonuri, bilete și amintiri cu oameni/locuri folosește MEREU action=\"keep\".\n" +
+    "- Separă clar Acte (CI, pașaport, RCA, contracte), Facturi (utilități, servicii), Bonuri (garanții, bonuri fiscale) și Bilete (boarding pass, QR) DOAR când imaginea arată efectiv un act, o factură, un bon sau un bilet real (niciodată pentru postări social media, Reels, articole sau meme-uri).\n" +
+    "- Orice meme, glumă, text ironic/amuzant (ex. glume cu studenți, liste ironice de pe Instagram/TikTok) primește OBLIGATORIU semanticTag=\"Meme\", suggestedFolder=\"Meme și Umor\", action=\"keep\".\n" +
+    "- Capturile de ecran cu idei utile (articole, Wikipedia, coafuri, evenimente în oraș, călătorii, Reels salvate) primesc semanticTag=\"Capturi utile\", suggestedFolder=\"Capturi și Idei\", action=\"keep\".\n" +
+    "- Alege action=\"trash\" DOAR pentru cadre accidentale/negre din buzunar, capturi de ecran goale/accidentale (ecran gri/negru gol doar cu bara de volum sau player audio fără conținut), dubluri evidente, cadre mișcate secundare dintr-o rafală (burstGroup) sau oferte comerciale vădit expirate. Pentru acte, facturi, bonuri, bilete, cursuri/școală și amintiri cu oameni/locuri folosește MEREU action=\"keep\".\n" +
     "- Dacă există burstGroup (cadre trase în aceeași secundă), adaugă în bestShots cadrul cel mai clar și cu ochii deschiși (keepId), iar celelalte cadre slabe din același burstGroup pot primi action=\"trash\".\n" +
     "- suggestedFolder: nume scurt și firesc în română (max 28 caractere, fără emoji, fără !).\n" +
-    (userPrompt ? `- Instrucțiunea utilizatorului (respect-o cu prioritate, fără a șterge acte sau amintiri bune): "${userPrompt}"\n` : "") +
+    (userPrompt ? `- Instrucțiunea utilizatorului (respect-o doar acolo unde conținutul vizual real al pozei corespunde; nu eticheta poze/capturi obișnuite drept acte/facturi și nu șterge acte sau amintiri bune): "${userPrompt}"\n` : "") +
     "Elementele (date):\n" + JSON.stringify(meta);
 
   const r = await visionJson(env, {
@@ -399,9 +403,21 @@ export function sanitizePlan(parsed, groups) {
   const assigned = new Set();
   const merged = new Map(); // `${action}:${lowerName}` → folder
 
-  const addFolder = (rawName, rawBadge, rawCat, rawAction, rawRationale, gids) => {
+  const addFolder = (rawName, rawBadge, rawCat, rawAction, rawRationale, gids, allowMemeMerge = false) => {
     const validGids = gids.filter((id) => byId.has(id) && !assigned.has(id));
     if (!validGids.length) return;
+
+    // Nu contopim niciodată automat un grup de Meme cu Capturi / Acte / alte categorii în păstrare: meme-urile rămân separate.
+    if (!allowMemeMerge && rawAction !== "trash" && validGids.length > 1) {
+      const memeIds = validGids.filter((id) => byId.get(id)?.semanticTag === "Meme");
+      const restIds = validGids.filter((id) => byId.get(id)?.semanticTag !== "Meme");
+      if (memeIds.length > 0 && restIds.length > 0) {
+        addFolder(rawName, rawBadge, rawCat, rawAction, rawRationale, restIds, true);
+        const mg = byId.get(memeIds[0]);
+        addFolder(mg?.defaultName || "Meme și Umor", "MEME", "Meme", "keep", "Glume, citate și meme-uri salvate separat de capturile utile.", memeIds, true);
+        return;
+      }
+    }
 
     // Verificăm dacă toate grupurile pot merge la coș
     const allTrashSafe = validGids.every((id) => {
@@ -409,22 +425,53 @@ export function sanitizePlan(parsed, groups) {
       return g.canTrash || (!PROTECTED_TAGS.has(g.semanticTag) && g.count <= 30 && ["Accidental", "Dublură", "Shopping expirat", "Meme"].includes(g.semanticTag));
     });
     const action = rawAction === "trash" && allTrashSafe ? "trash" : "keep";
+
+    // Gardă de onestitate vizuală: pasul /plan nu vede imaginile, deci NU are voie să redenumească un grup în „Acte și Facturi” / „Bonuri”
+    // dacă niciunul dintre grupurile sursă nu a fost clasificat vizual drept Acte/Facturi/Bonuri/Bilete.
+    const foldAscii = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const hasDocEvidence = validGids.some((id) => {
+      const g = byId.get(id);
+      return (
+        DOC_TAGS.has(g.semanticTag) ||
+        DOC_CLAIM_RE.test(foldAscii(g.defaultName)) ||
+        g.sampleTitles.some((t) => DOC_CLAIM_RE.test(foldAscii(t)))
+      );
+    });
+    const claimsDoc =
+      action === "keep" &&
+      (DOC_CLAIM_RE.test(foldAscii(rawName)) ||
+        DOC_CLAIM_RE.test(foldAscii(rawBadge)) ||
+        DOC_TAGS.has(normalizeSemanticTag(rawCat)));
+
+    let effectiveName = rawName;
+    let effectiveBadge = rawBadge;
+    let effectiveCat = rawCat;
+    let effectiveRationale = rawRationale;
+    if (claimsDoc && !hasDocEvidence) {
+      const g0 = byId.get(validGids[0]);
+      effectiveName = g0.defaultName || "Capturi de ecran";
+      effectiveCat = g0.semanticTag || "Capturi";
+      effectiveBadge = g0.semanticTag === "Capturi utile" ? "CAPTURI" : g0.semanticTag;
+      const cleanHint = g0.sampleTitles.find((t) => t.length > 18 && !DOC_CLAIM_RE.test(foldAscii(t)));
+      effectiveRationale = cleanHint || `${normalizeCategory(effectiveCat)} păstrate separat.`;
+    }
+
     const name = action === "trash"
       ? "De aruncat"
-      : (cleanFolderName(rawName, FOLDER_NAME_V3_MAX) || byId.get(validGids[0]).defaultName || "Colecție");
+      : (cleanFolderName(effectiveName, FOLDER_NAME_V3_MAX) || byId.get(validGids[0]).defaultName || "Colecție");
     const key = `${action}:${name.toLowerCase()}`;
     validGids.forEach((id) => assigned.add(id));
 
     const existing = merged.get(key);
     if (existing) {
       existing.groupIds.push(...validGids);
-      if (!existing.rationale && rawRationale) existing.rationale = bounded(rawRationale, 160);
+      if (!existing.rationale && effectiveRationale) existing.rationale = bounded(effectiveRationale, 160);
       return;
     }
 
-    const category = action === "trash" ? "Capturi" : normalizeCategory(rawCat || byId.get(validGids[0]).semanticTag);
-    const badge = cleanFolderName(rawBadge, 18).toUpperCase() || (action === "trash" ? "COȘ 30 ZILE" : category.toUpperCase());
-    const rationale = bounded(rawRationale, 160) || (action === "trash" ? "Propuse pentru coșul cu păstrare 30 de zile." : `${category} grupate coerent.`);
+    const category = action === "trash" ? "Capturi" : normalizeCategory(effectiveCat || byId.get(validGids[0]).semanticTag);
+    const badge = cleanFolderName(effectiveBadge, 18).toUpperCase() || (action === "trash" ? "COȘ 30 ZILE" : category.toUpperCase());
+    const rationale = bounded(effectiveRationale, 160) || (action === "trash" ? "Propuse pentru coșul cu păstrare 30 de zile." : `${category} grupate coerent.`);
     merged.set(key, { name, badge, category, action, rationale, groupIds: validGids });
   };
 
@@ -459,13 +506,14 @@ export async function planOrganization(env, { groups, userPrompt = "", kind = "p
     `Construiește arhitectura finală de dosare pentru ${kind === "docs" ? "documentele" : "galeria și fișierele"} utilizatorului.\n` +
     "Reguli:\n" +
     "- Fiecare id de grup din intrare trebuie inclus în exact un singur dosar (în lista groupIds).\n" +
-    "- Unește grupurile care au aceeași destinație firească (de ex. facturi din WhatsApp cu acte din Capturi, sau biletele de călătorie cu pozele aceleiași excursii).\n" +
-    "- Numele dosarelor: scurte (max 28 caractere), clare, în română (ex. „Cursuri · Microprocesoare”, „Academie · dec 2026”, „Acte și Facturi”, „Meme și Umor”, „Produse și Farmacie”). Evită „Diverse” când sampleTitles menționează un conținut concret.\n" +
-    "- Nu numi niciodată „Capturi utile” un grup care conține meme-uri sau glume, și nu numi „Excursie” poze făcute în săli de clasă, laboratoare sau în uniformă de instrucție/academie.\n" +
-    "- badge: etichetă scurtă și specifică în majuscule (1–2 cuvinte, max 16 caractere: ex. „ȘCOALĂ”, „ACADEMIE”, „ACTE”, „BONURI”, „MEME”, „CAPTURI”, „CUMPĂRĂTURI”, „CĂLĂTORII”, „AMINTIRI”) — evită „DIVERSE”.\n" +
-    "- rationale: o propoziție scurtă și concretă în română despre ce conține dosarul și de unde a fost adunat (fără cuvântul „AI”, fără emoji, fără !).\n" +
+    "- INTEGRITATE VIZUALĂ STRICTĂ: în acest pas nu vezi imaginile, ci doar rezumatele vizuale deja validate. NICIODATĂ nu redenumi un grup în „Acte și Facturi”, „Bonuri” sau „Bilete” dacă grupul NU are deja semanticTag în [Acte, Facturi, Bonuri, Bilete] (chiar dacă ordinul utilizatorului menționează acte sau bonuri — când nu s-au găsit acte în lotul scanat, nu inventa dosarul „Acte și Facturi” peste capturi de ecran sau meme-uri).\n" +
+    "- Păstrează grupurile cu semanticTag=\"Meme\" într-un dosar separat („Meme și Umor”, badge „MEME”) — nu le contopi cu capturile de ecran obișnuite sau cu alte dosare.\n" +
+    "- Unește doar grupurile care aparțin cu adevărat aceleiași teme (de ex. două grupuri de Școală/Academie, sau facturi din WhatsApp cu acte din Capturi când ambele sunt acte reale).\n" +
+    "- Numele dosarelor: scurte (max 28 caractere), clare, în română (ex. „Academie”, „Cursuri · Microprocesoare”, „Capturi și Idei”, „Meme și Umor”, „Cumpărături”). Evită „Diverse” când sampleTitles menționează un conținut concret.\n" +
+    "- badge: etichetă scurtă și specifică în majuscule (1–2 cuvinte, max 16 caractere: ex. „ȘCOALĂ”, „ACADEMIE”, „ACTE”, „BONURI”, „MEME”, „CAPTURI”, „CUMPĂRĂTURI”, „CĂLĂTORII”) — evită „DIVERSE”.\n" +
+    "- rationale: o propoziție scurtă și concretă în română despre ce conține dosarul (fără cuvântul „AI”, fără emoji, fără !).\n" +
     "- action=\"trash\" doar pentru grupurile marcate canTrash=true sau vădit inutile (dubluri, cadre negre/mișcate, oferte expirate).\n" +
-    (userPrompt ? `- ORDINUL UTILIZATORULUI (prioritate maximă): "${userPrompt}"\n` : "") +
+    (userPrompt ? `- ORDINUL UTILIZATORULUI (aplică-l doar grupurilor al căror semanticTag real corespunde): "${userPrompt}"\n` : "") +
     "Grupurile disponibile (date):\n" + JSON.stringify(groups);
 
   const r = await textJson(env, {

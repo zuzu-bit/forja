@@ -44,7 +44,7 @@ const DISCOVERY_TIMEOUT_MS = 8000;
 export const geminiTiming = { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
 
 // Nume care nu produc text/JSON din poze sau sunet: le excludem din listele de generare.
-const EXCLUDED = /tts|image|embedding|robotics|computer-use|live|transcribe|native-audio|imagen|veo|aqa/;
+const EXCLUDED = /tts|image|embedding|robotics|computer-use|live|transcribe|native-audio|imagen|veo|aqa|nano-banana/;
 const version = (name) => { const m = /(\d+(?:\.\d+)?)/.exec(name); return m ? parseFloat(m[1]) : 0; };
 /** Generația din nume („gemini-3.8-flash” → 3.8); null când numele nu începe cu o versiune (omni, aliasuri `-latest`). */
 const generation = (name) => { const m = /^gemini-(\d+(?:\.\d+)?)(?:-|$)/.exec(name); return m ? parseFloat(m[1]) : null; };
@@ -196,30 +196,48 @@ function cooldownFor(info) {
 }
 
 // ── Preferința pe sarcină: o sortare stabilă peste lista descoperită (nimic fixat în cod în afară de familii) ──
+export const ORGANIZE_V3_VISION_TASKS = new Set(["organize-classify", "organize-clusters-v3"]);
 export const QUALITY_TASKS = new Set(["meal", "sleep-summary", "sleep-talk-summary", "organize-classify", "organize-clusters-v3"]);
 export const PLAN_TASKS = new Set(["organize-plan", "organize-refine"]);
 export const BULK_TASKS = new Set(["organize", "organize-clusters"]);
 function family(name) {
   const lite = /flash-lite/.test(name);
   const pro = /pro/.test(name) && !lite && !/flash/.test(name);
-  return { alias: /-latest$/.test(name) && !version(name), lite, flash: /flash/.test(name) && !lite, pro, stable: !/preview|exp|omni/.test(name), v: generation(name) };
+  const g4Helium = /^gemini-4-helium(?:-|$)/.test(name);
+  const g4Hydrogen = /^gemini-4-hydrogen(?:-|$)/.test(name);
+  return { alias: /-latest$/.test(name) && !version(name), lite, flash: /flash/.test(name) && !lite, pro, g4Helium, g4Hydrogen, stable: !/preview|exp|omni/.test(name), v: generation(name) };
 }
 const isModernFlash = (f) => f.flash && f.stable && !f.alias && f.v !== null && f.v >= 3;
 const isModernLite = (f) => f.lite && f.stable && !f.alias && f.v !== null && f.v >= 3;
 const isModernPro = (f) => f.pro && !f.alias && f.v !== null && f.v >= 3;
-/** Mese, rezumate, clasificare semantică v3: cel mai bun flash (3.8 → 3.7 → 3.6 → 3.5), gemini-flash-latest, apoi flash-lite, apoi restul
- *  (preferForTask mută apoi cel mai bun flash-lite pe locul 2, imediat după cel mai bun flash). */
-function qualityTier(name) {
+/** Inventar v3 (viziune semantică, 16–24 miniaturi/apel): Gemini 4 Helium rapid (5,7 s) întâi, apoi 3.8 → 3.7 → 3.6 → 3.5 flash (4–6 s), apoi 4 Hydrogen, apoi flash-lite. */
+function organizeV3Tier(name) {
   const f = family(name);
+  if (f.g4Helium) return -2;
   if (isModernFlash(f)) return 0;
+  if (f.g4Hydrogen) return 0.5;
   if (f.alias && f.flash) return 1;
   if (isModernLite(f)) return 2;
   if (f.alias && f.lite) return 3;
   return 4;
 }
-/** Arhitectură globală de dosare & rafinare (Inventar v3): Gemini 3.x Pro întâi (3.1-pro-preview), apoi 3.8-flash, apoi flash-lite la 429. */
+/** Mese, rezumate: Gemini 4 Helium (dacă e în listă), cel mai bun flash (3.8 → 3.7 → 3.6 → 3.5), gemini-flash-latest, apoi flash-lite, apoi restul
+ *  (preferForTask mută apoi cel mai bun flash-lite pe locul 2, imediat după lider). */
+function qualityTier(name) {
+  const f = family(name);
+  if (f.g4Helium) return -1;
+  if (isModernFlash(f)) return 0;
+  if (f.g4Hydrogen) return 0.5;
+  if (f.alias && f.flash) return 1;
+  if (isModernLite(f)) return 2;
+  if (f.alias && f.lite) return 3;
+  return 4;
+}
+/** Arhitectură globală de dosare & rafinare (Inventar v3): Gemini 4 Hydrogen (raționament, cotă gratuită activă) → 4 Helium → 3.x Pro → 3.8-flash → flash-lite. */
 function planTier(name) {
   const f = family(name);
+  if (f.g4Hydrogen) return -2;
+  if (f.g4Helium) return -1;
   if (isModernPro(f)) return 0;
   if (isModernFlash(f)) return 1;
   if (isModernLite(f)) return 2;
@@ -237,19 +255,28 @@ function bulkTier(name) {
 }
 /**
  * Ordinea de încercare pentru o sarcină, ca sortare stabilă a listei descoperite: `audio` → modelele de sunet (transcribe, omni,
- * native-audio) întâi, apoi ca la mese; QUALITY_TASKS → qualityTier; PLAN_TASKS → planTier; BULK_TASKS → bulkTier; altă sarcină → ordinea descoperită.
+ * native-audio) întâi, apoi ca la mese; ORGANIZE_V3_VISION_TASKS → organizeV3Tier; QUALITY_TASKS → qualityTier; PLAN_TASKS → planTier; BULK_TASKS → bulkTier.
  */
 export function preferForTask(list, { task = "", audio = false } = {}) {
   const items = Array.isArray(list) ? list.slice() : [];
-  const tier = audio || QUALITY_TASKS.has(task) ? qualityTier : PLAN_TASKS.has(task) ? planTier : BULK_TASKS.has(task) ? bulkTier : null;
+  const tier = audio
+    ? qualityTier
+    : ORGANIZE_V3_VISION_TASKS.has(task)
+      ? organizeV3Tier
+      : QUALITY_TASKS.has(task)
+        ? qualityTier
+        : PLAN_TASKS.has(task)
+          ? planTier
+          : BULK_TASKS.has(task)
+            ? bulkTier
+            : null;
   if (!tier) return items;
   const lead = audio ? items.filter((m) => m === GEMINI_TRANSCRIBE_MODEL || GEMINI_AUDIO_PREFERRED.includes(m)) : [];
   const rest = items.filter((m) => !lead.includes(m)).map((m, i) => [m, tier(m), i]);
   rest.sort((a, b) => a[1] - b[1] || a[2] - b[2]);
   const ordered = rest.map((x) => x[0]);
-  // Mese/rezumate: după cel mai bun flash vine cel mai bun flash-lite (secunde, altă capacitate), nu încă patru flash-uri lente.
-  // Când Google răspunde „ocupat” (503) la 3.8-flash, masa primește tot un răspuns Gemini în câteva secunde, nu rezerva Workers.
-  if (!audio && QUALITY_TASKS.has(task) && ordered.length > 2 && isModernFlash(family(ordered[0]))) {
+  // Mese/rezumate: după lider vine cel mai bun flash-lite (secunde, altă capacitate), nu încă patru flash-uri lente.
+  if (!audio && !ORGANIZE_V3_VISION_TASKS.has(task) && QUALITY_TASKS.has(task) && ordered.length > 2 && (isModernFlash(family(ordered[0])) || family(ordered[0]).g4Helium)) {
     const liteAt = ordered.findIndex((m) => isModernLite(family(m)));
     if (liteAt > 1) ordered.splice(1, 0, ordered.splice(liteAt, 1)[0]);
   }
@@ -371,7 +398,7 @@ export const gemini = {
       if (cd) racire[m] = { secunde: Math.max(1, Math.ceil((cd.until - Date.now()) / 1000)), ...(cd.limit ? { limita: cd.limit } : {}) };
     }
     const peSarcina = {};
-    for (const task of ["meal", "organize-clusters"]) peSarcina[task] = (await this.models(env, { task })).slice(0, 6);
+    for (const task of ["meal", "organize-clusters", "organize-clusters-v3", "organize-plan"]) peSarcina[task] = (await this.models(env, { task })).slice(0, 6);
     peSarcina.audio = (await this.models(env, { audio: true })).slice(0, 4);
     const faraGandire = [...thinkingRejected].filter(([, until]) => until > Date.now()).map(([m]) => m);
     return { sursa: c.source, descoperitLa: c.discoveredAt ? new Date(c.discoveredAt).toISOString() : null, ordine, peSarcina, audio: await this.models(env, { audio: true }), transcriere: c.transcribe, retrase: retiredNow(c), racire, ...(faraGandire.length ? { faraGandire } : {}), ...(c.error ? { eroare: c.error } : {}) };

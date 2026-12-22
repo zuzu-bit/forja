@@ -46,7 +46,7 @@ test("v3 routing: organize-classify preferă gemini-3.8-flash; organize-plan și
   mockFetch(() => ok({}));
   const clsOrder = await gemini.models(env, { task: "organize-classify" });
   assert.equal(clsOrder[0], "gemini-3.8-flash");
-  assert.equal(clsOrder[1], "gemini-3.5-flash-lite", "fallback rapid la 503/429");
+  assert.equal(clsOrder[1], "gemini-3.5-flash", "al doilea flash complet înainte de flash-lite");
 
   const planOrder = await gemini.models(env, { task: "organize-plan" });
   assert.equal(planOrder[0], "gemini-3.1-pro-preview");
@@ -152,4 +152,49 @@ test("sanitizeClassify & sanitizePlan: protecție împotriva ștergerii grupuril
     [{ id: "big", count: 85, bytes: 1000, semanticTag: "Călătorii", defaultName: "Munte", canTrash: false, sampleTitles: [] }]
   );
   assert.equal(p.folders[0].action, "keep", "un eveniment cu 85 de poze nu poate fi marcat trash");
+});
+
+test("preferForTask: Gemini 4 gratuite (gemini-4-helium & gemini-4-hydrogen) au prioritate #1 peste gemini-3.8-flash la Inventar v3", async () => {
+  const { preferForTask, rankGeminiModels } = await import("./ai-gemini.mjs");
+  const liveModels = [
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview",
+    "gemini-4-neon",
+    "gemini-4-carbon",
+    "gemini-4-helium",
+    "gemini-4-hydrogen",
+    "gemini-nano-banana-3",
+  ].map((n) => ({ name: "models/" + n, supportedGenerationMethods: ["generateContent"] }));
+  const ranked = rankGeminiModels(liveModels);
+  assert.ok(!ranked.text.includes("gemini-nano-banana-3"), "nano-banana (generator de imagini) este exclus din lista de JSON/text");
+  const visionOrder = preferForTask(ranked.text, { task: "organize-clusters-v3" });
+  assert.deepEqual(visionOrder.slice(0, 4), ["gemini-4-helium", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-4-hydrogen"]);
+  const classifyOrder = preferForTask(ranked.text, { task: "organize-classify" });
+  assert.deepEqual(classifyOrder.slice(0, 4), ["gemini-4-helium", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-4-hydrogen"]);
+  const planOrder = preferForTask(ranked.text, { task: "organize-plan" });
+  assert.deepEqual(planOrder.slice(0, 4), ["gemini-4-hydrogen", "gemini-4-helium", "gemini-3.1-pro-preview", "gemini-3.8-flash"]);
+});
+
+test("sanitizePlan: blochează redenumirea halucinată în Acte și Facturi pe capturi fără acte și nu contopește Meme cu Capturi", () => {
+  const groups = [
+    { id: "g_scr", count: 8, bytes: 500, semanticTag: "Capturi utile", defaultName: "Capturi și Idei", canTrash: false, sampleTitles: ["Capturi și Idei", "Reels și articole salvate."] },
+    { id: "g_meme", count: 2, bytes: 120, semanticTag: "Meme", defaultName: "Meme și Umor", canTrash: false, sampleTitles: ["Meme și Umor", "Glume cu studenți."] },
+  ];
+  const res = sanitizePlan(
+    {
+      folders: [
+        { name: "Acte și Facturi", badge: "ACTE", category: "Acte", action: "keep", rationale: "Acte și facturi separate conform ordinului.", groupIds: ["g_scr", "g_meme"] },
+      ],
+    },
+    groups
+  );
+  assert.equal(res.folders.length, 2, "Meme și Capturi rămân în două dosare distincte");
+  const scr = res.folders.find((f) => f.groupIds.includes("g_scr"));
+  const meme = res.folders.find((f) => f.groupIds.includes("g_meme"));
+  assert.equal(scr.name, "Capturi și Idei", "fără acte reale în grup, numele halucinat Acte și Facturi este respins");
+  assert.equal(scr.badge, "CAPTURI");
+  assert.equal(meme.name, "Meme și Umor");
+  assert.equal(meme.badge, "MEME");
 });
