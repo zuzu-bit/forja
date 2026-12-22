@@ -50,9 +50,21 @@ import com.forja.app.core.data.db.ExerciseEntity
 import com.forja.app.core.data.db.PlanEntity
 import com.forja.app.core.designsystem.*
 import com.forja.app.core.designsystem.components.*
+import com.forja.app.core.focus.FocusContactShield
 import com.forja.app.core.music.Music
 import com.forja.app.core.music.MusicSource
 import com.forja.app.core.music.MusicStarter
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.delay
 
 /** Spațiul neîntrerupt: „62,5 KG”, „4 SERII” nu se despart la capăt de rând. */
@@ -79,7 +91,9 @@ fun WorkoutScreen(onStartLive: () -> Unit) {
 
     // Muzica: comutatorul, lista, discul (ce cântă acum). Accesul se reverifică la întoarcerea din Setări.
     val context = LocalContext.current
+    val toast = LocalToast.current
     val music by vm.music.collectAsState()
+    val dnd by vm.dnd.collectAsState()
     val track by Music.nowPlaying.collectAsState()
     val start by MusicStarter.state.collectAsState()
     val origin by MusicStarter.origin.collectAsState()
@@ -87,11 +101,17 @@ fun WorkoutScreen(onStartLive: () -> Unit) {
     var sheetOpen by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) vm.refreshMusic() }
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                vm.refreshMusic()
+                vm.refreshDnd()
+            }
+        }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     val accessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.refreshMusic() }
+    val dndAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { vm.refreshDnd() }
     LaunchedEffect(Unit) { Music.ensureStarted(context) }
     val art = track?.art
     val artBitmap = remember(art) { art?.asImageBitmap() }
@@ -105,6 +125,19 @@ fun WorkoutScreen(onStartLive: () -> Unit) {
                 try { accessLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Exception) { }
             }
         }
+    }
+    fun onDndSwitch(on: Boolean) {
+        if (on && !FocusContactShield.hasDndAccess(context)) {
+            vm.markPendingDndEnable()
+            toast.show("Permite accesul „Nu deranja” pentru FORJA.")
+            try {
+                dndAccessLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            } catch (_: Exception) {
+                FocusContactShield.openDndSettings(context)
+            }
+            return
+        }
+        vm.setDndOn(on)
     }
 
     // Ghidajul primei vizite arată rândul „Muzică”. Rândul stă deasupra pliului (sub citat; pe S23 se termină la ~470 dp
@@ -142,11 +175,13 @@ fun WorkoutScreen(onStartLive: () -> Unit) {
                 onStartFrom = { pos -> vm.startSession(fromExercise = pos); onStartLive() },
                 onStart = { vm.startSession(0); onStartLive() },
                 onMusicSwitch = ::onMusicSwitch,
-                onOpenSheet = { sheetOpen = true }
+                onOpenSheet = { sheetOpen = true },
+                onDndSwitch = ::onDndSwitch
             ),
             scroll = scroll,
             onMusicRow = { top, bottom -> musicRowTop = top; musicRowBottom = bottom },
-            onViewport = { viewport = it }
+            onViewport = { viewport = it },
+            dnd = dnd
         )
     }
 
@@ -178,8 +213,26 @@ data class HubActions(
     val onStartFrom: (Int) -> Unit = {},
     val onStart: () -> Unit = {},
     val onMusicSwitch: (Boolean) -> Unit = {},
-    val onOpenSheet: () -> Unit = {}
+    val onOpenSheet: () -> Unit = {},
+    val onDndSwitch: (Boolean) -> Unit = {}
 )
+
+/** Starea „Nu deranja” la Antrenament (fără dependențe Android, compatibilă cu testele și capturile). */
+data class WorkoutDndState(
+    val on: Boolean = false,
+    val hasAccess: Boolean = false,
+    val activeNow: Boolean = false,
+    val vipCount: Int = 0
+) {
+    val effectiveOn: Boolean get() = on && hasAccess
+    val label: String get() = when {
+        activeNow -> if (vipCount > 0) "ACTIV · $vipCount VIP PERMISE" else "ACTIV · MUZICA MERGE"
+        !on -> "OPRIT · FĂRĂ APELURI ÎN SERII"
+        !hasAccess -> "CERE ACCES NU DERANJA"
+        vipCount > 0 -> "LA SESIUNE · $vipCount VIP PERMISE"
+        else -> "LA SESIUNE · MUZICA MERGE"
+    }
+}
 
 /**
  * Hubul Antrenament, fără ViewModel (și pentru capturi): antetul, planurile, citatul, rândul „Muzică” (deasupra
@@ -197,7 +250,8 @@ fun WorkoutHubContent(
     modifier: Modifier = Modifier,
     scroll: ScrollState = rememberScrollState(),
     onMusicRow: (top: Float, bottom: Float) -> Unit = { _, _ -> },
-    onViewport: (Int) -> Unit = {}
+    onViewport: (Int) -> Unit = {},
+    dnd: WorkoutDndState = WorkoutDndState()
 ) {
     Column(
         modifier
@@ -289,6 +343,15 @@ fun WorkoutHubContent(
                     val y = it.positionInParent().y
                     onMusicRow(y, y + it.size.height)
                 }
+        )
+
+        Spacer(Modifier.height(10.dp))
+        WorkoutDndRow(
+            state = dnd,
+            onToggle = actions.onDndSwitch,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
         )
 
         Spacer(Modifier.height(22.dp))
@@ -438,6 +501,104 @@ private fun ExerciseEditSheet(
             )
             Spacer(Modifier.height(18.dp))
             PrimaryButton("Salvează", onClick = { onSave(sets, reps, load.trim()) }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/** Rândul „Nu deranja” din hubul Antrenament: blochează apelurile și notificările în timpul seriilor, păstrând muzica și contactele VIP. */
+@Composable
+fun WorkoutDndRow(
+    state: WorkoutDndState,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val active = state.effectiveOn || state.activeNow
+    ForjaCard(
+        modifier = modifier,
+        padding = 0.dp,
+        stroke = if (state.activeNow) Color(0x662FBE71) else StrokeCard
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (active) Color(0x2290A873) else Color(0xFF16181C))
+                    .border(
+                        1.dp,
+                        if (state.activeNow) Positive.copy(alpha = 0.7f)
+                        else if (active) Accent2.copy(alpha = 0.55f)
+                        else StrokeCardStrong,
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(Modifier.size(18.dp)) {
+                    val c = if (state.activeNow) Positive else if (active) Accent2 else TextDim
+                    val r = size.minDimension * 0.44f
+                    drawCircle(color = c, radius = r, style = Stroke(width = 1.8.dp.toPx()))
+                    drawLine(
+                        color = c,
+                        start = Offset(center.x - r * 0.48f, center.y),
+                        end = Offset(center.x + r * 0.48f, center.y),
+                        strokeWidth = 2.1.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Nu deranja", style = BodyStrong.copy(fontSize = 15.sp))
+                    if (state.activeNow) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "ACTIV",
+                            style = monoLabel(8, 0.14f).copy(color = Positive),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0x262FBE71))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    state.label,
+                    style = monoLabel(9, 0.12f).copy(
+                        color = when {
+                            state.activeNow -> Positive
+                            active -> Accent2
+                            state.on && !state.hasAccess -> EmberHot
+                            else -> TextDim
+                        }
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                Modifier
+                    .size(width = 60.dp, height = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .pressable({ onToggle(!state.effectiveOn) }, scaleDown = 0.97f)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Switch
+                        contentDescription = "Nu deranja la antrenament"
+                        stateDescription = if (state.effectiveOn) "pornit" else "oprit"
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.clearAndSetSemantics { }) {
+                    ForjaSwitch(checked = state.effectiveOn, onCheckedChange = onToggle)
+                }
+            }
         }
     }
 }

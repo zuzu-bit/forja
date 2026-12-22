@@ -31,6 +31,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -86,6 +89,12 @@ fun WorkoutLiveScreen(onExit: () -> Unit) {
 
     // Muzica: discul de pe video (cât faci seria) și banda de sub inelul pauzei.
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) vm.refreshDnd() }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     // Demonstrația (mută) nu trebuie luată drept muzică de verificarea fără acces.
     DisposableEffect(Unit) {
         Music.ownVideo(context, true)
@@ -147,7 +156,8 @@ fun WorkoutLiveScreen(onExit: () -> Unit) {
             onOpenPlayer = { MusicStarter.openPlayer(context) },
             onNext = { MusicStarter.next(context) },
             onPrevious = { MusicStarter.previous(context) },
-            onOpen = { if (retry) vm.startMusicNow() else MusicStarter.tap(context) }
+            onOpen = { if (retry) vm.startMusicNow() else MusicStarter.tap(context) },
+            onToggleDnd = { vm.toggleLiveDnd() }
         )
     )
 }
@@ -165,7 +175,8 @@ data class LiveActions(
     val onOpenPlayer: () -> Unit = {},
     val onNext: () -> Unit = {},
     val onPrevious: () -> Unit = {},
-    val onOpen: () -> Unit = {}
+    val onOpen: () -> Unit = {},
+    val onToggleDnd: () -> Unit = {}
 )
 
 /** Sesiunea live, fără ViewModel (și pentru capturi): video, serii / pauză, discul și banda muzicii, „Urmează”. */
@@ -208,6 +219,8 @@ fun WorkoutLiveContent(live: LiveState, elapsedSec: Long, disc: DiscUi, showMusi
                     style = monoLabel(9, 0.14f).copy(color = if (live.paused) EmberHot else Accent2)
                 )
                 Row {
+                    OverVideoButton(if (live.dndOn) "DND ✓" else "DND", onClick = actions.onToggleDnd)
+                    Spacer(Modifier.width(8.dp))
                     // Pauza cerută de om (și cu vocea: „pauză” / „continuă”): cronometrul stă, muzica FORJA tace.
                     OverVideoButton(if (live.paused) "Continuă" else "Pauză", onClick = if (live.paused) actions.onResume else actions.onPause)
                     Spacer(Modifier.width(8.dp))

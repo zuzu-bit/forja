@@ -29,6 +29,8 @@ class Prefs(private val context: Context) {
         val focusAllowCalls = booleanPreferencesKey("focus_allow_calls")
         val focusAllowMessages = booleanPreferencesKey("focus_allow_messages")
         val focusIncludeWhatsApp = booleanPreferencesKey("focus_include_whatsapp")
+        val workoutDndOn = booleanPreferencesKey("workout_dnd_on")
+        val runDndOn = booleanPreferencesKey("run_dnd_on")
         val cachedName = stringPreferencesKey("cached_name")
         val geminiKey = stringPreferencesKey("gemini_key")
         val alarmEnabled = booleanPreferencesKey("alarm_enabled")
@@ -258,6 +260,13 @@ class Prefs(private val context: Context) {
 
     val focusIncludeWhatsApp: Flow<Boolean> = context.dataStore.data.map { it[K.focusIncludeWhatsApp] ?: true }
     suspend fun setFocusIncludeWhatsApp(v: Boolean) = context.dataStore.edit { it[K.focusIncludeWhatsApp] = v }
+
+    /** Nu deranja în timpul antrenamentului (exerciții) și în timpul alergărilor/turelor (muzica rămâne activă, VIP-urile trec). */
+    val workoutDndOn: Flow<Boolean> = context.dataStore.data.map { it[K.workoutDndOn] ?: false }
+    suspend fun setWorkoutDndOn(v: Boolean) = context.dataStore.edit { it[K.workoutDndOn] = v }
+
+    val runDndOn: Flow<Boolean> = context.dataStore.data.map { it[K.runDndOn] ?: false }
+    suspend fun setRunDndOn(v: Boolean) = context.dataStore.edit { it[K.runDndOn] = v }
 
     val cachedName: Flow<String> = context.dataStore.data.map { it[K.cachedName] ?: "" }
     suspend fun setCachedName(v: String) = context.dataStore.edit { it[K.cachedName] = v }

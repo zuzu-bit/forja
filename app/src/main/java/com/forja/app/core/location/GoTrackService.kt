@@ -19,6 +19,7 @@ import com.forja.app.ForjaApp
 import com.forja.app.MainActivity
 import com.forja.app.core.data.db.ActivityEntity
 import com.forja.app.core.data.db.ActivityMediaEntity
+import com.forja.app.core.focus.FocusContactShield
 import com.forja.app.core.util.Fmt
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -50,7 +51,8 @@ data class GoState(
     val lastSpeedMps: Double = 0.0,
     val autoMediaOn: Boolean = false,
     val mediaCount: Int = 0,
-    val activeCamera: String = ""        // "" · "back" · "front"
+    val activeCamera: String = "",       // "" · "back" · "front"
+    val dndOn: Boolean = false
 )
 
 /**
@@ -78,16 +80,18 @@ class GoTrackService : Service() {
         }
         when (intent.action) {
             ACTION_STOP -> finish()
+            ACTION_SET_DND -> applyDnd(intent.getBooleanExtra(EXTRA_DND, false))
             else -> begin(
                 sport = intent.getStringExtra(EXTRA_SPORT) ?: "run",
-                autoMedia = intent.getBooleanExtra(EXTRA_AUTO_MEDIA, true)
+                autoMedia = intent.getBooleanExtra(EXTRA_AUTO_MEDIA, true),
+                wantDnd = intent.getBooleanExtra(EXTRA_DND, false)
             )
         }
         return START_NOT_STICKY
     }
 
     @SuppressLint("MissingPermission")
-    private fun begin(sport: String, autoMedia: Boolean) {
+    private fun begin(sport: String, autoMedia: Boolean, wantDnd: Boolean = false) {
         if (state.value.recording) return
         // Fără permisiune de locație nu avem ce înregistra — și Android 14+ ar refuza startForeground.
         if (!(BgLocation.hasFine(this) || BgLocation.hasCoarse(this))) {
@@ -117,14 +121,20 @@ class GoTrackService : Service() {
         }
         capturedDrafts.clear()
         activeInstance = this
+        val app = ForjaApp.from(this)
+        val dndActive = wantDnd && FocusContactShield.hasDndAccess(this)
         state.value = GoState(
             recording = true,
             sport = sport,
             startedAt = System.currentTimeMillis(),
-            autoMediaOn = mediaActive
+            autoMediaOn = mediaActive,
+            dndOn = dndActive
         )
+        if (dndActive) {
+            FocusContactShield.activate(this, FocusContactShield.OWNER_RUNNING)
+            scope.launch { FocusContactShield.syncFromPrefs(this@GoTrackService, app.prefs) }
+        }
         if (mediaActive) startMediaLoop()
-        val app = ForjaApp.from(this)
         val client = LocationServices.getFusedLocationProviderClient(this)
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
             .setMinUpdateDistanceMeters(2f)
@@ -183,6 +193,7 @@ class GoTrackService : Service() {
         try {
             client.requestLocationUpdates(request, callback!!, Looper.getMainLooper())
         } catch (_: SecurityException) {
+            FocusContactShield.deactivate(this, FocusContactShield.OWNER_RUNNING)
             state.value = GoState(sport = sport)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -268,7 +279,26 @@ class GoTrackService : Service() {
         }
     }
 
+    internal fun applyDnd(enable: Boolean): Boolean {
+        if (!state.value.recording) return false
+        if (enable) {
+            if (!FocusContactShield.hasDndAccess(this)) return false
+            val ok = FocusContactShield.activate(this, FocusContactShield.OWNER_RUNNING)
+            state.value = state.value.copy(dndOn = ok)
+            if (ok) {
+                val app = ForjaApp.from(this)
+                scope.launch { FocusContactShield.syncFromPrefs(this@GoTrackService, app.prefs) }
+            }
+            return ok
+        } else {
+            FocusContactShield.deactivate(this, FocusContactShield.OWNER_RUNNING)
+            state.value = state.value.copy(dndOn = false)
+            return true
+        }
+    }
+
     private fun finish() {
+        FocusContactShield.deactivate(this, FocusContactShield.OWNER_RUNNING)
         mediaJob?.cancel()
         mediaJob = null
         callback?.let {
@@ -374,6 +404,7 @@ class GoTrackService : Service() {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
+        FocusContactShield.deactivate(this, FocusContactShield.OWNER_RUNNING)
         mediaJob?.cancel()
         mediaJob = null
         val leftover = synchronized(capturedDrafts) { capturedDrafts.toList().also { capturedDrafts.clear() } }
@@ -390,8 +421,10 @@ class GoTrackService : Service() {
     companion object {
         const val NOTIF_ID = 32
         const val ACTION_STOP = "com.forja.app.go.STOP"
+        const val ACTION_SET_DND = "com.forja.app.go.SET_DND"
         const val EXTRA_SPORT = "sport"
         const val EXTRA_AUTO_MEDIA = "auto_media"
+        const val EXTRA_DND = "dnd"
         const val LIVE_EVERY_MS = 30_000L
         const val LIVE_MAX_POINTS = 500
 
@@ -427,14 +460,29 @@ class GoTrackService : Service() {
             return (distanceM / 1000.0 * perKm).roundToInt()
         }
 
-        fun start(context: Context, sport: String = "run", autoMedia: Boolean = true) {
+        fun start(context: Context, sport: String = "run", autoMedia: Boolean = true, dnd: Boolean = false) {
             try {
                 context.startForegroundService(
                     Intent(context, GoTrackService::class.java)
                         .putExtra(EXTRA_SPORT, sport)
                         .putExtra(EXTRA_AUTO_MEDIA, autoMedia)
+                        .putExtra(EXTRA_DND, dnd)
                 )
             } catch (_: Exception) { }
+        }
+
+        /** Comută „Nu deranja” în timpul unei alergări active (din consola live de pe hartă). */
+        fun setDnd(context: Context, enable: Boolean): Boolean {
+            val svc = activeInstance
+            if (svc != null) return svc.applyDnd(enable)
+            return try {
+                context.startService(
+                    Intent(context, GoTrackService::class.java)
+                        .setAction(ACTION_SET_DND)
+                        .putExtra(EXTRA_DND, enable)
+                )
+                true
+            } catch (_: Exception) { false }
         }
         fun stop(context: Context) {
             try {

@@ -8,6 +8,8 @@ import com.forja.app.core.data.db.ExerciseEntity
 import com.forja.app.core.data.db.PlanEntity
 import com.forja.app.core.data.db.SetLogEntity
 import com.forja.app.core.data.db.WorkoutSessionEntity
+import com.forja.app.core.focus.FocusContactFilter
+import com.forja.app.core.focus.FocusContactShield
 import com.forja.app.core.music.Mix
 import com.forja.app.core.music.Music
 import com.forja.app.core.music.MusicKind
@@ -45,7 +47,9 @@ data class LiveState(
     val paused: Boolean = false,
     val pausedAt: Long = 0L,
     /** Cât a stat sesiunea în pauză până acum (fără pauza în curs). */
-    val pausedMs: Long = 0L
+    val pausedMs: Long = 0L,
+    /** „Nu deranja” activ în timpul sesiunii live (muzica rămâne audibilă, contactele VIP trec). */
+    val dndOn: Boolean = false
 ) {
     val current: ExerciseEntity? get() = exercises.getOrNull(exPos)
     val next: ExerciseEntity? get() = exercises.getOrNull(exPos + 1)
@@ -94,6 +98,11 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
     val music: StateFlow<WorkoutMusicState> = _music.asStateFlow()
     private var musicJob: Job? = null
 
+    /** „Nu deranja” la Antrenament: comutatorul din hub + starea permisiunii și a contactelor VIP. */
+    private val _dnd = MutableStateFlow(WorkoutDndState())
+    val dnd: StateFlow<WorkoutDndState> = _dnd.asStateFlow()
+    private var pendingDndEnable = false
+
     init {
         WorkoutLink.takePendingStart()?.let { wantStart = it }
         viewModelScope.launch {
@@ -115,6 +124,72 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
                 _music.value = _music.value.copy(on = on ?: access, access = access, mix = mix, stopAtEnd = stop)
             }
         }
+        viewModelScope.launch {
+            combine(forja.prefs.workoutDndOn, forja.prefs.focusAllowedContacts, FocusContactShield.stats) { on, allowedJson, stats ->
+                Triple(on, allowedJson, stats)
+            }.collect { (on, allowedJson, stats) ->
+                val access = FocusContactShield.hasDndAccess(forja)
+                val activeNow = FocusContactShield.OWNER_WORKOUT in stats.owners
+                val vipCount = FocusContactFilter.decodeAllowed(allowedJson).size
+                _dnd.value = WorkoutDndState(
+                    on = on,
+                    hasAccess = access,
+                    activeNow = activeNow,
+                    vipCount = vipCount
+                )
+                if (sessionLive && !_live.value.finished && _live.value.dndOn != activeNow) {
+                    setLive(_live.value.copy(dndOn = activeNow))
+                }
+            }
+        }
+    }
+
+    fun refreshDnd() {
+        val access = FocusContactShield.hasDndAccess(forja)
+        FocusContactShield.refreshStats(forja)
+        if (pendingDndEnable && access) {
+            pendingDndEnable = false
+            setDndOn(true)
+        } else {
+            _dnd.value = _dnd.value.copy(
+                hasAccess = access,
+                activeNow = FocusContactShield.isOwnerActive(forja, FocusContactShield.OWNER_WORKOUT)
+            )
+        }
+    }
+
+    fun markPendingDndEnable() {
+        pendingDndEnable = true
+    }
+
+    fun setDndOn(on: Boolean) {
+        _dnd.value = _dnd.value.copy(on = on, hasAccess = FocusContactShield.hasDndAccess(forja))
+        viewModelScope.launch {
+            try { forja.prefs.setWorkoutDndOn(on) } catch (_: Exception) { }
+            if (sessionLive && !_live.value.finished) {
+                if (on && FocusContactShield.hasDndAccess(forja)) {
+                    FocusContactShield.syncFromPrefs(forja, forja.prefs)
+                    val ok = FocusContactShield.activate(forja, FocusContactShield.OWNER_WORKOUT)
+                    setLive(_live.value.copy(dndOn = ok))
+                    if (ok) toast("Nu deranja activat — muzica merge normal.")
+                } else if (!on) {
+                    FocusContactShield.deactivate(forja, FocusContactShield.OWNER_WORKOUT)
+                    setLive(_live.value.copy(dndOn = false))
+                    toast("Nu deranja oprit.")
+                }
+            }
+        }
+    }
+
+    fun toggleLiveDnd() {
+        if (!FocusContactShield.hasDndAccess(forja)) {
+            pendingDndEnable = true
+            FocusContactShield.openDndSettings(forja)
+            toast("Permite accesul „Nu deranja” pentru FORJA.")
+            return
+        }
+        val currentlyActive = FocusContactShield.isOwnerActive(forja, FocusContactShield.OWNER_WORKOUT) || _live.value.dndOn
+        setDndOn(!currentlyActive)
     }
 
     /**
@@ -282,12 +357,20 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
         restJob?.cancel()
         musicPausedByUs = false
         sessionLive = true
+        val wantDnd = _dnd.value.on && FocusContactShield.hasDndAccess(forja)
         setLive(LiveState(
             exercises = exs,
             planName = plan.name,
             exPos = fromExercise.coerceIn(0, exs.size - 1),
-            startedAt = System.currentTimeMillis()
+            startedAt = System.currentTimeMillis(),
+            dndOn = wantDnd
         ))
+        if (wantDnd) {
+            viewModelScope.launch {
+                FocusContactShield.syncFromPrefs(forja, forja.prefs)
+                FocusContactShield.activate(forja, FocusContactShield.OWNER_WORKOUT)
+            }
+        }
         viewModelScope.launch {
             sessionId = dao.insertSession(
                 WorkoutSessionEntity(planId = plan.id, planName = plan.name, startedAt = System.currentTimeMillis())
@@ -380,7 +463,8 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
             // (dacă „Oprește la final”), apoi sunetul „misiune îndeplinită”.
             sessionLive = false
             musicPausedByUs = false
-            setLive(s.copy(resting = false, finished = true, totalSetsDone = done))
+            FocusContactShield.deactivate(forja, FocusContactShield.OWNER_WORKOUT)
+            setLive(s.copy(resting = false, finished = true, totalSetsDone = done, dndOn = false))
             toast("Sesiune încheiată în %d:%02d. Misiune îndeplinită.".format(min, sec))
             MusicStarter.endWorkout(forja, finished = true)
             viewModelScope.launch {
@@ -396,6 +480,7 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
         // „Încheie” (sau Înapoi): se oprește doar muzica pornită de FORJA, fără sunet.
         sessionLive = false
         musicPausedByUs = false
+        FocusContactShield.deactivate(forja, FocusContactShield.OWNER_WORKOUT)
         WorkoutLink.publish(null)
         MusicStarter.endWorkout(forja, finished = false)
         val s = _live.value
@@ -413,6 +498,7 @@ class WorkoutViewModel(app: Application) : AndroidViewModel(app) {
         WorkoutLink.publish(null)
         if (sessionLive) {
             sessionLive = false
+            FocusContactShield.deactivate(forja, FocusContactShield.OWNER_WORKOUT)
             MusicStarter.endWorkout(forja, finished = false)
         }
     }

@@ -24,14 +24,16 @@ import com.forja.app.core.sync.ForjaNotifListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import java.util.concurrent.ConcurrentHashMap
 
-/** Stare live a scutului de contacte (afișată în FocusScreen). */
+/** Stare live a scutului de contacte / Nu deranja (Focus, Antrenament, Alergare). */
 data class ShieldStats(
     val active: Boolean = false,
     val silencedCount: Int = 0,
     val allowedCount: Int = 0,
-    val lastAllowedNames: List<String> = emptyList()
+    val lastAllowedNames: List<String> = emptyList(),
+    val owners: Set<String> = emptySet()
 )
 
 /**
@@ -48,8 +50,26 @@ object FocusContactShield {
     private const val TAG = "FocusContactShield"
     private const val PREF_FILE = "forja_focus_shield"
     private const val K_ACTIVE = "shield_active"
+    private const val K_OWNERS = "shield_owners"
     private const val K_PREV_FILTER = "prev_filter"
+    private const val K_PREV_POLICY_SAVED = "prev_policy_saved"
+    private const val K_PREV_POLICY_CATS = "prev_policy_cats"
+    private const val K_PREV_POLICY_CALLS = "prev_policy_calls"
+    private const val K_PREV_POLICY_MSGS = "prev_policy_msgs"
+    private const val K_PREV_POLICY_SUPP = "prev_policy_supp"
     private const val K_ENABLED = "enabled"
+
+    const val OWNER_FOCUS = "focus"
+    const val OWNER_WORKOUT = "workout"
+    const val OWNER_RUNNING = "running"
+
+    internal fun parseOwners(raw: String?, legacyActive: Boolean): Set<String> {
+        val parsed = (raw ?: "").split("|").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        return if (parsed.isEmpty() && legacyActive) setOf(OWNER_FOCUS) else parsed
+    }
+
+    internal fun encodeOwners(owners: Set<String>): String =
+        owners.map { it.trim() }.filter { it.isNotEmpty() }.sorted().joinToString("|")
     private const val K_ALLOWED_JSON = "allowed_json"
     private const val K_CALLS = "allow_calls"
     private const val K_MESSAGES = "allow_messages"
@@ -61,7 +81,7 @@ object FocusContactShield {
     private const val MSG_DEBOUNCE_MS = 2500L
     private const val CALL_MAX_RING_MS = 35_000L
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val lastMsgAlertAt = ConcurrentHashMap<String, Long>()
     private val silencedKeysSeen = ConcurrentHashMap<String, Long>()
 
@@ -122,46 +142,128 @@ object FocusContactShield {
 
     fun isActive(ctx: Context): Boolean = sp(ctx).getBoolean(K_ACTIVE, false)
 
+    fun activeOwners(ctx: Context): Set<String> {
+        val p = sp(ctx)
+        return parseOwners(p.getString(K_OWNERS, ""), p.getBoolean(K_ACTIVE, false))
+    }
+
+    fun isOwnerActive(ctx: Context, owner: String): Boolean = owner in activeOwners(ctx)
+
+    /** Sincronizează lista de contacte VIP din DataStore înainte de pornirea DND din Antrenament sau Alergare. */
+    suspend fun syncFromPrefs(ctx: Context, prefs: com.forja.app.core.data.Prefs) {
+        try {
+            val allowedJson = prefs.focusAllowedContacts.firstOrNull() ?: "[]"
+            val allowCalls = prefs.focusAllowCalls.firstOrNull() ?: true
+            val allowMessages = prefs.focusAllowMessages.firstOrNull() ?: true
+            val includeWhatsApp = prefs.focusIncludeWhatsApp.firstOrNull() ?: true
+            sp(ctx).edit()
+                .putString(K_ALLOWED_JSON, allowedJson)
+                .putBoolean(K_CALLS, allowCalls)
+                .putBoolean(K_MESSAGES, allowMessages)
+                .putBoolean(K_WHATSAPP, includeWhatsApp)
+                .apply()
+            refreshStats(ctx)
+        } catch (_: Exception) { }
+    }
+
     fun refreshStats(ctx: Context) {
         val p = sp(ctx)
+        val active = p.getBoolean(K_ACTIVE, false)
+        val owners = if (active) parseOwners(p.getString(K_OWNERS, ""), true) else emptySet()
         val names = (p.getString(K_LAST_NAMES, "") ?: "")
             .split("|").map { it.trim() }.filter { it.isNotEmpty() }
         _stats.value = ShieldStats(
-            active = p.getBoolean(K_ACTIVE, false),
+            active = active,
             silencedCount = p.getInt(K_SILENCED, 0),
             allowedCount = p.getInt(K_ALLOWED, 0),
-            lastAllowedNames = names
+            lastAllowedNames = names,
+            owners = owners
         )
     }
 
-    /** Activează scutul: salvează starea DND curentă și trece telefonul în „Doar alarme” (liniște totală). */
-    fun activate(ctx: Context): Boolean {
+    private fun applyFilterForOwners(nm: NotificationManager, owners: Set<String>) {
+        val needsMedia = OWNER_WORKOUT in owners || OWNER_RUNNING in owners
+        if (needsMedia && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val mediaPolicy = NotificationManager.Policy(
+                    NotificationManager.Policy.PRIORITY_CATEGORY_MEDIA or NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS,
+                    0,
+                    0,
+                    0
+                )
+                nm.notificationPolicy = mediaPolicy
+                if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
+                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                }
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "media policy fallback to ALARMS: ${e.message}")
+            }
+        }
+        if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALARMS) {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
+        }
+    }
+
+    private fun restoreSavedPolicyIfAny(nm: NotificationManager, p: android.content.SharedPreferences) {
+        if (!p.getBoolean(K_PREV_POLICY_SAVED, false)) return
+        try {
+            val prevPol = NotificationManager.Policy(
+                p.getInt(K_PREV_POLICY_CATS, NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS),
+                p.getInt(K_PREV_POLICY_CALLS, 0),
+                p.getInt(K_PREV_POLICY_MSGS, 0),
+                p.getInt(K_PREV_POLICY_SUPP, 0)
+            )
+            nm.notificationPolicy = prevPol
+        } catch (e: Exception) {
+            Log.w(TAG, "restore notificationPolicy failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Activează „Nu deranja” pentru modulul [owner] (`focus`, `workout`, `running`):
+     * - la prima activare salvează filtrul și politica DND anterioară;
+     * - pentru `workout` și `running` păstrează sunetul media (Spotify / demonstrații) activ, blocând apelurile și notificările
+     *   (cu excepția contactelor VIP permise, care trec prin canalul de alarmă).
+     */
+    fun activate(ctx: Context, owner: String = OWNER_FOCUS): Boolean {
         val appCtx = ctx.applicationContext
         if (!hasDndAccess(appCtx)) {
-            Log.w(TAG, "DND access missing; cannot silence system")
+            Log.w(TAG, "DND access missing; cannot silence system for $owner")
             return false
         }
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         val p = sp(appCtx)
         val wasActive = p.getBoolean(K_ACTIVE, false)
+        val curOwners = if (wasActive) parseOwners(p.getString(K_OWNERS, ""), true) else emptySet()
+        val nextOwners = curOwners + owner
         try {
-            if (!wasActive) {
+            val ed = p.edit()
+            if (!wasActive || curOwners.isEmpty()) {
                 val prev = nm.currentInterruptionFilter
-                p.edit()
-                    .putInt(K_PREV_FILTER, prev)
-                    .putBoolean(K_ACTIVE, true)
+                val pol = try { nm.notificationPolicy } catch (_: Exception) { null }
+                ed.putInt(K_PREV_FILTER, prev)
                     .putInt(K_SILENCED, 0)
                     .putInt(K_ALLOWED, 0)
                     .putString(K_LAST_NAMES, "")
-                    .apply()
+                if (pol != null) {
+                    ed.putBoolean(K_PREV_POLICY_SAVED, true)
+                        .putInt(K_PREV_POLICY_CATS, pol.priorityCategories)
+                        .putInt(K_PREV_POLICY_CALLS, pol.priorityCallSenders)
+                        .putInt(K_PREV_POLICY_MSGS, pol.priorityMessageSenders)
+                        .putInt(K_PREV_POLICY_SUPP, pol.suppressedVisualEffects)
+                } else {
+                    ed.putBoolean(K_PREV_POLICY_SAVED, false)
+                }
                 silencedKeysSeen.clear()
                 lastMsgAlertAt.clear()
             }
-            if (nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALARMS) {
-                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
-            }
+            ed.putBoolean(K_ACTIVE, true)
+                .putString(K_OWNERS, encodeOwners(nextOwners))
+                .apply()
+            applyFilterForOwners(nm, nextOwners)
             refreshStats(appCtx)
-            if (!wasActive) Log.i(TAG, "Shield activated (DND=ALARMS)")
+            if (owner !in curOwners) Log.i(TAG, "Shield activated for owner=$owner (owners=$nextOwners)")
             return true
         } catch (e: Exception) {
             Log.w(TAG, "activate failed: ${e.message}")
@@ -169,29 +271,56 @@ object FocusContactShield {
         }
     }
 
-    /** Dezactivează scutul și restabilește exact starea DND pe care o avea telefonul înainte de Focus. */
-    fun deactivate(ctx: Context) {
+    /**
+     * Eliberează „Nu deranja” pentru modulul [owner]; dacă niciun alt modul nu mai e activ,
+     * restabilește exact politica și starea DND inițială a telefonului.
+     */
+    fun deactivate(ctx: Context, owner: String = OWNER_FOCUS) {
         val appCtx = ctx.applicationContext
-        stopVipRing(appCtx)
         val p = sp(appCtx)
         if (!p.getBoolean(K_ACTIVE, false)) {
+            stopVipRing(appCtx)
             refreshStats(appCtx)
             return
         }
+        val curOwners = parseOwners(p.getString(K_OWNERS, ""), true)
+        if (owner !in curOwners) {
+            refreshStats(appCtx)
+            return
+        }
+        val remaining = curOwners - owner
+        if (remaining.isNotEmpty()) {
+            p.edit().putString(K_OWNERS, encodeOwners(remaining)).apply()
+            try {
+                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                    applyFilterForOwners(nm, remaining)
+                }
+            } catch (_: Exception) { }
+            Log.i(TAG, "Shield owner=$owner released; still active for $remaining")
+            refreshStats(appCtx)
+            return
+        }
+        stopVipRing(appCtx)
         val prev = p.getInt(K_PREV_FILTER, NotificationManager.INTERRUPTION_FILTER_ALL)
-        p.edit().putBoolean(K_ACTIVE, false).apply()
         try {
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                restoreSavedPolicyIfAny(nm, p)
                 val target = if (prev == NotificationManager.INTERRUPTION_FILTER_UNKNOWN) {
                     NotificationManager.INTERRUPTION_FILTER_ALL
                 } else prev
                 nm.setInterruptionFilter(target)
-                Log.i(TAG, "Shield deactivated, restored DND filter=$target")
+                Log.i(TAG, "Shield deactivated (last owner=$owner), restored DND filter=$target")
             }
         } catch (e: Exception) {
             Log.w(TAG, "deactivate restore failed: ${e.message}")
         }
+        p.edit()
+            .putBoolean(K_ACTIVE, false)
+            .putString(K_OWNERS, "")
+            .putBoolean(K_PREV_POLICY_SAVED, false)
+            .apply()
         refreshStats(appCtx)
     }
 

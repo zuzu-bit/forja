@@ -6,8 +6,10 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -38,8 +40,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +61,8 @@ import com.forja.app.core.data.db.PlaceEntity
 import com.forja.app.core.designsystem.*
 import com.forja.app.core.designsystem.components.*
 import com.forja.app.core.explore.ExploreSync
+import com.forja.app.core.focus.FocusContactFilter
+import com.forja.app.core.focus.FocusContactShield
 import com.forja.app.core.location.BgLocation
 import com.forja.app.core.location.GoTrackService
 import com.forja.app.core.map.ExploreStats
@@ -129,6 +139,36 @@ fun MapScreen(
         }
     }
     val runAutoMedia by app.prefs.runAutoMedia.collectAsState(initial = true)
+    val runDndOn by app.prefs.runDndOn.collectAsState(initial = false)
+    val allowedContactsJson by app.prefs.focusAllowedContacts.collectAsState(initial = "[]")
+    val vipCount = remember(allowedContactsJson) { FocusContactFilter.decodeAllowed(allowedContactsJson).size }
+    var hasDnd by remember { mutableStateOf(FocusContactShield.hasDndAccess(context)) }
+    var pendingRunDnd by remember { mutableStateOf(false) }
+
+    fun refreshRunDnd() {
+        val granted = FocusContactShield.hasDndAccess(context)
+        hasDnd = granted
+        if (pendingRunDnd && granted) {
+            pendingRunDnd = false
+            scope.launch { app.prefs.setRunDndOn(true) }
+            if (GoTrackService.state.value.recording) {
+                GoTrackService.setDnd(context, true)
+            }
+            toast.show("Nu deranja e pregătit pentru alergări.")
+        }
+    }
+
+    val dndPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshRunDnd()
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) refreshRunDnd()
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     val bgPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasBackground = granted
         if (granted) {
@@ -695,6 +735,50 @@ fun MapScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (go.dndOn) Color(0x262FBE71) else Surface2)
+                                    .border(
+                                        1.dp,
+                                        if (go.dndOn) Positive.copy(alpha = 0.8f) else StrokeCardStrong,
+                                        CircleShape
+                                    )
+                                    .pressable({
+                                        if (!FocusContactShield.hasDndAccess(context)) {
+                                            pendingRunDnd = true
+                                            toast.show("Permite accesul „Nu deranja” pentru FORJA.")
+                                            try {
+                                                dndPermLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                                            } catch (_: Exception) {
+                                                FocusContactShield.openDndSettings(context)
+                                            }
+                                        } else {
+                                            val next = !go.dndOn
+                                            scope.launch { app.prefs.setRunDndOn(next) }
+                                            GoTrackService.setDnd(context, next)
+                                            toast.show(
+                                                if (next) "Nu deranja activat în cursă — muzica merge."
+                                                else "Nu deranja oprit."
+                                            )
+                                        }
+                                    }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val iconTint = if (go.dndOn) Positive else TextSecondary
+                                Canvas(Modifier.size(16.dp)) {
+                                    val r = size.minDimension * 0.44f
+                                    drawCircle(color = iconTint, radius = r, style = Stroke(width = 1.7.dp.toPx()))
+                                    drawLine(
+                                        color = iconTint,
+                                        start = Offset(center.x - r * 0.48f, center.y),
+                                        end = Offset(center.x + r * 0.48f, center.y),
+                                        strokeWidth = 2.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                            Box(
+                                Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
                                     .background(Surface2)
@@ -730,7 +814,7 @@ fun MapScreen(
                             }
                         }
                     }
-                    if (go.autoMediaOn) {
+                    if (go.autoMediaOn || go.dndOn) {
                         Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier
@@ -740,23 +824,32 @@ fun MapScreen(
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Filled.PhotoCamera,
-                                contentDescription = null,
-                                tint = Accent2,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            val camText = when (go.activeCamera) {
-                                "front" -> " · FAȚĂ"
-                                "back" -> " · SPATE"
-                                else -> " · AUTO SPATE/FAȚĂ"
+                            if (go.autoMediaOn) {
+                                Icon(
+                                    Icons.Filled.PhotoCamera,
+                                    contentDescription = null,
+                                    tint = Accent2,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                val camText = when (go.activeCamera) {
+                                    "front" -> " · FAȚĂ"
+                                    "back" -> " · SPATE"
+                                    else -> " · AUTO SPATE/FAȚĂ"
+                                }
+                                val cntWord = if (go.mediaCount == 1) "MOMENT" else "MOMENTE"
+                                val dndSuffix = if (go.dndOn) " · DND ACTIV" else ""
+                                Text(
+                                    "AMINTIRI AUTO · ${go.mediaCount} $cntWord$camText$dndSuffix",
+                                    style = monoLabel(8, 0.12f).copy(color = TextSecondary)
+                                )
+                            } else {
+                                Text(
+                                    if (vipCount > 0) "NU DERANJA ACTIV · $vipCount VIP PERMISE · MUZICA MERGE"
+                                    else "NU DERANJA ACTIV · MUZICA MERGE",
+                                    style = monoLabel(8, 0.12f).copy(color = Positive)
+                                )
                             }
-                            val cntWord = if (go.mediaCount == 1) "MOMENT" else "MOMENTE"
-                            Text(
-                                "AMINTIRI AUTO · ${go.mediaCount} $cntWord$camText",
-                                style = monoLabel(8, 0.12f).copy(color = TextSecondary)
-                            )
                         }
                     }
                 }
@@ -864,7 +957,7 @@ fun MapScreen(
                 Spacer(Modifier.height(4.dp))
                 Text("Consola și caloriile se adaptează sportului.", style = BodySmall)
                 Spacer(Modifier.height(12.dp))
-                ForjaCard(Modifier.fillMaxWidth().padding(bottom = 12.dp), fill = Surface2, padding = 12.dp) {
+                ForjaCard(Modifier.fillMaxWidth().padding(bottom = 10.dp), fill = Surface2, padding = 12.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.PhotoCamera, null, tint = if (runAutoMedia && hasCamera) Accent2 else TextDim, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(10.dp))
@@ -889,6 +982,51 @@ fun MapScreen(
                         )
                     }
                 }
+                ForjaCard(Modifier.fillMaxWidth().padding(bottom = 12.dp), fill = Surface2, padding = 12.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val dndTint = if (runDndOn && hasDnd) Accent2 else TextDim
+                        Canvas(Modifier.size(20.dp)) {
+                            val r = size.minDimension * 0.44f
+                            drawCircle(color = dndTint, radius = r, style = Stroke(width = 1.8.dp.toPx()))
+                            drawLine(
+                                color = dndTint,
+                                start = Offset(center.x - r * 0.48f, center.y),
+                                end = Offset(center.x + r * 0.48f, center.y),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Nu deranja în cursă", style = BodyStrong.copy(fontSize = 14.sp))
+                            Text(
+                                when {
+                                    !hasDnd -> "Permite accesul „Nu deranja” ca să alergi fără întreruperi."
+                                    vipCount > 0 -> "Liniște pe traseu ($vipCount ${if (vipCount == 1) "contact VIP permis" else "contacte VIP permise"}). Muzica merge."
+                                    else -> "Fără apeluri sau notificări pe traseu. Muzica și ghidajul merg normal."
+                                },
+                                style = BodyTiny.copy(color = TextSecondary)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ForjaSwitch(
+                            checked = runDndOn && hasDnd,
+                            onCheckedChange = { want ->
+                                if (want && !hasDnd) {
+                                    pendingRunDnd = true
+                                    toast.show("Permite accesul „Nu deranja” pentru FORJA.")
+                                    try {
+                                        dndPermLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                                    } catch (_: Exception) {
+                                        FocusContactShield.openDndSettings(context)
+                                    }
+                                } else {
+                                    scope.launch { app.prefs.setRunDndOn(want) }
+                                }
+                            }
+                        )
+                    }
+                }
                 @Composable
                 fun sportOption(label: String, sub: String, sport: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
                     ForjaCard(
@@ -897,8 +1035,17 @@ fun MapScreen(
                             .padding(bottom = 8.dp)
                             .pressable({
                                 sportOpen = false
-                                GoTrackService.start(context, sport, autoMedia = runAutoMedia && hasCamera)
-                                toast.show("GO. Fiecare metru se vede.")
+                                val useDnd = runDndOn && hasDnd
+                                GoTrackService.start(
+                                    context,
+                                    sport,
+                                    autoMedia = runAutoMedia && hasCamera,
+                                    dnd = useDnd
+                                )
+                                toast.show(
+                                    if (useDnd) "GO · Nu deranja activat."
+                                    else "GO. Fiecare metru se vede."
+                                )
                             }),
                         fill = Surface2, padding = 14.dp
                     ) {

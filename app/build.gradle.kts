@@ -22,7 +22,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 35
-        versionCode = 92 // 92 = Inventar v3 Claude-Max precision: protecție notițe/acte, Gemini 3.8 Flash pe clustere, separare Meme/Școală/Cumpărături
+        versionCode = 93 // 93 = Nu deranja (DND media-safe + VIP contacte) la Exerciții (Antrenament) și Running (GO)
         versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).

@@ -96,12 +96,31 @@ class ForjaApp : Application(), coil.ImageLoaderFactory {
             try { com.forja.app.feature.nutrition.GalleryScan.cancelDaily(this@ForjaApp) } catch (_: Exception) { }
         }
         appScope.launch {
+            // La pornire rece nu există sesiune live de antrenament sau alergare (START_NOT_STICKY) — eliberăm DND-ul rămas orfan.
+            try {
+                if (!com.forja.app.core.location.GoTrackService.state.value.recording) {
+                    com.forja.app.core.focus.FocusContactShield.deactivate(
+                        this@ForjaApp,
+                        com.forja.app.core.focus.FocusContactShield.OWNER_RUNNING
+                    )
+                }
+                com.forja.app.core.focus.FocusContactShield.deactivate(
+                    this@ForjaApp,
+                    com.forja.app.core.focus.FocusContactShield.OWNER_WORKOUT
+                )
+            } catch (_: Exception) { }
             // Paznicul Focus/Detox repornește dacă era activ (ucis de sistem, update etc.).
             try {
                 val focusOn = prefs.focusActive.first()
                 val detoxOn = prefs.detoxUntil.first() > System.currentTimeMillis()
-                if (focusOn || detoxOn) {
+                val shieldStandalone = prefs.focusShieldUntil.first() > System.currentTimeMillis()
+                if (focusOn || detoxOn || shieldStandalone) {
                     com.forja.app.core.focus.FocusMonitorService.start(this@ForjaApp)
+                } else {
+                    com.forja.app.core.focus.FocusContactShield.deactivate(
+                        this@ForjaApp,
+                        com.forja.app.core.focus.FocusContactShield.OWNER_FOCUS
+                    )
                 }
             } catch (_: Exception) { }
         }

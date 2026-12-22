@@ -115,4 +115,21 @@ class WorkoutMusicStateTest {
             assertFalse(c, c.contains('ş') || c.contains('ţ') || c.contains('Ş') || c.contains('Ţ'))
         }
     }
+
+    @Test fun workoutDndStateLabelsReflectAccessVipAndActiveStatus() {
+        val off = WorkoutDndState(on = false, hasAccess = true, activeNow = false, vipCount = 2)
+        assertFalse(off.effectiveOn)
+        assertEquals("OPRIT · FĂRĂ APELURI ÎN SERII", off.label)
+
+        val needPerm = WorkoutDndState(on = true, hasAccess = false, activeNow = false, vipCount = 0)
+        assertFalse(needPerm.effectiveOn)
+        assertEquals("CERE ACCES NU DERANJA", needPerm.label)
+
+        val armedVip = WorkoutDndState(on = true, hasAccess = true, activeNow = false, vipCount = 2)
+        assertTrue(armedVip.effectiveOn)
+        assertEquals("LA SESIUNE · 2 VIP PERMISE", armedVip.label)
+
+        val liveNoVip = WorkoutDndState(on = true, hasAccess = true, activeNow = true, vipCount = 0)
+        assertEquals("ACTIV · MUZICA MERGE", liveNoVip.label)
+    }
 }

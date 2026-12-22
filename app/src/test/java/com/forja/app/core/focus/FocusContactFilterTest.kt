@@ -138,4 +138,18 @@ class FocusContactFilterTest {
         assertEquals(allowed, decoded)
         assertEquals(emptyList<AllowedContact>(), FocusContactFilter.decodeAllowed("broken-json"))
     }
+
+    @Test
+    fun multiOwnerDndCodecPreservesConcurrentFocusWorkoutAndRunning() {
+        assertEquals(emptySet<String>(), FocusContactShield.parseOwners("", legacyActive = false))
+        assertEquals(setOf(FocusContactShield.OWNER_FOCUS), FocusContactShield.parseOwners("", legacyActive = true))
+
+        val both = setOf(FocusContactShield.OWNER_RUNNING, FocusContactShield.OWNER_WORKOUT)
+        val raw = FocusContactShield.encodeOwners(both)
+        assertEquals("running|workout", raw)
+        assertEquals(both, FocusContactShield.parseOwners(raw, legacyActive = true))
+
+        val afterWorkoutEnds = FocusContactShield.parseOwners(raw, legacyActive = true) - FocusContactShield.OWNER_WORKOUT
+        assertEquals(setOf(FocusContactShield.OWNER_RUNNING), afterWorkoutEnds)
+    }
 }
