@@ -186,7 +186,7 @@ fun InventoryFoldersContent(state: FoldersUiState, actions: FoldersActions, modi
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HeroCount(state.folders.size) { InEase.transform((intro.value * introMs / 700f).coerceIn(0f, 1f)) }
+                        HeroCount(state.folders.size) { InEase.transform(intro.value.coerceIn(0f, 1f)) }
                         Column(Modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 if (state.folders.size == 1) "colecție" else "colecții",
@@ -399,7 +399,7 @@ private fun BottomBar(modifier: Modifier = Modifier, content: @Composable () -> 
 
 @Composable
 private fun HeroCount(n: Int, progress: () -> Float) {
-    Text(fmtCount((n * progress()).toInt()), style = hero(62, 54), modifier = Modifier.semantics { contentDescription = "$n dosare" })
+    Text(fmtCount(kotlin.math.round(n * progress()).toInt()), style = hero(62, 54), modifier = Modifier.semantics { contentDescription = "$n dosare" })
 }
 
 private fun Modifier.introLayer(p: () -> Float): Modifier = graphicsLayer {

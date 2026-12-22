@@ -196,7 +196,7 @@ function cooldownFor(info) {
 }
 
 // ── Preferința pe sarcină: o sortare stabilă peste lista descoperită (nimic fixat în cod în afară de familii) ──
-export const QUALITY_TASKS = new Set(["meal", "sleep-summary", "sleep-talk-summary", "organize-classify"]);
+export const QUALITY_TASKS = new Set(["meal", "sleep-summary", "sleep-talk-summary", "organize-classify", "organize-clusters-v3"]);
 export const PLAN_TASKS = new Set(["organize-plan", "organize-refine"]);
 export const BULK_TASKS = new Set(["organize", "organize-clusters"]);
 function family(name) {

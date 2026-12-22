@@ -56,7 +56,7 @@ internal object ClustersApi {
     )
 
     @Serializable
-    data class ClustersRequest(val clusters: List<ClusterIn>, val locale: String = "ro")
+    data class ClustersRequest(val clusters: List<ClusterIn>, val locale: String = "ro", val quality: Boolean = true)
 
     @Serializable
     data class ClusterOut(

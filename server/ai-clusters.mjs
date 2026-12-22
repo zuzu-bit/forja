@@ -19,7 +19,7 @@ export const CLUSTER_NAME_MAX = 24;
 // Workers (≤ 8 descrieri în paralel + textul) să mai aibă timp după un Gemini care a picat lent.
 export const CLUSTERS_TIMEOUT_MS = 40_000;
 export const CLUSTERS_TOTAL_TIMEOUT_MS = 70_000;
-export const CLUSTER_CATEGORIES = ["Călătorii", "Evenimente", "Familie", "Prieteni", "Mâncare", "Natură", "Animale", "Sport", "Acte", "Capturi", "Meme", "Muncă", "Diverse"];
+export const CLUSTER_CATEGORIES = ["Călătorii", "Evenimente", "Familie", "Prieteni", "Școală", "Mâncare", "Natură", "Animale", "Sport", "Acte", "Capturi", "Meme", "Muncă", "Cumpărături", "Diverse"];
 const LUNI = ["ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sep", "oct", "noi", "dec"];
 const MIN_TS = Date.UTC(1990, 0, 1);
 
@@ -44,6 +44,7 @@ const CLUSTERS_RULES =
   "bonuri, poze ale unor ecrane). „da” pentru amintiri (oameni, locuri, evenimente, animale) și pentru acte. La orice îndoială " +
   "alege „poate”, niciodată „nu”. " +
   "Motivul: o propoziție scurtă (cel mult 12 cuvinte) despre ce se vede; la „nu” spune de ce e inutil. " +
+  "Atenție la contextul vizual: săli de clasă, bănci, table, caiete, scheme, formule sau uniforme de academie și instrucție sunt categoria Școală (de exemplu „Academie · dec 2026”, „Cursuri · noi 2026”), nu „Excursie”; meme-urile și glumele cu text sunt „Meme”, nu „Capturi utile”; produsele, gențile, hainele sau medicamentele fotografiate sunt „Cumpărături”, nu „Diverse”. " +
   "Miniaturile fiecărui grup sunt etichetate [grup <id> · k/n]; un grup fără miniaturi se numește doar din date.";
 
 // Workers AI: modelul de vedere descrie în engleză (la asta e bun), modelul de text scrie numele în română.
@@ -149,7 +150,7 @@ export function parseClustersRequest(body) {
       thumbs,
     });
   }
-  return { clusters, tzOffsetMin };
+  return { clusters, tzOffsetMin, quality: body.quality === true };
 }
 
 /** Datele grupurilor pentru prompt (fără miniaturi): id, câte poze, perioada, locul, indiciile, câte miniaturi are. */
@@ -225,7 +226,7 @@ function cleanReason(raw) {
   return s.length > 160 ? cutWords(s, 160) : s;
 }
 const fold = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
-const CATEGORY_SYNONYMS = { documente: "Acte", document: "Acte", acte: "Acte", screenshot: "Capturi", "capturi de ecran": "Capturi", mancare: "Mâncare", peisaje: "Natură", calatorie: "Călătorii", vacanta: "Călătorii", eveniment: "Evenimente" };
+const CATEGORY_SYNONYMS = { documente: "Acte", document: "Acte", acte: "Acte", screenshot: "Capturi", "capturi de ecran": "Capturi", mancare: "Mâncare", peisaje: "Natură", calatorie: "Călătorii", vacanta: "Călătorii", eveniment: "Evenimente", scoala: "Școală", studii: "Școală", cursuri: "Școală", facultate: "Școală", academie: "Școală", instructie: "Școală", notite: "Școală", cumparaturi: "Cumpărături", produse: "Cumpărături", shopping: "Cumpărături" };
 /** Categoria în lista fixă (fără diacritice, singular/plural prin primele 5 litere, câteva sinonime); altfel „Diverse”. */
 export function normalizeCategory(raw) {
   const k = fold(raw);
@@ -281,12 +282,12 @@ export function sanitizeClusters(parsed, clusters, { seen = null } = {}) {
  * Numește un lot deja validat (parseClustersRequest): routerul AI cu schema dinamică (id-urile cererii) și pozele pe furnizor.
  * Întoarce {out: {clusters, provider, model}, r} (r = rezultatul routerului, pentru jurnal) sau aruncă AiError cu `attempts`.
  */
-export async function nameClusters(env, { clusters }) {
+export async function nameClusters(env, { clusters, quality = false }) {
   const { images, byProvider } = clusterImages(clusters);
   const r = await visionJson(env, {
-    task: "organize-clusters", system: CLUSTERS_SYSTEM, prompt: clustersPrompt(clusters),
+    task: quality ? "organize-clusters-v3" : "organize-clusters", system: CLUSTERS_SYSTEM, prompt: clustersPrompt(clusters),
     images, imagesByProvider: byProvider, describeConcurrency: 4,
-    schema: clustersSchema(clusters.map((c) => c.id)), maxTokens: 1500,
+    schema: clustersSchema(clusters.map((c) => c.id)), maxTokens: quality ? 2400 : 1500,
     timeoutMs: CLUSTERS_TIMEOUT_MS, totalTimeoutMs: CLUSTERS_TOTAL_TIMEOUT_MS,
   });
   const seen = Array.isArray(r.visionLabels) ? new Set(r.visionLabels.map((l) => String(l).replace(/^grup /, ""))) : null;

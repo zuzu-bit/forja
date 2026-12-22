@@ -113,14 +113,16 @@ internal object PhotoPipeline {
         clusters: List<ClusterRec>
     ): Triple<Map<String, ItemRec>, List<ClusterRec>, Map<String, NameRec>> {
         val auth = AiGate.auth(ctl.app) ?: return Triple(byId, clusters, emptyMap())
-        val mixedClusters = clusters.filter { it.kind == InvRules.KIND_RECEIVED || it.kind == InvRules.KIND_SCREENS }
+        val mixedClusters = clusters.filter {
+            it.kind == InvRules.KIND_RECEIVED || it.kind == InvRules.KIND_SCREENS || (it.place.isNullOrBlank() && it.count <= 25)
+        }
         if (mixedClusters.isEmpty()) return Triple(byId, clusters, emptyMap())
 
         val candidates = mixedClusters
             .flatMap { c -> c.itemIds.mapNotNull { byId[it] } }
-            .filter { !it.video && it.localReason == null && !it.favorite }
+            .filter { !it.video && it.localReason != DeleteReason.Duplicate && !it.favorite }
             .sortedByDescending { it.takenAt }
-            .take(32)
+            .take(40)
         if (candidates.isEmpty()) return Triple(byId, clusters, emptyMap())
 
         val engine = CleanupEngine(ctl.ctx, ctl.app.prefs)
@@ -177,8 +179,15 @@ internal object PhotoPipeline {
                 "Acte", "Facturi" -> "sem_acte" to NameRec("Acte și Facturi", "Acte", "Acte", "da", v.reason.ifBlank { "Acte și facturi extrase din chat și capturi." }, ai = true)
                 "Bonuri" -> "sem_bonuri" to NameRec("Bonuri și Garanții", "Acte", "Acte", "da", v.reason.ifBlank { "Bonuri fiscale și garanții păstrate separat." }, ai = true)
                 "Bilete" -> "sem_bilete" to NameRec("Bilete și Rezervări", "Călătorii", "Călătorii", "da", v.reason.ifBlank { "Bilete și coduri de îmbarcare găsite în capturi." }, ai = true)
-                "Note" -> "sem_note" to NameRec("Note și Rețete", "Muncă", "Muncă", "da", v.reason.ifBlank { "Notițe, liste și informații salvate." }, ai = true)
+                "Școală" -> "sem_scoala" to NameRec("Cursuri și Scheme", "Școală", "Școală", "da", v.reason.ifBlank { "Notițe de curs, formule și scheme de studiu." }, ai = true)
+                "Note" -> "sem_note" to NameRec("Notițe și Liste", "Școală", "Școală", "da", v.reason.ifBlank { "Notițe, liste și informații salvate." }, ai = true)
+                "Meme" -> "sem_meme" to NameRec("Meme și Umor", "Meme", "Meme", "poate", v.reason.ifBlank { "Glume, citate și meme-uri salvate." }, ai = true)
+                "Cumpărături" -> "sem_shop" to NameRec("Produse și Cumpărături", "Cumpărături", "Cumpărături", "da", v.reason.ifBlank { "Produse, obiecte și articole fotografiate." }, ai = true)
                 else -> null
+            }
+            // Protecție semantică: dacă AI-ul a recunoscut un act, bilet sau curs/notiță, anulăm orice motiv local non-duplicat
+            if (v.semanticTag in setOf("Acte", "Facturi", "Bonuri", "Bilete", "Școală", "Note") && rec.localReason != null && rec.localReason != DeleteReason.Duplicate) {
+                updatedItems[id] = rec.copy(localReason = null)
             }
             if (splitInfo != null) {
                 extracted.getOrPut(splitInfo.first) { ArrayList() } += id
@@ -238,10 +247,14 @@ internal object PhotoPipeline {
                 count = f.itemIds.size,
                 bytes = bytes,
                 period = period,
-                semanticTag = f.theme.ifBlank { "Diverse" },
+                semanticTag = f.badge.ifBlank { f.theme.ifBlank { "Diverse" } },
                 defaultName = f.name,
                 canTrash = false,
-                sampleTitles = listOfNotNull(f.name, f.rationale.takeIf { it.isNotBlank() })
+                sampleTitles = listOfNotNull(
+                    f.name,
+                    f.badge.takeIf { it.isNotBlank() },
+                    f.rationale.takeIf { it.isNotBlank() }
+                ).distinct()
             )
         }
         val res = OrganizerV3Api.plan(auth, groups, ctl.meta.userPrompt, "photos")

@@ -240,8 +240,8 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
 
     companion object {
         const val ROOT_RELATIVE = "Pictures/FORJA Curățenie/"
-        const val TINY_BYTES = 60_000L
-        const val TINY_PX = 300
+        const val TINY_BYTES = 18_000L
+        const val TINY_PX = 200
         const val LARGE_IMAGE_BYTES = 8_000_000L
         const val LARGE_VIDEO_BYTES = 200_000_000L
         const val SIMILAR_MAX_DISTANCE = 8
@@ -436,9 +436,6 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
                                 }
                                 try {
                                     val isScreen = !item.isVideo && (hit?.isScreenshot ?: isScreenshot(item, displaySizes))
-                                    val tinyByBytes = item.sizeBytes in 1..TINY_BYTES
-                                    val tinyByPx = item.width > 0 && item.height > 0 && min(item.width, item.height) < TINY_PX
-                                    val isTiny = tinyByBytes || (!item.isVideo && tinyByPx)
                                     val largeLimit = if (item.isVideo) LARGE_VIDEO_BYTES else LARGE_IMAGE_BYTES
                                     val isLarge = item.sizeBytes > largeLimit
 
@@ -458,6 +455,12 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
                                             )
                                         else -> visualPrint(item.uri)
                                     }
+                                    val protectedDoc = !item.isVideo && isProtectedDocumentOrStudy(item, print)
+                                    val tinyByBytes = item.sizeBytes in 1..TINY_BYTES
+                                    val tinyByPx = item.width > 0 && item.height > 0 &&
+                                        max(item.width, item.height) < 260 &&
+                                        item.width.toLong() * item.height.toLong() < (TINY_PX.toLong() * TINY_PX.toLong())
+                                    val isTiny = !protectedDoc && (tinyByBytes || (!item.isVideo && tinyByPx))
                                     val dirty = hit == null || (needsSha && hit.sha256.isNullOrEmpty() && sha != null) ||
                                         (needsVisual && hit.centerBlurVar == 0.0 && print != null)
                                     val toCache = if (dirty && dao != null) {
@@ -537,6 +540,7 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
                 blurry += Finding(item, Category.BLURRY, "cadru întunecat / buzunar", score = 99f)
                 continue
             }
+            if (isProtectedDocumentOrStudy(item, p)) continue
             if (p.contrast < 0.05) continue
             if (p.blurVar < BLUR_THRESHOLD) {
                 val score = (BLUR_THRESHOLD / max(p.blurVar, 0.5)).toFloat()
@@ -714,6 +718,26 @@ class CleanupEngine(private val context: Context, private val prefs: Prefs) {
             val direct = abs(item.width - w) <= 2 && abs(item.height - h) <= 2
             val rotated = abs(item.width - h) <= 2 && abs(item.height - w) <= 2
             if (direct || rotated) return true
+        }
+        return false
+    }
+
+    /**
+     * Protecție tip Claude-Max pentru notițe de curs, decupaje cu formule/definiții, WhatsApp Documents, caiete și acte:
+     * nu sunt niciodată aruncate automat ca „mici” sau „neclare” (doar copiile identice SHA-256 pot merge la coș).
+     */
+    private fun isProtectedDocumentOrStudy(item: MediaItem, print: VisualPrint?): Boolean {
+        val hay = "${item.relativePath} ${item.bucketName} ${item.name}".lowercase()
+        val docWords = arrayOf(
+            "whatsapp documents", "/documents", "documente", "acte", "factur", "bon", "bilet",
+            "curs", "micro", "scoal", "facultat", "academi", "exam", "notit", "schema", "scan", "pdf"
+        )
+        if (docWords.any { it in hay }) return true
+        if (print != null && !print.pocketDark) {
+            val meanLuma = (print.r + print.g + print.b) / 3.0
+            val channelSpread = max(max(abs(print.r - print.g), abs(print.g - print.b)), abs(print.r - print.b))
+            // Hârtie albă/gri sau tablă luminoasă cu cerneală/text închis (saturație scăzută + contrast de text)
+            if (meanLuma > 0.56 && channelSpread < 0.10 && print.contrast > 0.13) return true
         }
         return false
     }
