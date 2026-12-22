@@ -204,16 +204,21 @@ function family(name) {
   const lite = /flash-lite/.test(name);
   const pro = /pro/.test(name) && !lite && !/flash/.test(name);
   const g4Helium = /^gemini-4-helium(?:-|$)/.test(name);
+  const g4Neon = /^gemini-4-neon(?:-|$)/.test(name);
+  const g4Carbon = /^gemini-4-carbon(?:-|$)/.test(name);
   const g4Hydrogen = /^gemini-4-hydrogen(?:-|$)/.test(name);
-  return { alias: /-latest$/.test(name) && !version(name), lite, flash: /flash/.test(name) && !lite, pro, g4Helium, g4Hydrogen, stable: !/preview|exp|omni/.test(name), v: generation(name) };
+  return { alias: /-latest$/.test(name) && !version(name), lite, flash: /flash/.test(name) && !lite, pro, g4Helium, g4Neon, g4Carbon, g4Hydrogen, stable: !/preview|exp|omni/.test(name), v: generation(name) };
 }
+const isGemini4 = (f) => f.g4Helium || f.g4Neon || f.g4Carbon || f.g4Hydrogen;
 const isModernFlash = (f) => f.flash && f.stable && !f.alias && f.v !== null && f.v >= 3;
 const isModernLite = (f) => f.lite && f.stable && !f.alias && f.v !== null && f.v >= 3;
 const isModernPro = (f) => f.pro && !f.alias && f.v !== null && f.v >= 3;
-/** Inventar v3 (viziune semantică, 16–24 miniaturi/apel): Gemini 4 Helium rapid (5,7 s) întâi, apoi 3.8 → 3.7 → 3.6 → 3.5 flash (4–6 s), apoi 4 Hydrogen, apoi flash-lite. */
+/** Inventar v3 (viziune semantică, 16–24 miniaturi/apel): Gemini 4 Helium rapid (5,7 s) întâi, apoi 4 Neon / Carbon, apoi 3.8 → 3.5 flash (4–6 s), apoi 4 Hydrogen, apoi flash-lite. */
 function organizeV3Tier(name) {
   const f = family(name);
   if (f.g4Helium) return -2;
+  if (f.g4Neon) return -1.5;
+  if (f.g4Carbon) return -1;
   if (isModernFlash(f)) return 0;
   if (f.g4Hydrogen) return 0.5;
   if (f.alias && f.flash) return 1;
@@ -221,13 +226,15 @@ function organizeV3Tier(name) {
   if (f.alias && f.lite) return 3;
   return 4;
 }
-/** Mese, rezumate: Gemini 4 Helium (dacă e în listă), cel mai bun flash (3.8 → 3.7 → 3.6 → 3.5), gemini-flash-latest, apoi flash-lite, apoi restul
- *  (preferForTask mută apoi cel mai bun flash-lite pe locul 2, imediat după lider). */
+/** Mese, rezumate, audio: toată familia Gemini 4 (Helium → Neon → Carbon → Hydrogen, fiecare cu propria cotă zilnică gratuită),
+ *  apoi cel mai bun flash (3.8 → 3.7 → 3.6 → 3.5), gemini-flash-latest, apoi flash-lite, apoi restul. */
 function qualityTier(name) {
   const f = family(name);
   if (f.g4Helium) return -1;
+  if (f.g4Neon) return -0.9;
+  if (f.g4Carbon) return -0.8;
+  if (f.g4Hydrogen) return -0.7;
   if (isModernFlash(f)) return 0;
-  if (f.g4Hydrogen) return 0.5;
   if (f.alias && f.flash) return 1;
   if (isModernLite(f)) return 2;
   if (f.alias && f.lite) return 3;
@@ -275,8 +282,9 @@ export function preferForTask(list, { task = "", audio = false } = {}) {
   const rest = items.filter((m) => !lead.includes(m)).map((m, i) => [m, tier(m), i]);
   rest.sort((a, b) => a[1] - b[1] || a[2] - b[2]);
   const ordered = rest.map((x) => x[0]);
-  // Mese/rezumate: după lider vine cel mai bun flash-lite (secunde, altă capacitate), nu încă patru flash-uri lente.
-  if (!audio && !ORGANIZE_V3_VISION_TASKS.has(task) && QUALITY_TASKS.has(task) && ordered.length > 2 && (isModernFlash(family(ordered[0])) || family(ordered[0]).g4Helium)) {
+  // Fără familia Gemini 4 în listă (doar flash-urile 3.x), după liderul flash vine cel mai bun flash-lite;
+  // când avem mai multe modele Gemini 4 (Helium/Neon/Carbon/Hydrogen), le epuizăm întâi pe ele și pe 3.8-flash înainte de flash-lite.
+  if (!audio && !ORGANIZE_V3_VISION_TASKS.has(task) && QUALITY_TASKS.has(task) && ordered.length > 2 && isModernFlash(family(ordered[0])) && !ordered.some((m) => isGemini4(family(m)))) {
     const liteAt = ordered.findIndex((m) => isModernLite(family(m)));
     if (liteAt > 1) ordered.splice(1, 0, ordered.splice(liteAt, 1)[0]);
   }

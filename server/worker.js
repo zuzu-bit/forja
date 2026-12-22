@@ -128,11 +128,11 @@ const MEAL_SYSTEM =
   "pâine albă 265/9/49/3,2; ou 155/13/1,1/11; brânză telemea 260/17/2/21; carne de porc gătită 300/26/0/21; mămăligă 70/1,5/15/0,3; roșii 18/0,9/3,9/0,2.";
 const MEAL_PROMPT =
   'Analizează fotografia și răspunde DOAR cu JSON cu structura exactă: {"fel":"numele scurt al felului în română","incredere":"ridicată|medie|scăzută",' +
-  '"componente":[{"nume":"...","grame":0,"kcal":0,"proteine":0,"carbo":0,"grasimi":0,"fibre":0,"incredere":"ridicată|medie|scăzută"}],' +
+  '"componente":[{"nume":"...","grame":0,"kcal":0,"proteine":0,"carbo":0,"grasimi":0,"fibre":0,"incredere":"ridicată|medie|scăzută","bbox":[0.2,0.2,0.3,0.3]}],' +
   '"total":{"kcal":0,"proteine":0,"carbo":0,"grasimi":0,"fibre":0},"scor":{"valoare":1,"motiv":"o propoziție"},"sfat":"o propoziție caldă, concretă",' +
   '"observatii":["ce nu se vede sau e nesigur"],"portie":"descriere scurtă (ex. farfurie mare, ~450 g)"}. ' +
   "Descompune farfuria pe componente vizibile (nu un singur fel), gramaje realiste pentru porția din imagine, kcal și macronutrienți la gramajul estimat " +
-  "(kcal ≈ 4×proteine + 4×carbo + 9×grăsimi). Scorul 1–10 judecă echilibrul mesei (legume, proteine, grăsimi, procesare). " +
+  "(kcal ≈ 4×proteine + 4×carbo + 9×grăsimi) și bbox = [x,y,lățime,înălțime] în coordonate 0..1 pe imagine pentru zona fiecărei componente vizibile. Scorul 1–10 judecă echilibrul mesei (legume, proteine, grăsimi, procesare). " +
   'Dacă imaginea nu conține mâncare: {"fel":"","incredere":"scăzută","componente":[],"total":{"kcal":0,"proteine":0,"carbo":0,"grasimi":0,"fibre":0},"scor":{"valoare":1,"motiv":"fără mâncare"},"sfat":"","observatii":["nu se vede mâncare"],"portie":""}.';
 const MEAL_MAX_BODY = 8 * 1024 * 1024;
 // Timp: 45 s pe fiecare furnizor, cel mult 90 s pe toată cererea (clientul are 5 min, dar nu așteaptă un lanț mort);
@@ -471,8 +471,8 @@ function cleanTranscript(raw) {
 }
 
 const SLEEP_CLIP_PROMPT =
-  "Ascultă clipul integral (≈5 s, dormitor, noapte). Clasifică ce se aude: talk (cineva vorbește), snore (sforăit), cough (tuse), noise (alt zgomot), silence (nimic notabil). " +
-  "Dacă se vorbește, transcrie EXACT cuvintele auzite, în limba auzită, fără completări; altfel transcript gol și words 0. " +
+  "Ascultă clipul integral (≈5 s, dormitor, noapte). Clasifică ce se aude: talk (cineva vorbește inteligibil), snore (sforăit: respirație grea, joasă, vibrantă sau ritmică pe nas ori gât), cough (tuse), noise (alt zgomot neregulat), silence (nimic notabil). " +
+  "Dacă se vorbește, transcrie EXACT cuvintele auzite, în limba reală auzită (română sau engleză), fără completări; altfel transcript gol și words 0. " +
   'Nu inventa. Răspunde DOAR cu JSON: {"type":"talk|snore|cough|noise|silence","transcript":"","words":0,"speech":false,"confidence":0.0,"intensity":0.0}.';
 
 /** Verdictul unui clip din răspunsul Gemini → forma AudioVerdict (type/words/transcript/speech) + confidence/intensity 0..1. */
@@ -501,8 +501,9 @@ function mapWhisperVerdict(clean, acoustic, provider, model) {
   };
 }
 
-// Un clip are 5 s și clientul așteaptă 60 s: Gemini primește 20 s pe TOT furnizorul (toate modelele lui), Whisper 30 s.
-const CLIP_AI_TIMEOUT_MS = 20_000;
+// Un clip are 5 s și clientul așteaptă 60 s: Gemini primește 18 s pe furnizor (max 9 s/model), Whisper 30 s.
+const CLIP_AI_TIMEOUT_MS = 18_000;
+const CLIP_AI_PER_MODEL_MS = 9_000;
 const CLIP_WHISPER_TIMEOUT_MS = 30_000;
 
 async function handleSleepAudio(request, env) {
@@ -515,16 +516,38 @@ async function handleSleepAudio(request, env) {
   // 1) Gemini ascultă clipul întreg (vorbit / sforăit / tuse / zgomot / liniște + transcriere exactă).
   if (hasAudioProvider(env)) {
     try {
-      const r = await audioJson(env, { task: "sleep-audio", prompt: SLEEP_CLIP_PROMPT, audio: { b64: bytesToB64(u8), mime }, schema: SLEEP_AUDIO_SCHEMA, maxTokens: 600, timeoutMs: CLIP_AI_TIMEOUT_MS });
-      if (r) return json(mapClipVerdict(r.json, r.provider, r.model));
+      const r = await audioJson(env, { task: "sleep-audio", prompt: SLEEP_CLIP_PROMPT, audio: { b64: bytesToB64(u8), mime }, schema: SLEEP_AUDIO_SCHEMA, maxTokens: 600, timeoutMs: CLIP_AI_TIMEOUT_MS, perModelTimeoutMs: CLIP_AI_PER_MODEL_MS });
+      if (r) {
+        const verdict = mapClipVerdict(r.json, r.provider, r.model);
+        // Dacă modelul a spus generic „noise” pe un WAV care are semnătură acustică clară de respirație periodică (sforăit), rafinăm onest la „snore”.
+        if (!verdict.speech && verdict.type === "noise") {
+          try {
+            const ac = classifyClip(u8, { speech: false });
+            if (ac && ac.decoded && ac.type === "snore") {
+              verdict.type = "snore";
+              verdict.confidence = Math.max(verdict.confidence, Math.round(ac.confidence * 100) / 100);
+            }
+          } catch (_) { }
+        }
+        return json(verdict);
+      }
     } catch (_) { /* cădem pe Whisper */ }
   }
-  // 2) Whisper (Groq sau Workers) + filtrul de halucinații + clasificarea acustică pe WAV.
-  //    Gemini a fost deja încercat (sau lipsește): transcrierea nu-l mai încearcă o dată, ca să nu dubleze timpul și cota.
+  // 2) Whisper (Groq sau Workers) FĂRĂ limbă forțată (forțarea `language:"ro"` transforma fraze engleze sau murmure în halucinații fonetice românești!)
+  //    + filtrul pe segmente (`noSpeechProb < 0.6`) + filtrul de halucinații + clasificarea acustică pe WAV.
   let text = "", provider = "", model = "";
   try {
-    const t = await transcribe(env, { bytes: u8, mime, language: "ro", skipAudioProviders: true, timeoutMs: CLIP_WHISPER_TIMEOUT_MS });
-    text = t.text; provider = t.provider; model = t.model;
+    const t = await transcribe(env, { bytes: u8, mime, skipAudioProviders: true, timeoutMs: CLIP_WHISPER_TIMEOUT_MS });
+    if (Array.isArray(t.segments) && t.segments.length) {
+      text = t.segments
+        .filter((s) => s && typeof s.text === "string" && !(Number.isFinite(s.noSpeechProb) && s.noSpeechProb >= 0.6))
+        .map((s) => s.text.trim())
+        .filter(Boolean)
+        .join(" ");
+    } else {
+      text = t.text;
+    }
+    provider = t.provider; model = t.model;
   } catch (_) { }
   const clean = cleanTranscript(text);
   let acoustic;
@@ -539,7 +562,8 @@ const CHUNK_MAX_DUR_MS = 35 * 60_000;
 const CHUNK_TTL_MS = 7 * 24 * 3600_000;
 const ANALYZE_BUDGET_MS = 25_000;        // cât lucrăm în cerere înainte să răspundem „processing” și să continuăm în waitUntil
 const ANALYZE_MAX_CHUNKS = 48;
-const CHUNK_AUDIO_TIMEOUT_MS = 180_000;  // bugetul Gemini pe TOT furnizorul pentru un chunk (spec: audio 180 s)
+const CHUNK_AUDIO_TIMEOUT_MS = 45_000;   // bugetul Gemini per chunk (evită blocajele de 180 s când modelele sunt aglomerate; cade rapid pe Whisper)
+const CHUNK_AUDIO_PER_MODEL_MS = 20_000; // plafon per model individual la ascultarea unui chunk
 const ANALYZE_HEARTBEAT_MS = 20_000;     // cât lucrează la un chunk, rularea scrie lockAt în R2 la fiecare 20 s
 const ANALYZE_LOCK_MS = 90_000;          // fără bătaie de inimă atât timp → rularea e considerată moartă (izolatul a fost oprit)
 const ANALYZE_MAX_TRIES = 2;             // de câte ori încercăm un chunk care a picat (o dată acum, o dată la un POST ulterior)
@@ -629,7 +653,7 @@ async function analyzeChunkAudio(env, bytes, mime) {
   let audioError = "";
   if (hasAudioProvider(env)) {
     try {
-      const r = await audioJson(env, { task: "sleep-analyze", prompt: SLEEP_CHUNK_PROMPT, audio: { b64: bytesToB64(bytes), mime }, schema: SLEEP_EVENTS_SCHEMA, maxTokens: 8000, timeoutMs: CHUNK_AUDIO_TIMEOUT_MS });
+      const r = await audioJson(env, { task: "sleep-analyze", prompt: SLEEP_CHUNK_PROMPT, audio: { b64: bytesToB64(bytes), mime }, schema: SLEEP_EVENTS_SCHEMA, maxTokens: 8000, timeoutMs: CHUNK_AUDIO_TIMEOUT_MS, perModelTimeoutMs: CHUNK_AUDIO_PER_MODEL_MS });
       if (r) {
         const events = r.json.events.map((e) => (e.type === "talk" ? { ...e, ...(cleanTranscript(e.transcript).speech ? {} : { transcript: "" }) } : e));
         return { events, source: r.provider + "/" + r.model, listened: true, fallback: false };

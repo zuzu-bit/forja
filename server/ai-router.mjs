@@ -180,7 +180,8 @@ async function runJson(env, opts, need) {
       }
       const call = async (prompt, extra = {}) => {
         try {
-          return await p.generate(env, { ...opts, model, prompt, images: imgs, documents: docs, audio: need.audio ? opts.audio : null, timeoutMs: Math.max(1000, remaining()), trace, ...extra });
+          const perModelCap = opts.perModelTimeoutMs > 0 ? Math.min(opts.perModelTimeoutMs, remaining()) : remaining();
+          return await p.generate(env, { ...opts, model, prompt, images: imgs, documents: docs, audio: need.audio ? opts.audio : null, timeoutMs: Math.max(1000, perModelCap), trace, ...extra });
         } finally {
           const n = trace.modelCalls || 1;
           trace.modelCalls = 0;

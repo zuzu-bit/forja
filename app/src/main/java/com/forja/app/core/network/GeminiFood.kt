@@ -52,7 +52,7 @@ class GeminiFood {
     }
 
     suspend fun analyze(apiKey: String, jpegBytes: ByteArray): Result = withContext(Dispatchers.IO) {
-        val models = listOf("gemini-2.0-flash", "gemini-1.5-flash")
+        val models = listOf("gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-latest")
         var lastError = "Serverul AI nu a răspuns."
         for (model in models) {
             try {

@@ -90,6 +90,7 @@ export const MEAL_COMPONENT_SCHEMA = {
     nume: str(80), grame: num({ maximum: 5000 }), kcal: num({ maximum: 10000 }),
     proteine: num({ maximum: 1000 }), carbo: num({ maximum: 1000 }), grasimi: num({ maximum: 1000 }), fibre: num({ maximum: 300 }),
     incredere: { type: "string", enum: INCREDERE },
+    bbox: { type: "array", minItems: 4, maxItems: 4, items: num({ maximum: 100 }) },
   },
 };
 export const MEAL_SCHEMA = {
@@ -225,6 +226,18 @@ const RANK = { "ridicată": 2, medie: 1, "scăzută": 0 };
 /** Cea mai mică dintre două etichete de încredere (ridicată > medie > scăzută). */
 const lowerLabel = (a, b) => (RANK[a] <= RANK[b] ? a : b);
 export const MEAL_KCAL_TOLERANCE = 0.15;
+/** Diferențele ≤ 12 kcal provin din rotunjirea macronutrienților la grame întregi pe garnituri mici (ex. 15 g broccoli: 5 kcal vs 4 kcal). */
+export const MEAL_KCAL_ABS_FLOOR = 12;
+
+/** Normalizează `bbox` [x, y, lățime, înălțime] în 0..1 (acceptă și procente 0..100); null dacă lipsește sau e invalid. */
+export function normalizeBbox(raw) {
+  if (!Array.isArray(raw) || raw.length !== 4) return null;
+  const nums = raw.map((v) => Number(v));
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  const scaled = nums.some((n) => n > 1) ? nums.map((n) => n / 100) : nums;
+  if (scaled.some((n) => n < 0 || n > 1) || scaled[2] <= 0 || scaled[3] <= 0) return null;
+  return scaled.map((n) => Math.round(n * 1000) / 1000);
+}
 
 /** Totalul din componente (kcal, P, C, G, fibre), rotunjit. */
 export function mealTotals(componente) {
@@ -250,7 +263,9 @@ export function mealTotalsConsistent(total, tolerance = MEAL_KCAL_TOLERANCE) {
 export function enforceComponentKcal(c, tolerance = MEAL_KCAL_TOLERANCE) {
   const expected = 4 * c.proteine + 4 * c.carbo + 9 * c.grasimi;
   if (expected > 0) {
-    if (Math.abs(c.kcal - expected) / expected > tolerance) return { componenta: { ...c, kcal: round(expected), incredere: lowerLabel(c.incredere, "medie") }, corectat: true };
+    if (Math.abs(c.kcal - expected) > MEAL_KCAL_ABS_FLOOR && Math.abs(c.kcal - expected) / expected > tolerance) {
+      return { componenta: { ...c, kcal: round(expected), incredere: lowerLabel(c.incredere, "medie") }, corectat: true };
+    }
     return { componenta: c, corectat: false };
   }
   if (c.kcal > 0) return { componenta: { ...c, incredere: "scăzută" }, corectat: false };
@@ -264,11 +279,15 @@ export function enforceComponentKcal(c, tolerance = MEAL_KCAL_TOLERANCE) {
  */
 export function normalizeMeal(parsed, model = "") {
   const corectate = [];
-  const componente = (Array.isArray(parsed?.componente) ? parsed.componente : []).slice(0, 30).map((c) => ({
-    nume: String(c?.nume ?? "").slice(0, 80).trim() || "component",
-    grame: round(c?.grame), kcal: round(c?.kcal), proteine: round(c?.proteine), carbo: round(c?.carbo), grasimi: round(c?.grasimi),
-    fibre: round(c?.fibre), incredere: label(c?.incredere, label(parsed?.incredere)),
-  })).map((c) => {
+  const componente = (Array.isArray(parsed?.componente) ? parsed.componente : []).slice(0, 30).map((c) => {
+    const bbox = normalizeBbox(c?.bbox);
+    return {
+      nume: String(c?.nume ?? "").slice(0, 80).trim() || "component",
+      grame: round(c?.grame), kcal: round(c?.kcal), proteine: round(c?.proteine), carbo: round(c?.carbo), grasimi: round(c?.grasimi),
+      fibre: round(c?.fibre), incredere: label(c?.incredere, label(parsed?.incredere)),
+      ...(bbox ? { bbox } : {}),
+    };
+  }).map((c) => {
     const { componenta, corectat } = enforceComponentKcal(c);
     if (corectat) corectate.push(componenta.nume);
     return componenta;

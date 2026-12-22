@@ -62,6 +62,10 @@ test('mese v2: totalurile se recalculează din componente, verificarea 4P+4C+9G 
   assert.match(off.observatii.at(-1), /Calorii recalculate .* a\./);
   assert.equal(enforceComponentKcal({ nume: 'b', kcal: 125, proteine: 10, carbo: 10, grasimi: 5, incredere: 'ridicată' }).corectat, false, 'în toleranță rămâne neatins');
   assert.equal(enforceComponentKcal({ nume: 'b', kcal: 140, proteine: 10, carbo: 10, grasimi: 5, incredere: 'ridicată' }).corectat, false, '12 % e în ±15 %');
+  assert.equal(enforceComponentKcal({ nume: 'broccoli 15g', kcal: 5, proteine: 0, carbo: 1, grasimi: 0, incredere: 'ridicată' }).corectat, false, 'garnitură mică (≤ 12 kcal diferență din rotunjire la gram întreg) nu declanșează falsă recalculare');
+  const withBbox = normalizeMeal({ fel: 'Bol', incredere: 'ridicată', componente: [{ nume: 'orez', grame: 200, kcal: 251, proteine: 5, carbo: 56, grasimi: 1, bbox: [0.15, 0.2, 0.4, 0.35] }, { nume: 'pui', grame: 100, kcal: 165, proteine: 31, carbo: 0, grasimi: 4, bbox: [150, -5, 0, 0] }] });
+  assert.deepEqual(withBbox.componente[0].bbox, [0.15, 0.2, 0.4, 0.35], 'bbox valid păstrat pentru etichetele farfuriei');
+  assert.equal(withBbox.componente[1].bbox, undefined, 'bbox invalid ignorat curat fără cheie suplimentară');
   assert.equal(normalizeMeal({ fel: 'x', incredere: 'scăzută', componente: [{ nume: 'c', grame: 100, kcal: 900, proteine: 10, carbo: 10, grasimi: 5 }] }).incredere, 'scăzută', 'scăzută nu urcă la medie');
   // Macronutrienți toți 0 cu kcal > 0: nu se poate verifica → kcal rămâne, încrederea componentei devine scăzută, totalul rămâne incoerent.
   const blind = normalizeMeal({ fel: 'x', incredere: 'ridicată', componente: [{ nume: 'd', grame: 100, kcal: 300, proteine: 0, carbo: 0, grasimi: 0 }] });
