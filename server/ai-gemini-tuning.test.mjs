@@ -261,10 +261,10 @@ test('preferința pe sarcină, ca sortare peste lista DESCOPERITĂ a cheii Lanei
   assert.deepEqual(info.peSarcina['organize-clusters'].slice(0, 3), bulk.slice(0, 3));
   assert.equal(info.peSarcina.audio[0], 'gemini-omni-1.1-flash');
   assert.deepEqual(info.ordine, discovered, 'ordine = lista descoperită');
-  // Când descoperirea conține familia Gemini 4 (Helium, Neon, Carbon, Hydrogen), toate patru trec înaintea flash-lite la mese/rezumate/audio.
-  const g4List = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-carbon', 'gemini-4-helium', 'gemini-4-hydrogen', 'gemini-4-neon'];
-  assert.deepEqual(preferForTask(g4List, { task: 'meal' }).slice(0, 5), ['gemini-4-helium', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash']);
-  assert.deepEqual(preferForTask(g4List, { task: 'sleep-summary' }).slice(0, 5), ['gemini-4-helium', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash']);
+  // Când descoperirea conține familia Gemini 4: modelele cu cotă gratuită (Helium, Hydrogen) sunt primele, urmate de 3.8-flash și apoi flash-lite (pool separat rapid); Neon/Carbon (limită 0 pe free tier) stau la urmă.
+  const g4List = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash-lite', 'gemini-4-carbon', 'gemini-4-helium', 'gemini-4-hydrogen', 'gemini-4-neon'];
+  assert.deepEqual(preferForTask(g4List, { task: 'meal' }).slice(0, 5), ['gemini-4-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.7-flash']);
+  assert.deepEqual(preferForTask(g4List, { task: 'sleep-summary' }).slice(0, 5), ['gemini-4-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.7-flash']);
 });
 
 test('încercările ajung în rezultat (pentru jurnal) și în eroare; rezumatul e compact, fără conținut', async () => {
