@@ -15,14 +15,15 @@ plugins {
 
 android {
     namespace = "com.forja.app"
-    compileSdk = 35
+    compileSdk = 36
+    findProperty("forjaNdkVersion")?.toString()?.takeIf { it.isNotBlank() }?.let { ndkVersion = it }
 
     defaultConfig {
         // Același pachet ca aplicația de pe telefon (3.7-online.xx) → 4.0 se instalează PESTE ea.
         applicationId = "com.forja.app.research"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 97 // 97 = Google Play Console AAB release (Somn 5.6 + AI fixes)
+        targetSdk = 36
+        versionCode = 98 // 98 = Google Play Console API 36 + native symbol table AAB release (Somn 5.6 + AI fixes)
         versionName = "5.6"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
@@ -66,9 +67,12 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
         }
     }
     compileOptions {

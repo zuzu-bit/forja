@@ -354,7 +354,15 @@ jobs:
         run: |
           set -o pipefail
           echo "FORJA_API_URL=$FORJA_API_URL"
-          ./gradlew assembleDebug assembleRelease bundleRelease --stacktrace --no-daemon 2>&1 | tee build.log
+          NDK_ARG=""
+          if [ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]; then
+            NDK_VER=$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" 2>/dev/null | sort -V | tail -1 || true)
+            if [ -n "$NDK_VER" ]; then
+              echo "Folosesc Android NDK preinstalat pentru simbolurile native AAB: $NDK_VER"
+              NDK_ARG="-PforjaNdkVersion=$NDK_VER"
+            fi
+          fi
+          ./gradlew assembleDebug assembleRelease bundleRelease $NDK_ARG --stacktrace --no-daemon 2>&1 | tee build.log
 
       - name: Verifică serviciile Firebase (forja-65093)
         id: fbcheck
