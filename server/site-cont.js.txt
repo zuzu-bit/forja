@@ -71,9 +71,33 @@ const Cont = {
       mainDev ? h('div', {style: {display: 'flex', gap: '8px', marginTop: '10px'}},
         h('a', {href: '#gasire', class: 'chip-btn'}, icon('gasire', 13), h('span', {text: 'Găsire'})),
         h('a', {href: '#ecran/' + encodeURIComponent(mainDev.id), class: 'chip-btn'}, icon('ecran', 13), h('span', {text: 'Ecran live'}))) : null);
+    if (!BookStudio.loaded && !BookStudio.loading) {
+      BookStudio.ensureLoaded().then(() => { if (Site.current === 'cont' && Cont.data) Cont.render(Cont.data); });
+    }
+    const pagesSaved = BookStudio.state?.pages?.length || 0;
+    const favsSaved = BookStudio.state?.favorites?.length || 0;
+    const bookArchiveCard = h('div', {class: 'card active-tool-card', style: {display: 'flex', flexDirection: 'column', gap: '8px'}},
+      h('div', {class: 'block-head tight'},
+        h('h2', {class: 'block-title', text: 'Arhiva Cărții Tale'}),
+        monoLabel(pagesSaved ? plural(pagesSaved, 'PAGINĂ', 'PAGINI') : '0,00 RON CLOUD', 'accent')),
+      h('p', {class: 'muted', style: {margin: '0', fontSize: '13px'}, text: pagesSaved || favsSaved
+        ? 'Ai ' + plural(pagesSaved, 'pagină ilustrată', 'pagini ilustrate') + ' și ' + plural(favsSaved, 'rețetă favorită', 'rețete favorite') + ' salvate în contul tău FORJA.'
+        : 'Toate paginile, sintezele de curs și rețetele din Cartea Mea se păstrează automat în contul tău și pot fi exportate oricând.'}),
+      h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap'}},
+        h('button', {type: 'button', class: 'chip-btn', onclick: ev => BookStudio.openStudio(null, ev.currentTarget)}, icon('inventar', 13), h('span', {text: 'Deschide Cartea'})),
+        h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+          Sfx.tap();
+          const st = await BookStudio.ensureLoaded();
+          const blob = new Blob([JSON.stringify(st, null, 2)], {type: 'application/json'});
+          const u = URL.createObjectURL(blob);
+          const a = h('a', {href: u, download: 'forja-cartea-mea-backup.json'});
+          document.body.append(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(u), 5000);
+          toast('Backup-ul Cărții Tale a fost descărcat.', true);
+        }}, icon('download', 13), h('span', {text: 'Backup JSON'}))));
     const privacy = h('details', {class: 'card privacy'}, h('summary', null, h('span', {class: 'block-title', text: 'Ce vede site-ul'}), icon('next', 16, 'chev')),
       h('dl', {class: 'privacy-list'}, PRIVACY.flatMap(([k, v]) => [h('dt', {text: k}), h('dd', {text: v})])));
-    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, phoneSyncCard, contract, intake, privacy), pipes));
+    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, phoneSyncCard, bookArchiveCard, contract, intake, privacy), pipes));
   },
   reset() { Cont.data = null; if (Cont.body) delete Cont.body.dataset.loaded; }
 };

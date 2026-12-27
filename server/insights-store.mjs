@@ -15,6 +15,7 @@ import { handleMirror, forgetMirror, handleBudget, syncBudget, BUDGET_PATH, MIRR
 import { handleScreen, isScreenPath, screenMessage, screenClose, sweepScreen } from './screen-mirror.mjs';
 import { handleViuStore, forgetViu } from './viu-store.mjs';
 import { handleOpOrderStore, forgetOpOrder } from './op-order-store.mjs';
+import { handleBookStore, forgetBook } from './book-store.mjs';
 
 const MAX_SESSION = 32 * 1024 * 1024;
 export const reply = (data, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
@@ -104,6 +105,7 @@ export class InsightsAccount {
     out.caches = await drop('site-cache:cerc-');
     await forgetViu(s);
     await forgetOpOrder(s);
+    await forgetBook(s);
     // Oglinda galeriei și a documentelor (pachetul C): rândurile `mf*`; obiectele R2 sunt sub files/m/, golite mai jos.
     out.files += await forgetMirror(s);
     await syncBudget(this.env, uid, 'mirror', 0); await syncBudget(this.env, uid, 'covers', 0);
@@ -168,6 +170,8 @@ export class InsightsAccount {
     if (viuResponse) return viuResponse;
     const opOrderResponse = await handleOpOrderStore(request, this.ctx.storage, readJSON);
     if (opOrderResponse) return opOrderResponse;
+    const bookResponse = await handleBookStore(request, this.ctx.storage, readJSON);
+    if (bookResponse) return bookResponse;
     const contentResponse = await handleAppContent(request, this.ctx.storage, readJSON);
     if (contentResponse) return contentResponse;
     const phoneResponse = await handlePhoneControl(request, this.ctx.storage, readJSON);

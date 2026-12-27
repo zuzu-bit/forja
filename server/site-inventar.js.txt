@@ -94,11 +94,12 @@ const Inventar = {
   mirror: {mode: 'albums', q: '', key: '', items: [], next: null, total: 0, loading: false, token: 0}, viewer: null,
   mount(body) {
     Inventar.body = body;
+    Inventar.bookBox = h('div', {class: 'inv-book', id: 'inventar-book'});
     Inventar.mirrorBox = h('div', {class: 'inv-mirror', id: 'inventar-mirror'});
     Inventar.runsBox = h('div', {class: 'inv-runs', id: 'inventar-runs'});
     Inventar.gamesBox = h('div', {class: 'inv-games', id: 'inventar-games'});
     Inventar.vaultBox = h('div', {class: 'inv-vault', id: 'inventar-vault'});
-    body.append(Inventar.mirrorBox, Inventar.runsBox, Inventar.gamesBox, Inventar.vaultBox);
+    body.append(Inventar.bookBox, Inventar.mirrorBox, Inventar.runsBox, Inventar.gamesBox, Inventar.vaultBox);
     Inventar.observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => { for (const e of entries) if (e.isIntersecting) { Inventar.observer.unobserve(e.target); Inventar.thumb(e.target); } }, {rootMargin: '400px'}) : null;
   },
   enter(detail, changed) {
@@ -111,18 +112,24 @@ const Inventar = {
   render(d, detail) {
     const runs = [...(d?.runs || [])].sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
     const box = Inventar.runsBox, mirror = Inventar.hasMirror(d);
+    if (!detail && BookStudio.openMode) {
+      fill(Inventar.mirrorBox); fill(box); fill(Inventar.gamesBox); fill(Inventar.vaultBox);
+      setLine('inventar', 'Cartea Mea · Studio personalizat');
+      BookStudio.renderStudio(Inventar.bookBox);
+      return;
+    }
     if (!mirror) { fill(Inventar.mirrorBox); if (!Inventar.vault.loaded) Inventar.loadVault(false); }
     else fill(Inventar.vaultBox);
     if (detail && detail.startsWith('album:')) {
+      fill(Inventar.bookBox);
       const rest = detail.slice(6), i = rest.indexOf(':');
       fill(box); fill(Inventar.gamesBox); setLine('inventar', '');
       if (!mirror || i < 0) { fill(Inventar.mirrorBox, h('a', {href: '#inventar', class: 'back-link'}, icon('back', 16), 'Inventar'), emptyState('Albumul nu e aici.', 'Oglinda pornește după contractul v4.', null, 'sorry')); return; }
       Inventar.renderAlbum(rest.slice(0, i), rest.slice(i + 1));
       return;
     }
-    if (mirror) Inventar.renderMirror(d);
-    Inventar.renderGames(d?.games || []);
     if (detail) {
+      fill(Inventar.bookBox);
       const run = runs.find(r => String(r.id) === detail);
       setLine('inventar', '');
       fill(Inventar.mirrorBox); fill(Inventar.gamesBox);
@@ -130,6 +137,10 @@ const Inventar = {
       fill(box, h('a', {href: '#inventar', class: 'back-link'}, icon('back', 16), 'Toate rulările'), runCard(run, true));
       return;
     }
+    if (mirror || runs.length) fill(Inventar.bookBox, BookStudio.renderShowcaseBanner());
+    else fill(Inventar.bookBox);
+    if (mirror) Inventar.renderMirror(d);
+    Inventar.renderGames(d?.games || []);
     if (!runs.length) {
       setLine('inventar', mirror ? Inventar.mirrorLine(d) : '');
       fill(box, mirror ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Rulări Inventar'}), monoLabel('NICIUNA ÎNCĂ')) : emptyState('Niciun inventar încă.', 'Pornește Inventarul în FORJA. Dosarele apar aici.', null, 'idle'));
@@ -217,7 +228,13 @@ const Inventar = {
     const box = h('div', {class: 'mir-content'});
     Inventar.mirrorContent = box;
     fill(Inventar.mirrorBox, h('a', {href: '#inventar', class: 'back-link'}, icon('back', 16), 'Oglinda'),
-      h('div', {class: 'mir-album-head'}, monoLabel(group === 'docs' ? 'DOSAR DE DOCUMENTE' : 'ALBUM'), h('h2', {text: album}),
+      h('div', {class: 'mir-album-head'},
+        h('div', {style: {display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap'}},
+          h('div', null, monoLabel(group === 'docs' ? 'DOSAR DE DOCUMENTE' : 'ALBUM'), h('h2', {text: album})),
+          h('button', {type: 'button', class: 'btn', onclick: ev => {
+            location.hash = '#inventar';
+            BookStudio.createFromAlbumOrFolder({group, album, title: album, sourceKind: 'album'}, ev.currentTarget);
+          }}, icon('spark', 16), h('span', {text: '+ În Cartea Mea'}))),
         a ? monoLabel(plural(a.count, group === 'docs' ? 'document' : 'element', group === 'docs' ? 'documente' : 'elemente').toUpperCase() + ' · ' + fmt.bytes(a.bytes) + (a.latestAt ? ' · ULTIMA ' + fmt.day(a.latestAt).toUpperCase() : ''), 'dim') : null),
       box);
     Inventar.list(box, {group, album});
@@ -319,6 +336,16 @@ const Inventar = {
     fill(v.counter, `${fmt.int(i + 1)} / ${fmt.int(st.total || st.items.length)}` + (it.width && it.height ? ` · ${it.width}×${it.height}` : '') + ' · ' + fmt.bytes(it.orig_bytes || it.bytes));
     v.prev.disabled = i <= 0; v.next.disabled = i >= st.items.length - 1 && !st.next;
     fill(v.actions,
+      it.kind === 'photo' ? btn('+ În Carte', ev => {
+        closeDialog(v.d);
+        location.hash = '#inventar';
+        BookStudio.createFromSection({
+          tpl: 'polaroid',
+          tag: (it.album || 'AMINTIRE').toUpperCase(),
+          title: it.album || 'Moment păstrat',
+          photos: [{id: 'slot_1', path: thumbPath(it), caption: it.name || 'Poză', meta: it.taken_at ? fmt.day(it.taken_at) : '', tone: 'amber', glyph: 'photo', tilt: -1.5}]
+        }, ev.currentTarget);
+      }, 'btn', 'spark') : null,
       it.file ? btn('Descarcă', () => Inventar.downloadMirror(it), 'btn btn-secondary', 'download') : null,
       btn('Șterge copia', async () => {
         if (!await confirmSheet('Ștergi copia de pe site?', 'Originalul rămâne pe telefon și nu mai urcă.', 'Șterge copia', true)) return;
@@ -489,6 +516,7 @@ const Inventar = {
     for (const u of Inventar.thumbs.values()) URL.revokeObjectURL(u);
     Inventar.thumbs.clear(); Inventar.vault = {items: [], cursor: null, total: 0, loading: false};
     Inventar.mirror = {mode: 'albums', q: '', key: '', items: [], next: null, total: 0, loading: false, token: Inventar.mirror.token + 1};
+    BookStudio.reset();
     if (Inventar.runsBox) delete Inventar.runsBox.dataset.loaded;
   }
 };
@@ -585,7 +613,18 @@ function runCard(run, full) {
         h('span', {class: 'folder-meta', text: fmt.int(trash.count) + ' · ' + fmt.bytes(trash.bytes)}), h('span', {class: 'folder-note', text: docs ? 'în „De aruncat (FORJA)”' : recover})) : null,
       shown.map(f => h('div', {class: 'folder'}, coverCollage(run, f) || h('span', {class: 'folder-ic'}, icon('folder', 20)), h('span', {class: 'folder-name', text: f.name || 'Dosar'}),
         f.theme ? h('span', {class: 'folder-theme', text: f.theme}) : null,
-        h('span', {class: 'folder-meta', text: fmt.int(f.count) + (num(f.bytes) ? ' · ' + fmt.bytes(f.bytes) : '')}), bar((f.count || 0) / max)))),
+        h('span', {class: 'folder-meta', text: fmt.int(f.count) + (num(f.bytes) ? ' · ' + fmt.bytes(f.bytes) : '')}), bar((f.count || 0) / max),
+        h('button', {type: 'button', class: 'chip-btn', style: {marginTop: '6px', alignSelf: 'flex-start'}, onclick: ev => {
+          location.hash = '#inventar';
+          BookStudio.createFromAlbumOrFolder({
+            title: f.name || 'Dosar AI',
+            tag: docs ? 'DOSAR DOCUMENTE' : 'DOSAR AI',
+            story: f.theme ? ('Dosar organizat cu AI: ' + f.theme + ' (' + plural(f.count || 0, 'fișier', 'fișiere') + ').') : ('Dosar organizat cu AI în FORJA (' + plural(f.count || 0, 'fișier', 'fișiere') + ').'),
+            covers: Array.isArray(f.covers) ? f.covers : [],
+            runId: run.id,
+            sourceKind: 'ai_folder'
+          }, ev.currentTarget);
+        }}, icon('spark', 12), h('span', {text: '+ În Carte'}))))),
     !full && folders.length > shown.length ? h('a', {href: '#inventar/' + encodeURIComponent(run.id), class: 'panel-link'}, 'Toate cele ' + plural(folders.length, 'dosar', 'dosare'), icon('next', 16)) : null,
     full && run.appVersion ? monoLabel('FORJA ' + run.appVersion + ' · ÎNCEPUT ' + fmt.time(run.startedAt), 'dim') : null);
 }

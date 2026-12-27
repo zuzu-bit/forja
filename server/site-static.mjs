@@ -5,6 +5,7 @@ import html from './insights.html';
 import core from './site-core.js.txt';
 import mascot from './site-mascot.js.txt';
 import viu from './site-viu.js.txt';
+import book from './site-book.js.txt';
 import filePreview from './files-preview.js.txt';
 import azi from './site-azi.js.txt';
 import teren from './site-teren.js.txt';
@@ -33,8 +34,8 @@ import hanken from './fonts/hanken-var.woff2';
 import jbmono from './fonts/jbmono-var.woff2';
 
 /** Ordinea contează: un singur modul ES, un singur domeniu de nume (site-core întâi, site-boot la final). */
-export const CLIENT_FILES = ['site-core.js.txt', 'site-mascot.js.txt', 'site-viu.js.txt', 'files-preview.js.txt', 'site-azi.js.txt', 'site-teren.js.txt', 'site-camarazi.js.txt', 'site-gasire.js.txt', 'site-inventar.js.txt', 'site-somn.js.txt', 'site-ratie.js.txt', 'site-mars.js.txt', 'site-muzica.js.txt', 'site-paza.js.txt', 'site-concentrare.js.txt', 'site-ecran.js.txt', 'site-arena.js.txt', 'site-cont.js.txt', 'site-boot.js.txt'];
-const appJs = [core, mascot, viu, filePreview, azi, teren, camarazi, gasire, inventar, somn, ratie, mars, muzica, paza, concentrare, ecran, arena, cont, boot].join('\n');
+export const CLIENT_FILES = ['site-core.js.txt', 'site-mascot.js.txt', 'site-viu.js.txt', 'site-book.js.txt', 'files-preview.js.txt', 'site-azi.js.txt', 'site-teren.js.txt', 'site-camarazi.js.txt', 'site-gasire.js.txt', 'site-inventar.js.txt', 'site-somn.js.txt', 'site-ratie.js.txt', 'site-mars.js.txt', 'site-muzica.js.txt', 'site-paza.js.txt', 'site-concentrare.js.txt', 'site-ecran.js.txt', 'site-arena.js.txt', 'site-cont.js.txt', 'site-boot.js.txt'];
+const appJs = [core, mascot, viu, book, filePreview, azi, teren, camarazi, gasire, inventar, somn, ratie, mars, muzica, paza, concentrare, ecran, arena, cont, boot].join('\n');
 
 /** Doar gazdele de care are nevoie pagina: Firebase (logare), OpenFreeMap (harta). Fonturile sunt servite de aici. */
 export const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://tiles.openfreemap.org; img-src 'self' blob: data: https://tiles.openfreemap.org; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";

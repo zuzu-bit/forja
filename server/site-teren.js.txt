@@ -358,7 +358,22 @@ const Teren = {
     const mine = [...(Explore.data.places || [])].sort((a, b) => (b.stars || 0) - (a.stars || 0) || (b.last_at || 0) - (a.last_at || 0));
     const recs = Circle.data.recommended || [];
     if (!mine.length && !recs.length) return h('p', {class: 'panel-empty', text: 'Un loc apare după ce stai acolo o vreme.'});
+    const cellsCount = Explore.data?.cells?.features?.length || 0;
+    const topPlace = mine[0] || recs[0];
+    const passportCard = topPlace ? h('div', {class: 'card active-tool-card', style: {padding: '12px', marginBottom: '10px', display: 'flex', flexDirection: 'column', gap: '8px'}},
+      monoLabel('PAȘAPORTUL TĂU DE TEREN · ' + mine.length + ' ȘTAMPILE', 'accent'),
+      h('span', {class: 'muted', style: {fontSize: '12.5px'}, text: 'Transformă locurile tale favorite în ștampile de călătorie în Cartea Mea.'}),
+      h('button', {type: 'button', class: 'chip-btn', style: {alignSelf: 'flex-start'}, onclick: ev => BookStudio.createFromSection({
+        tpl: 'expedition',
+        paper: 'kraft',
+        tag: 'PAȘAPORT TEREN · ' + fmt.int(cellsCount) + ' ZONE',
+        title: topPlace.name || 'Locul meu favorit pe hartă',
+        story: (topPlace.note ? topPlace.note + ' · ' : '') + 'Loc marcat cu ' + (topPlace.stars || 5) + ' stele în Teren, alături de ' + fmt.int(cellsCount) + ' sectoare descoperite.',
+        stickers: [{uid: 'st_pass', kind: 'badge', tone: 'stamp', text: 'ȘTAMPILĂ · ' + (topPlace.name || 'SECTOR').slice(0, 16).toUpperCase(), sub: (topPlace.lat ? topPlace.lat.toFixed(2) + '°N' : 'Cartografiat'), x: 54, y: 12, rot: -4}],
+        sourceKind: 'teren'
+      }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ Ștampilă Carte'}))) : null;
     return h('div', {class: 'place-list'},
+      passportCard,
       mine.length ? monoLabel('LOCURILE TALE · ' + mine.length) : null,
       ...mine.map(p => h('button', {type: 'button', class: 'place-row' + (Teren.selected?.id === String(p.id) ? ' active' : ''), onclick: () => Teren.select('place', String(p.id), p)},
         h('span', {class: 'place-pin'}, icon('star', 14), h('b', {text: String(p.stars || 0)})),
@@ -429,7 +444,16 @@ const Teren = {
         toast('Salvat. Ajunge și în telefon.', true);
         delete card.dataset.dirty; // salvat: la următoarea redesenare fișa se reface din datele noi
         Teren.push();
-      }, 'btn btn-block'));
+      }, 'btn btn-block'),
+      h('button', {type: 'button', class: 'chip-btn', style: {marginTop: '6px', width: '100%', justifyContent: 'center'}, onclick: ev => BookStudio.createFromSection({
+        tpl: 'expedition',
+        paper: 'kraft',
+        tag: 'LOC SALVAT · ' + '★'.repeat(Math.max(1, stars || p.stars || 4)),
+        title: name.value.trim() || p.name || 'Loc pe harta mea',
+        story: note.value.trim() || p.note || 'Un loc drag salvat pe harta FORJA, gata de păstrat în jurnalul meu.',
+        stickers: [{uid: 'st_pl', kind: 'badge', tone: 'stamp', text: 'PAȘAPORT · ' + (name.value.trim() || p.name || 'TEREN').slice(0, 14).toUpperCase(), sub: fmt.day(Date.now()), x: 56, y: 12, rot: -3}],
+        sourceKind: 'place'
+      }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ Ștampilă Carte'})));
     return card;
   },
   recCard(id) {

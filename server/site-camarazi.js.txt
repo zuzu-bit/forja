@@ -59,7 +59,59 @@ const Camarazi = {
     const codeCard = h('div', {class: 'card code-card'}, monoLabel('CODUL TĂU'),
       code ? h('p', {class: 'invite-code', text: code}) : h('p', {class: 'muted', text: 'Codul apare după prima deschidere a Camarazilor în FORJA.'}),
       code ? h('div', {class: 'code-actions'}, share, copy) : null);
-    fill(Camarazi.side, whoSeesCard(d), codeCard, energyCard(d), Camarazi.agendaCard(d));
+    fill(Camarazi.side, Camarazi.pactCard(d), whoSeesCard(d), codeCard, energyCard(d), Camarazi.agendaCard(d));
+  },
+  pactCard(d) {
+    if (!BookStudio.loaded && !BookStudio.loading) {
+      BookStudio.ensureLoaded().then(() => { if (Site.current === 'camarazi' && Circle.data) Camarazi.renderSide(Circle.data); });
+    }
+    const pact = BookStudio.state?.pact || null;
+    const mate = (d.friends || [])[0]?.name || (d.family || [])[0]?.name || 'Echipa ta';
+    const presets = [
+      {kind: 'focus', label: '3 sesiuni Focus săptămâna asta', short: '3× Focus', target: 3},
+      {kind: 'mars', label: '10 km mișcare săptămâna asta', short: '10 km Marș', target: 10},
+      {kind: 'sleep', label: '4 seri fără scroll târziu', short: '4× Stingere', target: 4}
+    ];
+    return h('div', {class: 'card active-tool-card', style: {display: 'flex', flexDirection: 'column', gap: '10px'}},
+      h('div', {class: 'block-head tight'}, monoLabel('PACTUL SĂPTĂMÂNII', 'accent'), pact ? monoLabel(pact.done + ' / ' + pact.target, 'accent') : null),
+      pact
+        ? h('div', {style: {display: 'flex', flexDirection: 'column', gap: '8px'}},
+            h('b', {style: {fontSize: '14px'}, text: pact.goalLabel + ' · cu ' + firstName(pact.friendName || mate)}),
+            bar(Math.min(1, (pact.done || 0) / Math.max(1, pact.target || 3)), 'amber'),
+            h('div', {style: {display: 'flex', gap: '6px', flexWrap: 'wrap'}},
+              pact.done < pact.target
+                ? h('button', {type: 'button', class: 'chip-btn', onclick: async ev => {
+                    pact.done = Math.min(pact.target, (pact.done || 0) + 1);
+                    if (pact.done >= pact.target) {
+                      Viu.state.bonusXp = (Viu.state.bonusXp || 0) + 30;
+                      Viu.bumpSoldier(30);
+                      Viu.save();
+                      MotionFX.confetti(ev.currentTarget);
+                      toast('Pact dus la capăt · +30 XP', true);
+                    } else {
+                      Sfx.spark();
+                      toast('Progres notat în pact.', true);
+                    }
+                    await BookStudio.scheduleSave(true);
+                    Camarazi.renderSide(d);
+                  }}, icon('check', 13), h('span', {text: '+1 Pas făcut'}))
+                : stamp('PACT ÎNDEPLINIT', 'amber'),
+              h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+                Sfx.tap();
+                if (BookStudio.state) { BookStudio.state.pact = null; await BookStudio.scheduleSave(true); }
+                Camarazi.renderSide(d);
+              }}, h('span', {text: 'Alt obiectiv'}))))
+        : h('div', {style: {display: 'flex', flexDirection: 'column', gap: '8px'}},
+            h('p', {class: 'muted', style: {margin: '0', fontSize: '12.5px'}, text: 'Alege un obiectiv comun cu ' + firstName(mate) + ' dintr-un singur click:'}),
+            h('div', {style: {display: 'flex', gap: '6px', flexWrap: 'wrap'}}, presets.map(pr =>
+              h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+                Sfx.spark();
+                await BookStudio.ensureLoaded();
+                BookStudio.state.pact = {id: 'pact_' + pr.kind, friendName: mate, goalKind: pr.kind, goalLabel: pr.label, target: pr.target, done: 0, updatedAt: Date.now()};
+                await BookStudio.scheduleSave(true);
+                toast('Pact activat pe această săptămână.', true);
+                Camarazi.renderSide(d);
+              }}, h('span', {text: pr.short}))))));
   },
   agendaCard(d) {
     const disc = Camarazi.discovery, a = d.agenda;

@@ -15,6 +15,36 @@ const Somn = {
     loadInto('somn', Somn.body, () => api('/insights/api/somn?days=' + Somn.days), d => { Somn.data = d; Somn.render(d); }, {replaceOnError: !Somn.data});
   },
   leave() { Somn.stop(); },
+  windDownCard() {
+    const now = Date.now() + 15 * MIN;
+    const cycles = [
+      {n: 5, label: '7 h 30 min (ideal)', at: now + 5 * 90 * MIN},
+      {n: 6, label: '9 h (refacere)', at: now + 6 * 90 * MIN},
+      {n: 4, label: '6 h (minim)', at: now + 4 * 90 * MIN}
+    ];
+    const sounds = [
+      ['rain', 'Ploaie caldă'],
+      ['fire', 'Foc de bivuac'],
+      ['forest', 'Vânt în pădure'],
+      ['brown', 'Zgomot calm']
+    ];
+    const host = h('section', {class: 'card active-tool-card', style: {display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '14px'}});
+    const draw = () => {
+      const cur = AmbientAudio.activeKind;
+      fill(host,
+        h('div', {class: 'block-head tight'},
+          monoLabel('STAȚIA DE SEARĂ PE LAPTOP · LINIȘTIRE & CICLURI 90 MIN', 'accent'),
+          cur ? h('button', {type: 'button', class: 'chip-btn', onclick: () => { AmbientAudio.stop(); draw(); }}, icon('stop', 12), h('span', {text: 'Oprește sunet'})) : monoLabel('AUDIO RELAXARE', 'dim')),
+        h('div', {class: 'ambient-pills'}, sounds.map(([k, lbl]) =>
+          h('button', {type: 'button', class: 'ambient-pill' + (cur === k ? ' on' : ''), onclick: () => { AmbientAudio.toggle(k); draw(); }},
+            icon(cur === k ? 'pause' : 'play', 13), h('span', {text: lbl})))),
+        h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', paddingTop: '4px', borderTop: '1px solid var(--stroke)'}},
+          h('span', {class: 'muted', style: {fontSize: '12.5px'}, text: 'Dacă te pui la somn acum (+15 min adormire), te trezești odihnită la:'}),
+          ...cycles.map(c => h('span', {class: 'mind-chip', text: fmt.time(c.at) + ' · ' + c.label}))));
+    };
+    draw();
+    return host;
+  },
   nights() { return [...(Somn.data?.nights || [])].filter(n => num(n.startAt) !== null).sort((a, b) => b.startAt - a.startAt); },
   async setDays(days) {
     if (days === Somn.days) return;
@@ -24,11 +54,12 @@ const Somn = {
   },
   render() {
     const nights = Somn.nights(), live = Somn.data?.live || null;
-    if (!nights.length && !live) { setLine('somn', ''); fill(Somn.body, emptyState('Prima noapte apare aici.', 'Pornește Stingerea în FORJA înainte de culcare.', null, 'idle')); return; }
+    if (!nights.length && !live) { setLine('somn', ''); fill(Somn.body, Somn.windDownCard(), emptyState('Prima noapte apare aici.', 'Pornește Stingerea în FORJA înainte de culcare.', null, 'idle')); return; }
     const done = nights.filter(n => n.minutes > 0), avg = done.length ? done.reduce((a, n) => a + n.minutes, 0) / done.length : 0;
     setLine('somn', done.length ? 'Media: ' + fmt.dur(avg) + ' pe noapte' : '');
     const last = nights[0];
     fill(Somn.body,
+      Somn.windDownCard(),
       live ? liveCard(live) : null,
       last ? h('div', {class: 'somn-grid'}, nightHero(last), Somn.chart(nights)) : null,
       h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Nopțile'}),

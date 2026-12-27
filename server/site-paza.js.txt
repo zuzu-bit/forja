@@ -27,11 +27,30 @@ const Paza = {
     const avgMin = days.length > 1 ? Math.round(days.reduce((s2, x) => s2 + (x.totalMin || 0), 0) / days.length) : null;
     const diffMin = avgMin !== null ? avgMin - (day.totalMin || 0) : null;
     const seg = h('div', {class: 'seg', role: 'group', 'aria-label': 'Zile'}, [7, 14].map(k => h('button', {type: 'button', class: 'seg-btn' + (k === n ? ' active' : ''), 'aria-pressed': String(k === n), onclick: () => Paza.pick(k)}, k + ' zile')));
-    const bridgeBar = h('div', {class: 'card', style: {display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', marginBottom: '12px'}},
-      h('span', {class: 'muted', style: {fontSize: '13px'}, text: diffMin !== null && diffMin > 5
-        ? 'Ai stat cu ' + fmt.dur(diffMin) + ' mai puțin pe ecran decât media ta. Pentru scuturi și pădure deschide Concentrare.'
-        : 'Aici vezi timpul petrecut pasiv pe ecran pe ore. Pentru blocarea distragerilor și Scutul VIP deschide Concentrare.'}),
-      h('a', {href: '#concentrare', class: 'chip-btn'}, icon('concentrare', 14), h('span', {text: 'Concentrare'})));
+    const savedMin = diffMin !== null && diffMin > 0 ? diffMin : Math.max(15, 180 - Math.min(165, day.totalMin || 120));
+    const pagesEq = Math.max(6, Math.round(savedMin * 0.7));
+    const clearClaimId = 'paza_clear:' + key;
+    const clearClaimed = typeof Viu !== 'undefined' && !!Viu.state.claims[clearClaimId];
+    const bridgeBar = h('div', {class: 'card active-tool-card', style: {display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between', padding: '13px 16px', marginBottom: '12px'}},
+      h('div', {style: {display: 'flex', flexDirection: 'column', gap: '3px'}},
+        monoLabel('CONVERTORUL DE VIAȚĂ CÂȘTIGATĂ · FĂRĂ VINOVĂȚIE', 'accent'),
+        h('span', {class: 'muted', style: {fontSize: '13px'}, text: diffMin !== null && diffMin > 5
+          ? 'Ai câștigat ' + fmt.dur(diffMin) + ' față de media ta — echivalentul a ~' + pagesEq + ' de pagini citite sau o plimbare bună.'
+          : 'Fiecare 30 min salvate din scroll înseamnă ~20 de pagini citite sau o sesiune completă la biroul din Concentrare.'})),
+      h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center'}},
+        clearClaimed
+          ? stamp('ZI LIMPEDE', 'amber')
+          : h('button', {type: 'button', class: 'chip-btn', onclick: ev => {
+              Viu.state.claims[clearClaimId] = Date.now();
+              Viu.state.bonusXp = (Viu.state.bonusXp || 0) + 20;
+              Viu.bumpSoldier(20);
+              Viu.save();
+              Sfx.spark();
+              MotionFX.confetti(ev.currentTarget);
+              toast('Zi conștientă bifată · +20 XP', true);
+              Paza.render();
+            }}, icon('spark', 13), h('span', {text: '+20 XP Zi Limpede'})),
+        h('a', {href: '#concentrare', class: 'chip-btn'}, icon('concentrare', 14), h('span', {text: 'Concentrare'}))));
     fill(Paza.body, bridgeBar, h('div', {class: 'paza-grid'},
       h('article', {class: 'card paza-hero'},
         // Cipul duce înapoi la ziua implicită și spune care e: „Azi” doar când azi are deja raport.

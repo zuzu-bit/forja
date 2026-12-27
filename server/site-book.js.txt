@@ -1,0 +1,1053 @@
+// FORJA 5.9 · Motorul de Animații Tactile (MotionFX), Sintetizatorul Ambiental (AmbientAudio) și Studio-ul „Cartea Mea” (BookStudio).
+//  · MotionFX: fizică de arc (CSS linear spring), View Transitions native, răsfoire 3D de carte și confetti pe canvas/DOM;
+//  · AmbientAudio: sunete ambientale pur WebAudio (Brown Noise, Ploaie, Foc de Bivuac, Pădure) pentru Concentrare și Somn (0 MB);
+//  · BookStudio: editor stil Canva/GoodNotes fără tutorial (3 pași vizuali: Aspect -> Poze din Oglindă -> Stickere & Trofee FORJA),
+//    salvat automat în /v2/book (0 RON), cu export PNG HiDPI și tipărire PDF A4.
+
+const BOOK_STUDIO_CSS = `
+:root{
+ --fx-spring:cubic-bezier(.34,1.56,.64,1);
+ --fx-smooth:cubic-bezier(.22,1,.36,1);
+}
+@supports (transition-timing-function: linear(0, 1)){
+ :root{--fx-spring:linear(0,.009,.035 2.1%,.141 4.4%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.163 27%,1.154 29.9%,1.051 39.6%,.991 47%,.974 53.8%,.997 69.8%,1)}
+}
+@keyframes fxPopIn{0%{opacity:0;transform:scale(.84) translateY(8px)}100%{opacity:1;transform:scale(1) translateY(0)}}
+@keyframes fxPageNext{0%{opacity:.55;transform:perspective(1500px) rotateY(-14deg) scale(.985)}100%{opacity:1;transform:perspective(1500px) rotateY(0deg) scale(1)}}
+@keyframes fxPagePrev{0%{opacity:.55;transform:perspective(1500px) rotateY(14deg) scale(.985)}100%{opacity:1;transform:perspective(1500px) rotateY(0deg) scale(1)}}
+@keyframes fxConfetti{0%{opacity:1;transform:translate(0,0) rotate(0deg) scale(1)}100%{opacity:0;transform:translate(var(--cx),var(--cy)) rotate(var(--cr)) scale(.45)}}
+@keyframes fxPulseGlow{0%,100%{box-shadow:0 0 0 0 rgba(243,185,82,.25)}50%{box-shadow:0 0 0 6px rgba(243,185,82,0)}}
+
+.fx-confetti-layer{position:fixed;inset:0;pointer-events:none;z-index:9999;overflow:hidden}
+.fx-confetti-piece{position:absolute;width:9px;height:6px;border-radius:2px;animation:fxConfetti .88s var(--fx-smooth) forwards}
+
+/* ── Bannerul de intrare în Cartea Mea (în Inventar) ── */
+.book-showcase{position:relative;overflow:hidden;border:1px solid rgba(243,185,82,.34);background:linear-gradient(135deg,rgba(243,185,82,.11) 0%,rgba(22,24,29,.96) 52%,rgba(74,93,58,.14) 100%);margin-bottom:16px;transition:border-color .25s ease}
+.book-showcase:hover{border-color:rgba(243,185,82,.58)}
+.book-sc-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.book-sc-title{font:700 26px/1.08 var(--display);color:var(--text);margin:4px 0}
+.book-sc-sub{font-size:13.5px;color:var(--text2);max-width:620px;line-height:1.45;margin:0}
+.book-starters{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:14px}
+.book-starter{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;background:rgba(16,18,22,.82);border:1px solid var(--stroke2);color:var(--text);text-align:left;cursor:pointer;transition:transform .32s var(--fx-spring),border-color .2s ease,background .2s ease}
+.book-starter:hover{transform:translateY(-2px);border-color:var(--amber);background:rgba(243,185,82,.09)}
+.book-starter:active{transform:scale(.97)}
+.book-starter-ic{width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;background:rgba(243,185,82,.16);color:var(--amber)}
+.book-starter-ic.olive{background:rgba(111,133,90,.2);color:#A8C686}
+.book-starter-ic.blue{background:rgba(127,178,240,.18);color:#9DBFE8}
+.book-starter-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.book-starter-txt b{font:600 14.5px/1.2 var(--body);color:var(--text)}
+.book-starter-txt span{font-size:12px;color:var(--dim);line-height:1.3}
+
+/* ── Studio-ul Cartea Mea ── */
+.book-studio-wrap{display:flex;flex-direction:column;gap:14px;animation:fxPopIn .32s var(--fx-smooth)}
+.book-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px}
+.book-nav-grp{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.book-status{font:600 11px/1 var(--mono);color:#8AA373;letter-spacing:.05em;padding:5px 9px;border-radius:99px;background:rgba(111,133,90,.14);border:1px solid rgba(111,133,90,.3)}
+.book-grid{display:grid;grid-template-columns:330px minmax(0,1fr);gap:16px;align-items:start}
+.book-rail{display:flex;flex-direction:column;gap:12px}
+.book-step{display:flex;flex-direction:column;gap:10px;padding:14px}
+.book-step-hd{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.book-step-num{display:inline-flex;align-items:center;gap:7px;font:700 11px/1 var(--mono);color:var(--amber);letter-spacing:.06em}
+.book-step-num i{font-style:normal;width:19px;height:19px;border-radius:50%;background:var(--amber);color:#0A0A0B;display:inline-flex;align-items:center;justify-content:center;font-weight:800}
+
+/* Mini-carduri vizuale pentru Template-uri */
+.tpl-cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tpl-pick{display:flex;flex-direction:column;gap:5px;padding:9px 10px;border-radius:8px;background:var(--s2);border:1px solid var(--stroke);color:var(--text2);text-align:left;cursor:pointer;transition:transform .25s var(--fx-spring),border-color .18s}
+.tpl-pick:hover{border-color:var(--stroke3);color:var(--text);transform:translateY(-1px)}
+.tpl-pick.active{border-color:var(--amber);background:rgba(243,185,82,.12);color:var(--text)}
+.tpl-pick b{font:600 12.5px/1.2 var(--body)}
+.tpl-pick span{font-size:11px;color:var(--dim)}
+
+/* Mostre de hârtie */
+.paper-picks{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.paper-pick{display:flex;flex-direction:column;align-items:center;gap:5px;padding:7px 4px;border-radius:8px;background:var(--s2);border:1px solid var(--stroke);color:var(--text2);cursor:pointer;font:600 11px/1 var(--body);transition:transform .22s var(--fx-spring),border-color .18s}
+.paper-pick.active{border-color:var(--amber);color:var(--text);background:rgba(243,185,82,.1)}
+.paper-dot{width:22px;height:22px;border-radius:50%;border:1px solid rgba(255,255,255,.25);box-shadow:inset 0 1px 3px rgba(0,0,0,.25)}
+
+/* Sertarul de poze din Oglindă */
+.book-photo-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-height:176px;overflow-y:auto;padding-right:2px;scrollbar-width:thin;scrollbar-color:var(--stroke3) transparent}
+.book-photo-strip::-webkit-scrollbar{width:5px}
+.book-photo-strip::-webkit-scrollbar-thumb{background:var(--stroke3);border-radius:99px}
+.book-ph-thumb{aspect-ratio:1;border-radius:6px;border:1.5px solid var(--stroke);background:#101216;overflow:hidden;padding:0;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:center;color:var(--dim);transition:transform .22s var(--fx-spring),border-color .15s}
+.book-ph-thumb:hover{transform:scale(1.05);border-color:var(--amber)}
+.book-ph-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.book-album-pills{display:flex;flex-wrap:wrap;gap:5px}
+.book-mini-pill{padding:4px 9px;border-radius:99px;border:1px solid var(--stroke2);background:var(--s2);color:var(--text2);font:600 11px/1.2 var(--body);white-space:nowrap;cursor:pointer}
+.book-mini-pill.active{border-color:var(--amber);background:rgba(243,185,82,.15);color:var(--text)}
+
+/* Sertarul de Stickere & Trofee FORJA */
+.sticker-drawer{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.sticker-pick{display:flex;flex-direction:column;gap:2px;padding:8px 9px;border-radius:8px;background:var(--s2);border:1px solid var(--stroke);color:var(--text);text-align:left;cursor:pointer;transition:transform .26s var(--fx-spring),border-color .15s}
+.sticker-pick:hover{transform:translateY(-2px) scale(1.02);border-color:var(--amber)}
+.sticker-pick:active{transform:scale(.96)}
+.sticker-pick b{font:600 12px/1.2 var(--body)}
+.sticker-pick span{font:500 9.5px/1.2 var(--mono);color:var(--dim)}
+
+/* ── Foaia Deschisă a Cărții ── */
+.book-stage-col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.book-pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px}
+.book-sheet{position:relative;border-radius:16px;min-height:590px;padding:28px 30px 32px 38px;box-shadow:0 20px 50px rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.14);overflow:hidden;transform-origin:left center;transition:background-color .28s ease,color .28s ease}
+.book-sheet.flip-next{animation:fxPageNext .38s var(--fx-smooth)}
+.book-sheet.flip-prev{animation:fxPagePrev .38s var(--fx-smooth)}
+.book-spine{position:absolute;inset:0 auto 0 0;width:20px;background:linear-gradient(90deg,rgba(0,0,0,.22),rgba(0,0,0,.05) 65%,transparent);pointer-events:none;z-index:3}
+.book-sheet.paper-cream{background-color:#FAF6EE;color:#1E1C1A;background-image:radial-gradient(rgba(120,96,60,.11) 1px,transparent 0);background-size:22px 22px}
+.book-sheet.paper-dots{background-color:#F3F5EF;color:#19201A;background-image:radial-gradient(rgba(74,93,58,.28) 1.25px,transparent 0);background-size:18px 18px}
+.book-sheet.paper-kraft{background-color:#E7D6B9;color:#251C12;background-image:linear-gradient(135deg,rgba(255,255,255,.16),rgba(0,0,0,.05))}
+.book-sheet.paper-night{background-color:#13161B;color:#F3EFE6;background-image:radial-gradient(rgba(243,185,82,.15) 1px,transparent 0);background-size:22px 22px}
+
+/* Câmpuri editabile direct pe hârtie (fără aspect de formular greoi) */
+.bk-kicker{font:700 11px/1.2 var(--mono);letter-spacing:.1em;text-transform:uppercase;opacity:.76}
+.bk-title-in{width:100%;border:0;background:transparent;color:inherit;font:700 30px/1.12 var(--display);padding:3px 6px;margin:2px -6px 0;border-radius:6px;transition:background .15s,box-shadow .15s}
+.bk-title-in:hover{background:rgba(217,155,38,.1)}
+.bk-title-in:focus{outline:none;background:rgba(217,155,38,.14);box-shadow:0 0 0 2px rgba(217,155,38,.55)}
+.bk-story-box{margin-top:16px;padding:14px 16px;border-radius:12px;background:rgba(0,0,0,.045);border:1px solid rgba(0,0,0,.1)}
+.paper-night .bk-story-box{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.12)}
+.bk-story-in{width:100%;border:0;background:transparent;color:inherit;font:400 14.5px/1.6 var(--body);resize:vertical;min-height:78px;padding:4px;margin:-4px;border-radius:6px}
+.bk-story-in:hover{background:rgba(217,155,38,.08)}
+.bk-story-in:focus{outline:none;background:rgba(217,155,38,.12);box-shadow:0 0 0 2px rgba(217,155,38,.45)}
+
+/* Rame Polaroid & Cadre Foto pe pagină */
+.bk-photos-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:16px}
+.bk-study-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:16px;margin-top:14px}
+.bk-editorial-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:16px;margin-top:14px;align-items:center}
+.bk-polaroid{background:#FFFFFF;color:#1D1C1A;border-radius:10px;padding:11px 9px 11px;box-shadow:0 10px 24px rgba(0,0,0,.15);border:1px solid rgba(0,0,0,.08);cursor:pointer;position:relative;transition:transform .3s var(--fx-spring),box-shadow .2s}
+.bk-polaroid.taped::before{content:"";position:absolute;top:-7px;left:50%;transform:translateX(-50%) rotate(-1.5deg);width:58px;height:14px;border-radius:2px;background:rgba(243,185,82,.58);border-left:1.5px dashed rgba(120,75,15,.35);border-right:1.5px dashed rgba(120,75,15,.35);box-shadow:0 2px 4px rgba(0,0,0,.12);pointer-events:none;z-index:5}
+.paper-night .bk-polaroid{background:#1E222A;color:#F2EFE9;border-color:rgba(255,255,255,.12)}
+.bk-polaroid:hover{z-index:4;box-shadow:0 14px 30px rgba(0,0,0,.24)}
+.bk-polaroid.selected{outline:2.5px solid #F3B952;outline-offset:2px;animation:fxPulseGlow 1.8s infinite}
+.bk-ph-well{position:relative;aspect-ratio:4/3;border-radius:6px;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:linear-gradient(135deg,#2A323D,#171B22);color:#F4F2EE}
+.bk-ph-well.big{aspect-ratio:16/11}
+.bk-ph-well.tone-amber{background:linear-gradient(135deg,#D97706,#78350F)}
+.bk-ph-well.tone-olive{background:linear-gradient(135deg,#4A5D3A,#1E2B18)}
+.bk-ph-well.tone-blue{background:linear-gradient(135deg,#2563EB,#1E3A8A)}
+.bk-ph-well.tone-note{background:linear-gradient(135deg,#FEF3C7,#FDE68A);color:#292524}
+.bk-ph-well img{width:100%;height:100%;object-fit:cover;display:block}
+.bk-ph-meta{position:absolute;right:6px;bottom:6px;padding:2px 6px;border-radius:4px;background:rgba(10,10,12,.72);color:#F4F2EE;font:600 9.5px/1.2 var(--mono)}
+.bk-ph-swap{position:absolute;left:6px;top:6px;padding:3px 7px;border-radius:4px;background:rgba(243,185,82,.94);color:#0A0A0B;font:700 9.5px/1.1 var(--mono);opacity:0;transition:opacity .15s}
+.bk-polaroid:hover .bk-ph-swap,.bk-polaroid.selected .bk-ph-swap{opacity:1}
+.bk-cap-in{width:100%;border:0;background:transparent;color:inherit;font:600 12px/1.3 var(--body);text-align:center;margin-top:7px;padding:2px 4px;border-radius:4px}
+.bk-cap-in:focus{outline:none;background:rgba(217,155,38,.15)}
+
+/* Caseta Post-it pentru Caiet de Studiu */
+.bk-study-postit{padding:14px;border-radius:12px;background:#FEF08A;color:#422006;border:1px solid #FACC15;box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.bk-study-postit textarea{width:100%;border:0;background:transparent;color:inherit;font:500 13px/1.5 var(--body);resize:vertical;min-height:70px;margin-top:6px}
+.bk-study-postit textarea:focus{outline:none}
+
+/* Stickere plutitoare pe pagină (drag & drop + rotire + ștergere) */
+.bk-stickers-layer{position:absolute;inset:0;pointer-events:none;z-index:12}
+.bk-sticker{position:absolute;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;animation:fxPopIn .34s var(--fx-spring);transition:box-shadow .15s}
+.bk-sticker:active{cursor:grabbing}
+.bk-st-pill{display:inline-flex;flex-direction:column;gap:2px;padding:7px 12px;border-radius:12px;box-shadow:0 8px 18px rgba(0,0,0,.22);font:700 11.5px/1.2 var(--mono);max-width:210px}
+.bk-st-pill small{font:500 10px/1.15 var(--body);opacity:.86}
+.bk-st-pill.tone-amber{background:#F3B952;color:#111214;border:2px solid #18181B}
+.bk-st-pill.tone-olive{background:#3F5232;color:#ECFCCB;border:1.5px solid #A3E635}
+.bk-st-pill.tone-night{background:#18181B;color:#F3B952;border:1.5px solid rgba(243,185,82,.55)}
+.bk-st-pill.tone-vinyl{background:radial-gradient(circle at 18px 50%,#27272A 0%,#09090B 100%);color:#FDE68A;border:1.5px solid rgba(253,230,138,.45);border-radius:99px;padding:7px 14px}
+.bk-st-pill.tone-stamp{background:rgba(254,242,242,.94);color:#991B1B;border:2px dashed #B91C1C;border-radius:6px;letter-spacing:.05em}
+.bk-st-pill.tone-mint{background:#ECFDF5;color:#065F46;border:1.5px solid #34D399}
+.bk-st-pill.tone-rose{background:#FFF1F2;color:#9F1239;border:1.5px solid #FDA4AF}
+.bk-st-postit{width:176px;padding:10px 11px;border-radius:8px;background:#FEF08A;color:#422006;border:1px solid #EAB308;box-shadow:0 10px 20px rgba(0,0,0,.2)}
+.bk-st-postit textarea{width:100%;border:0;background:transparent;color:#422006;font:600 12px/1.38 var(--body);resize:none;height:56px;padding:0}
+.bk-st-postit textarea:focus{outline:none}
+.bk-st-tools{position:absolute;top:-10px;right:-8px;display:flex;gap:3px;opacity:0;transition:opacity .15s}
+.bk-sticker:hover .bk-st-tools,.bk-sticker:focus-within .bk-st-tools{opacity:1}
+.bk-st-mini{width:21px;height:21px;border-radius:50%;border:0;background:#18181B;color:#F4F2EE;font:700 11px/1 var(--mono);cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.bk-st-mini.del{background:#DC2626}
+
+/* Unelte active pe celelalte secțiuni */
+.active-tool-card{position:relative;overflow:hidden;border:1px solid rgba(243,185,82,.28);background:linear-gradient(135deg,rgba(243,185,82,.07),rgba(17,19,23,.96) 60%)}
+.ambient-pills{display:flex;flex-wrap:wrap;gap:7px}
+.ambient-pill{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:99px;border:1px solid var(--stroke2);background:var(--s2);color:var(--text2);font:600 12.5px/1 var(--body);cursor:pointer;transition:transform .22s var(--fx-spring),border-color .15s,background .15s}
+.ambient-pill:hover{border-color:var(--stroke3);color:var(--text);transform:translateY(-1px)}
+.ambient-pill.on{border-color:var(--amber);background:rgba(243,185,82,.16);color:var(--text)}
+
+@media (max-width:960px){
+ .book-grid{grid-template-columns:1fr}
+ .bk-photos-row{grid-template-columns:1fr 1fr}
+ .bk-study-grid,.bk-editorial-grid{grid-template-columns:1fr}
+ .book-sheet{padding:22px 18px 26px 26px;min-height:480px}
+}
+@media print{
+ body *{visibility:hidden}
+ #inventar-book-sheet,#inventar-book-sheet *{visibility:visible}
+ #inventar-book-sheet{position:fixed;left:0;top:0;width:100%;min-height:auto;box-shadow:none;border:0;margin:0}
+ .bk-ph-swap,.bk-st-tools{display:none}
+}
+`;
+document.head.append(h('style', {text: BOOK_STUDIO_CSS}));
+
+// ───────────────────────── 1. MotionFX (Spring + View Transitions + Page Turn + Confetti) ─────────────────────────
+const MotionFX = {
+  morph(fn) {
+    if (!reducedMotion() && typeof document !== 'undefined' && typeof document.startViewTransition === 'function') {
+      try { document.startViewTransition(() => { fn(); }); return; } catch { /* fallback sincron */ }
+    }
+    fn();
+  },
+  pageTurnSound() {
+    const c = Sfx.ensure(); if (!c) return;
+    try {
+      const len = Math.floor(c.sampleRate * 0.09);
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI) * 0.25;
+      const src = c.createBufferSource(), flt = c.createBiquadFilter(), g = c.createGain();
+      src.buffer = buf;
+      flt.type = 'bandpass'; flt.frequency.value = 1400; flt.Q.value = 0.9;
+      g.gain.value = 0.09;
+      src.connect(flt); flt.connect(g); g.connect(c.destination);
+      src.start();
+    } catch { /* fără audio */ }
+  },
+  confetti(anchorEl) {
+    if (reducedMotion() || typeof document === 'undefined' || !document.body) return;
+    const rect = anchorEl?.getBoundingClientRect?.();
+    const ox = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+    const oy = rect ? rect.top + rect.height / 2 : window.innerHeight / 3;
+    const palette = ['#F3B952', '#2FBE71', '#FFE39A', '#7FB2F0', '#FF8A75'];
+    const layer = h('div', {class: 'fx-confetti-layer', 'aria-hidden': 'true'});
+    for (let i = 0; i < 22; i++) {
+      const ang = (Math.PI * 2 * i) / 22 + (Math.random() - 0.5) * 0.35;
+      const dist = 48 + Math.random() * 110;
+      const cx = Math.cos(ang) * dist;
+      const cy = Math.sin(ang) * dist - 26 + Math.random() * 40;
+      const cr = Math.round((Math.random() - 0.5) * 420) + 'deg';
+      layer.append(h('i', {class: 'fx-confetti-piece', style: {
+        left: ox + 'px', top: oy + 'px',
+        background: palette[i % palette.length],
+        '--cx': cx.toFixed(1) + 'px', '--cy': cy.toFixed(1) + 'px', '--cr': cr
+      }}));
+    }
+    document.body.append(layer);
+    setTimeout(() => layer.remove(), 920);
+  }
+};
+
+// ───────────────────────── 2. AmbientAudio (Sinteză WebAudio 0 MB pentru Focus & Somn) ─────────────────────────
+const AmbientAudio = {
+  ctx: null, nodes: null, activeKind: null, listeners: new Set(),
+  subscribe(fn) { AmbientAudio.listeners.add(fn); return () => AmbientAudio.listeners.delete(fn); },
+  notify() { for (const fn of AmbientAudio.listeners) try { fn(AmbientAudio.activeKind); } catch { /* nimic */ } },
+  toggle(kind) {
+    if (AmbientAudio.activeKind === kind) { AmbientAudio.stop(); return null; }
+    return AmbientAudio.start(kind);
+  },
+  start(kind) {
+    AmbientAudio.stop();
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) { AmbientAudio.activeKind = kind; AmbientAudio.notify(); return kind; }
+      if (!AmbientAudio.ctx) AmbientAudio.ctx = new AC();
+      const c = AmbientAudio.ctx;
+      if (c.state === 'suspended') c.resume().catch(() => {});
+      const secs = 2, len = c.sampleRate * secs;
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      const out = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        if (kind === 'brown') { last = (last + 0.02 * w) / 1.02; out[i] = last * 3.1; }
+        else if (kind === 'fire') { const pop = Math.random() > 0.9985 ? (Math.random() * 0.9) : 0; last = (last + 0.03 * w) / 1.03; out[i] = last * 2.2 + pop * 0.35; }
+        else { last = 0.97 * last + 0.03 * w; out[i] = (w * 0.25 + last * 1.8); }
+      }
+      const src = c.createBufferSource();
+      src.buffer = buf; src.loop = true;
+      const flt = c.createBiquadFilter();
+      if (kind === 'brown') { flt.type = 'lowpass'; flt.frequency.value = 340; }
+      else if (kind === 'rain') { flt.type = 'bandpass'; flt.frequency.value = 950; flt.Q.value = 0.55; }
+      else if (kind === 'fire') { flt.type = 'lowpass'; flt.frequency.value = 520; }
+      else { flt.type = 'bandpass'; flt.frequency.value = 560; flt.Q.value = 0.8; }
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0.0001, c.currentTime);
+      gain.gain.linearRampToValueAtTime(0.065, c.currentTime + 0.6);
+      src.connect(flt); flt.connect(gain); gain.connect(c.destination);
+      src.start();
+      AmbientAudio.nodes = {src, gain};
+      AmbientAudio.activeKind = kind;
+      AmbientAudio.notify();
+      return kind;
+    } catch {
+      AmbientAudio.activeKind = kind;
+      AmbientAudio.notify();
+      return kind;
+    }
+  },
+  stop() {
+    const n = AmbientAudio.nodes;
+    AmbientAudio.nodes = null;
+    const had = AmbientAudio.activeKind;
+    AmbientAudio.activeKind = null;
+    if (n) { try { n.src.stop(); n.src.disconnect(); n.gain.disconnect(); } catch { /* oprit */ } }
+    if (had) AmbientAudio.notify();
+  }
+};
+
+// ───────────────────────── 3. BookStudio („Cartea Mea” în Inventar + punte din toate secțiunile) ─────────────────────────
+const BOOK_TEMPLATES = [
+  {id: 'polaroid', name: 'Polaroid', desc: '3 poze înclinate + poveste'},
+  {id: 'study', name: 'Caiet Studiu', desc: 'Poze notițe + idei examen'},
+  {id: 'editorial', name: 'Revistă', desc: 'Copertă mare + citat'},
+  {id: 'expedition', name: 'Expediție', desc: 'Jurnal de traseu & ieșiri'}
+];
+const BOOK_PAPERS = [
+  {id: 'cream', name: 'Crem', swatch: '#FAF6EE'},
+  {id: 'dots', name: 'Punctat', swatch: '#E5EBE0'},
+  {id: 'kraft', name: 'Kraft', swatch: '#E2CEAE'},
+  {id: 'night', name: 'Nocturn', swatch: '#181C23'}
+];
+
+const BookStudio = {
+  state: null,
+  loaded: false,
+  loading: null,
+  openMode: false,
+  pageIdx: 0,
+  selectedSlot: 0,
+  albumFilter: '',
+  mirrorPool: [],
+  poolLoaded: false,
+  saveTimer: null,
+  saveRev: 0,
+  saveStatus: 'Salvat în cont',
+  flipDir: '',
+  hostBox: null,
+
+  defaultState() {
+    return {v: 1, title: 'Cartea Vieții Mele', subtitle: 'Amintiri, sinteze și victorii din FORJA', coverTheme: 'amber', pages: [], favorites: [], pact: null, updatedAt: 0};
+  },
+
+  async ensureLoaded() {
+    if (BookStudio.loaded && BookStudio.state) return BookStudio.state;
+    if (BookStudio.loading) return BookStudio.loading;
+    BookStudio.loading = api('/v2/book').then(d => {
+      BookStudio.state = (d && typeof d === 'object' && Array.isArray(d.pages)) ? d : BookStudio.defaultState();
+      BookStudio.loaded = true;
+      return BookStudio.state;
+    }).catch(() => {
+      if (!BookStudio.state) BookStudio.state = BookStudio.defaultState();
+      BookStudio.loaded = true;
+      return BookStudio.state;
+    }).finally(() => { BookStudio.loading = null; });
+    return BookStudio.loading;
+  },
+
+  async ensureMirrorPool() {
+    if (BookStudio.poolLoaded) return BookStudio.mirrorPool;
+    BookStudio.poolLoaded = true;
+    try {
+      const d = await api('/v2/mirror?kind=photo&limit=40');
+      BookStudio.mirrorPool = Array.isArray(d?.items) ? d.items : [];
+    } catch {
+      BookStudio.mirrorPool = [];
+    }
+    return BookStudio.mirrorPool;
+  },
+
+  /** Stickerele și trofeele vii deblocate din celelalte secțiuni FORJA ale utilizatorului. */
+  liveStickerCatalog() {
+    const info = typeof Viu !== 'undefined' ? Viu.xpInfo() : {level: 1, rank: {name: 'Recrut'}, xp: 0, metrics: {}};
+    const m = info.metrics || {};
+    const list = [
+      {id: 'casca', label: 'Casca ' + info.rank.name, sub: 'Cazarmă · ' + fmt.int(info.xp) + ' XP', tone: 'amber', text: 'CASCA · GRAD ' + info.rank.name.toUpperCase(), note: fmt.int(info.xp) + ' XP acumulat'},
+      {id: 'focus', label: 'Pădurea Focus', sub: plural(Math.max(1, m.trees || 1), 'copac crescut', 'copaci crescuți'), tone: 'olive', text: 'FOCUS · ' + plural(Math.max(1, m.trees || 1), 'COPAC', 'COPACI'), note: 'Concentrare fără distrageri'},
+      {id: 'mars', label: 'Ștampilă Marș', sub: fmt.dec(Math.max(1, m.weekKm || 3.2), 1) + ' km activi', tone: 'mint', text: 'MARȘ · ' + fmt.dec(Math.max(1, m.weekKm || 3.2), 1) + ' KM', note: 'Traseu dus la capăt'},
+      {id: 'teren', label: 'Pașaport Teren', sub: fmt.int(Math.max(1, m.cells || 12)) + ' sectoare', tone: 'stamp', text: 'PAȘAPORT · ' + fmt.int(Math.max(1, m.cells || 12)) + ' ZONE', note: 'Sector cartografiat'},
+    ];
+    const topSong = typeof Muzica !== 'undefined' && Muzica.data?.summary?.top?.[0];
+    list.push({
+      id: 'vinyl',
+      label: 'Vinyl Săptămână',
+      sub: topSong ? topSong.title.slice(0, 18) : 'Coloana sonoră',
+      tone: 'vinyl',
+      text: 'ON REPEAT · ' + (topSong ? topSong.title.slice(0, 22) : 'MUZICA TA'),
+      note: topSong?.artist ? topSong.artist.slice(0, 24) : 'Piesa săptămânii'
+    });
+    list.push({
+      id: 'star',
+      label: 'Bandă Amintire',
+      sub: 'Etichetă decorativă',
+      tone: 'rose',
+      text: 'MOMENT DE PĂSTRAT',
+      note: fmt.day(Date.now())
+    });
+    return list;
+  },
+
+  /** Construiește o pagină inițială bogată din pozele reale Oglindă / dosarele AI, ca utilizatorul să nu vadă niciodată o foaie goală. */
+  starterPage(kind = 'polaroid', custom = {}) {
+    const pool = BookStudio.mirrorPool || [];
+    const studyMode = kind === 'study';
+    const picked = studyMode
+      ? pool.filter(x => /screen|not|doc|caiet|whatsapp/i.test(x.album + ' ' + x.name)).concat(pool).slice(0, 3)
+      : pool.slice(0, 3);
+    const tones = studyMode ? ['note', 'note', 'blue'] : ['amber', 'olive', 'blue'];
+    const captions = studyMode
+      ? ['Pagina 1 — Notițele din caiet', 'Schema & ideea principală', 'Rezumat revizuit pe laptop']
+      : ['Momentul prins pe cameră', 'Atmosfera zilei', 'Amintire păstrată în FORJA'];
+    const photos = [0, 1, 2].map(i => {
+      const it = picked[i];
+      return {
+        id: 'slot_' + (i + 1),
+        path: it ? ('/v2/mirror/' + encodeURIComponent(it.id) + '/thumb') : '',
+        caption: custom.photos?.[i]?.caption || (it ? (it.album || 'Galerie') : captions[i]),
+        meta: custom.photos?.[i]?.meta || (it?.taken_at ? fmt.day(it.taken_at) : fmt.day(Date.now())),
+        tone: custom.photos?.[i]?.tone || tones[i],
+        glyph: studyMode ? 'doc' : 'photo',
+        tilt: i === 0 ? -2 : i === 1 ? 1.8 : -1.2
+      };
+    });
+    const cat = BookStudio.liveStickerCatalog();
+    return {
+      id: custom.id || ('pg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5)),
+      tpl: custom.tpl || (studyMode ? 'study' : kind),
+      paper: custom.paper || (studyMode ? 'dots' : 'cream'),
+      tag: custom.tag || (studyMode ? 'CAIET DE STUDIU' : 'CAPITOL PERSONAL'),
+      dateLabel: custom.dateLabel || fmt.dayLong(Date.now()).toUpperCase(),
+      title: custom.title || (studyMode ? 'Sinteză din notițe — Ideile esențiale' : 'Povestea zilelor mele în imagini'),
+      story: custom.story || (studyMode
+        ? 'Am adunat aici paginile fotografiate și schemele importante, ordonate clar pe laptop ca să le pot reciti ușor înainte de examen.'
+        : 'Pozele ordonate pe telefon prind viață aici pe laptop. Scrie câteva rânduri despre ce ai trăit azi și păstrează capitolul în Cartea ta.'),
+      noteTitle: custom.noteTitle || 'DE REȚINUT',
+      noteBody: custom.noteBody || '1. Ideea cheie a capitolului\n2. Ce aplic mâine dimineață\n3. O sesiune scurtă de recapitulare',
+      sourceKind: custom.sourceKind || 'inventar',
+      sourceRef: custom.sourceRef || '',
+      photos: custom.photos?.length ? custom.photos : photos,
+      stickers: custom.stickers || [{
+        uid: 'st_init',
+        kind: 'badge',
+        tone: cat[0].tone,
+        text: cat[0].text,
+        sub: cat[0].note,
+        x: 60,
+        y: 8,
+        rot: -3
+      }],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+  },
+
+  scheduleSave(immediate = false) {
+    clearTimeout(BookStudio.saveTimer);
+    const myRev = ++BookStudio.saveRev;
+    BookStudio.saveStatus = 'Se salvează…';
+    const statusEl = $('book-save-pill');
+    if (statusEl) statusEl.textContent = 'Se salvează…';
+    const run = async () => {
+      if (!BookStudio.state) return;
+      const snap = JSON.parse(JSON.stringify(BookStudio.state));
+      try {
+        const saved = await api('/v2/book', {method: 'PUT', body: snap});
+        if (saved?.updatedAt && BookStudio.state) BookStudio.state.updatedAt = saved.updatedAt;
+        if (BookStudio.saveRev === myRev) {
+          BookStudio.saveStatus = '✓ Salvat în cont';
+          const el = $('book-save-pill');
+          if (el) el.textContent = '✓ Salvat în cont';
+        }
+      } catch {
+        BookStudio.saveStatus = 'Salvat local';
+        const el = $('book-save-pill');
+        if (el) el.textContent = 'Salvat local';
+      }
+    };
+    if (immediate) return run();
+    BookStudio.saveTimer = setTimeout(run, 550);
+  },
+
+  /** Deschide Cartea Mea direct în Inventar (și creează prima pagină dacă e goală). */
+  async openStudio(presetKind = null, anchorEl = null) {
+    Sfx.spark();
+    await Promise.all([BookStudio.ensureLoaded(), BookStudio.ensureMirrorPool()]);
+    if (!BookStudio.state.pages.length || presetKind) {
+      if (presetKind) {
+        const pg = BookStudio.starterPage(presetKind === 'study' ? 'study' : 'polaroid');
+        BookStudio.state.pages.unshift(pg);
+        BookStudio.pageIdx = 0;
+        BookStudio.scheduleSave(true);
+      } else if (!BookStudio.state.pages.length) {
+        BookStudio.state.pages.push(BookStudio.starterPage('polaroid'));
+        BookStudio.pageIdx = 0;
+        BookStudio.scheduleSave(true);
+      }
+    }
+    BookStudio.openMode = true;
+    BookStudio.selectedSlot = 0;
+    if (anchorEl) MotionFX.confetti(anchorEl);
+    if (Site.current !== 'inventar') go('inventar');
+    else if (typeof Inventar !== 'undefined') Inventar.render(Inventar.data, Site.detail);
+  },
+
+  /** Creează o pagină dintr-un album Oglindă sau dintr-un dosar AI din Inventar. */
+  async createFromAlbumOrFolder(opts, anchorEl = null) {
+    Sfx.spark();
+    await Promise.all([BookStudio.ensureLoaded(), BookStudio.ensureMirrorPool()]);
+    let items = [];
+    if (opts.album) {
+      try {
+        const q = new URLSearchParams({limit: '12', album: opts.album});
+        if (opts.group) q.set('group', opts.group);
+        const r = await api('/v2/mirror?' + q);
+        items = (r?.items || []).filter(x => x.kind === 'photo' || x.preview === 'image');
+      } catch { items = []; }
+    }
+    const isStudy = /screen|not|doc|curs|caiet|factur/i.test((opts.title || '') + ' ' + (opts.album || ''));
+    const photos = [0, 1, 2].map(i => {
+      const it = items[i];
+      const coverPath = !it && opts.covers?.[i] && opts.runId
+        ? '/v2/mirror/cover/' + encodeURIComponent(opts.runId) + '/' + encodeURIComponent(opts.covers[i])
+        : '';
+      return {
+        id: 'slot_' + (i + 1),
+        path: it ? ('/v2/mirror/' + encodeURIComponent(it.id) + '/thumb') : coverPath,
+        caption: it ? (it.name || opts.title || 'Cadru') : (opts.title || 'Cadru ' + (i + 1)),
+        meta: it?.taken_at ? fmt.day(it.taken_at) : (opts.meta || fmt.day(Date.now())),
+        tone: isStudy ? 'note' : (i === 0 ? 'amber' : i === 1 ? 'olive' : 'blue'),
+        glyph: isStudy ? 'doc' : 'photo',
+        tilt: i === 0 ? -2 : i === 1 ? 1.6 : -1
+      };
+    });
+    const pg = BookStudio.starterPage(isStudy ? 'study' : 'polaroid', {
+      tpl: isStudy ? 'study' : 'polaroid',
+      paper: isStudy ? 'dots' : 'cream',
+      tag: opts.tag || (isStudy ? 'DOSAR SINTEZĂ' : 'ALBUM PERSONAL'),
+      title: opts.title || opts.album || 'Capitol nou',
+      story: opts.story || ('Pagină creată din „' + (opts.title || opts.album || 'Inventar') + '”. Adaugă gândurile tale și lipește trofeele zilei.'),
+      photos,
+      sourceKind: opts.sourceKind || 'album',
+      sourceRef: opts.album || opts.title || ''
+    });
+    BookStudio.state.pages.unshift(pg);
+    BookStudio.pageIdx = 0;
+    BookStudio.openMode = true;
+    await BookStudio.scheduleSave(true);
+    if (anchorEl) MotionFX.confetti(anchorEl);
+    toast('Pagina a fost adăugată în Cartea Mea.', true);
+    if (Site.current !== 'inventar') go('inventar');
+    else if (typeof Inventar !== 'undefined') Inventar.render(Inventar.data, Site.detail);
+  },
+
+  /** Punte 1-click din Azi, Marș, Teren, Rație, Muzică sau Concentrare direct în Cartea Mea. */
+  async createFromSection(spec, anchorEl = null) {
+    Sfx.spark();
+    await Promise.all([BookStudio.ensureLoaded(), BookStudio.ensureMirrorPool()]);
+    const pg = BookStudio.starterPage(spec.tpl || 'editorial', spec);
+    try {
+      const r = await api('/v2/book/page', {method: 'POST', body: pg});
+      if (r?.book && Array.isArray(r.book.pages)) BookStudio.state = r.book;
+      else BookStudio.state.pages.unshift(pg);
+    } catch {
+      BookStudio.state.pages.unshift(pg);
+    }
+    BookStudio.pageIdx = 0;
+    BookStudio.openMode = true;
+    if (anchorEl) MotionFX.confetti(anchorEl);
+    toast('Salvat în Cartea Mea · Inventar.', true);
+    go('inventar');
+  },
+
+  /** Cardul de intrare afișat în vârful paginii Inventar — clar din prima secundă, fără niciun tutorial. */
+  renderShowcaseBanner() {
+    if (!BookStudio.loaded && !BookStudio.loading) {
+      BookStudio.ensureLoaded().then(() => {
+        const badgeEl = $('book-count-pill');
+        if (badgeEl && BookStudio.state) badgeEl.textContent = BookStudio.state.pages.length ? plural(BookStudio.state.pages.length, 'PAGINĂ SALVATĂ', 'PAGINI SALVATE') : 'STUDIO CANVA PERSONAL';
+      });
+    }
+    const count = BookStudio.state?.pages?.length || 0;
+    return h('section', {class: 'card book-showcase', id: 'inventar-book-banner'},
+      h('div', {class: 'book-sc-top'},
+        h('div', null,
+          monoLabel('CARTEA MEA · STUDIO PE LAPTOP', 'accent'),
+          h('h2', {class: 'book-sc-title', text: 'Transformă pozele și notițele din telefon în propria ta Carte'}),
+          h('p', {class: 'book-sc-sub', text: 'Alege un stil cu un singur click, pune pozele din galerie sau paginile de curs, scrie povestea ta și lipește trofeele câștigate în FORJA.'})),
+        h('span', {class: 'mono', id: 'book-count-pill', style: {color: '#F3B952', fontSize: '11px'}, text: count ? plural(count, 'PAGINĂ SALVATĂ', 'PAGINI SALVATE') : 'STUDIO CANVA PERSONAL'})),
+      h('div', {class: 'book-starters'},
+        h('button', {type: 'button', class: 'book-starter', dataset: {bookOpen: 'memories'}, onclick: ev => BookStudio.openStudio(count ? null : 'polaroid', ev.currentTarget)},
+          h('span', {class: 'book-starter-ic'}, icon('photo', 20)),
+          h('span', {class: 'book-starter-txt'},
+            h('b', {text: count ? 'Deschide Cartea Mea (' + count + ')' : 'Creează Album de Amintiri'}),
+            h('span', {text: 'Rame Polaroid, textură de hârtie și stickere'}))),
+        h('button', {type: 'button', class: 'book-starter', dataset: {bookOpen: 'study'}, onclick: ev => BookStudio.openStudio('study', ev.currentTarget)},
+          h('span', {class: 'book-starter-ic olive'}, icon('doc', 20)),
+          h('span', {class: 'book-starter-txt'},
+            h('b', {text: 'Caiet de Studiu & Sinteză'}),
+            h('span', {text: 'Ideal pentru poze cu notițe și capturi de curs'}))),
+        h('button', {type: 'button', class: 'book-starter', dataset: {bookOpen: 'expedition'}, onclick: ev => BookStudio.openStudio('expedition', ev.currentTarget)},
+          h('span', {class: 'book-starter-ic blue'}, icon('teren', 20)),
+          h('span', {class: 'book-starter-txt'},
+            h('b', {text: 'Jurnal de Ieșiri & Trasee'}),
+            h('span', {text: 'Colaj cu timbre GPS, alergări și locuri dragi'})))));
+  },
+
+  /** Randează întregul Studio interactiv „Cartea Mea” în containerul dat. */
+  renderStudio(container) {
+    BookStudio.hostBox = container;
+    if (!BookStudio.loaded) {
+      fill(container, skeleton());
+      Promise.all([BookStudio.ensureLoaded(), BookStudio.ensureMirrorPool()]).then(() => {
+        if (!BookStudio.state.pages.length) BookStudio.state.pages.push(BookStudio.starterPage('polaroid'));
+        BookStudio.renderStudio(container);
+      });
+      return;
+    }
+    if (!BookStudio.state.pages.length) BookStudio.state.pages.push(BookStudio.starterPage('polaroid'));
+    BookStudio.pageIdx = Math.max(0, Math.min(BookStudio.pageIdx, BookStudio.state.pages.length - 1));
+    const page = BookStudio.state.pages[BookStudio.pageIdx];
+    const total = BookStudio.state.pages.length;
+
+    // Bara de sus: Înapoi la Galerie + Status + Export PNG & Print PDF
+    const topbar = h('div', {class: 'card book-topbar'},
+      h('div', {class: 'book-nav-grp'},
+        h('button', {type: 'button', class: 'btn btn-secondary', id: 'book-back-btn', onclick: () => {
+          Sfx.tap();
+          MotionFX.morph(() => { BookStudio.openMode = false; if (typeof Inventar !== 'undefined') Inventar.render(Inventar.data, Site.detail); });
+        }}, icon('back', 16), h('span', {text: 'Galerie & Dosare'})),
+        h('span', {class: 'book-status', id: 'book-save-pill', text: BookStudio.saveStatus})),
+      h('div', {class: 'book-nav-grp'},
+        h('button', {type: 'button', class: 'chip-btn', id: 'book-add-page', onclick: ev => {
+          Sfx.spark();
+          BookStudio.state.pages.splice(BookStudio.pageIdx + 1, 0, BookStudio.starterPage(page.tpl));
+          BookStudio.pageIdx++;
+          BookStudio.flipDir = 'next';
+          BookStudio.scheduleSave(true);
+          MotionFX.confetti(ev.currentTarget);
+          BookStudio.renderStudio(container);
+        }}, icon('plus', 14), h('span', {text: 'Pagină nouă'})),
+        h('button', {type: 'button', class: 'chip-btn', onclick: () => BookStudio.exportPng(page)}, icon('download', 14), h('span', {text: 'Poză PNG'})),
+        h('button', {type: 'button', class: 'chip-btn', onclick: () => { Sfx.tap(); try { window.print(); } catch { toast('Folosește Ctrl+P pentru PDF.'); } }}, icon('doc', 14), h('span', {text: 'Print PDF'})),
+        total > 1 ? h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+          if (!await confirmSheet('Ștergi această pagină din Carte?', 'Pozele originale din Oglindă rămân neatinse.', 'Șterge pagina', true)) return;
+          const delId = page.id;
+          BookStudio.state.pages.splice(BookStudio.pageIdx, 1);
+          BookStudio.pageIdx = Math.max(0, BookStudio.pageIdx - 1);
+          try { await api('/v2/book/page/' + encodeURIComponent(delId), {method: 'DELETE'}); } catch { BookStudio.scheduleSave(true); }
+          BookStudio.renderStudio(container);
+        }}, icon('trash', 13), h('span', {text: 'Șterge'})) : null));
+
+    // Pasul 1: Alege Aspectul & Hârtia
+    const step1 = h('section', {class: 'card book-step'},
+      h('div', {class: 'book-step-hd'}, h('span', {class: 'book-step-num'}, h('i', {text: '1'}), 'ALEGE ASPECTUL')),
+      h('div', {class: 'tpl-cards'}, BOOK_TEMPLATES.map(t =>
+        h('button', {type: 'button', class: 'tpl-pick' + (page.tpl === t.id ? ' active' : ''), dataset: {tpl: t.id}, onclick: () => {
+          Sfx.tap();
+          page.tpl = t.id;
+          const defTags = {polaroid: 'CAPITOL PERSONAL', study: 'CAIET DE STUDIU', editorial: 'REVISTĂ PERSONALĂ', expedition: 'JURNAL DE EXPEDIȚIE'};
+          if (!page.tag || Object.values(defTags).includes(page.tag)) page.tag = defTags[t.id] || 'CAPITOL PERSONAL';
+          BookStudio.scheduleSave();
+          MotionFX.morph(() => BookStudio.renderStudio(container));
+        }}, h('b', {text: t.name}), h('span', {text: t.desc})))),
+      h('div', {class: 'paper-picks'}, BOOK_PAPERS.map(pa =>
+        h('button', {type: 'button', class: 'paper-pick' + (page.paper === pa.id ? ' active' : ''), dataset: {paper: pa.id}, onclick: () => {
+          Sfx.tap();
+          page.paper = pa.id;
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        }}, h('span', {class: 'paper-dot', style: {background: pa.swatch}}), h('span', {text: pa.name})))));
+
+    // Pasul 2: Pune Poze din Oglindă în cadrul selectat
+    const albums = [...new Set((BookStudio.mirrorPool || []).map(x => x.album).filter(Boolean))].slice(0, 6);
+    const filteredPool = (BookStudio.mirrorPool || []).filter(x => !BookStudio.albumFilter || x.album === BookStudio.albumFilter).slice(0, 16);
+    const step2 = h('section', {class: 'card book-step'},
+      h('div', {class: 'book-step-hd'},
+        h('span', {class: 'book-step-num'}, h('i', {text: '2'}), 'ALEGE O POZĂ'),
+        monoLabel('CADRUL ' + (BookStudio.selectedSlot + 1), 'dim')),
+      albums.length > 1 ? h('div', {class: 'book-album-pills'},
+        h('button', {type: 'button', class: 'book-mini-pill' + (!BookStudio.albumFilter ? ' active' : ''), onclick: () => { BookStudio.albumFilter = ''; BookStudio.renderStudio(container); }}, 'Toate'),
+        ...albums.map(al => h('button', {type: 'button', class: 'book-mini-pill' + (BookStudio.albumFilter === al ? ' active' : ''), onclick: () => { BookStudio.albumFilter = al; BookStudio.renderStudio(container); }}, al.slice(0, 16)))) : null,
+      filteredPool.length
+        ? h('div', {class: 'book-photo-strip'}, filteredPool.map(it => {
+            const pth = '/v2/mirror/' + encodeURIComponent(it.id) + '/thumb';
+            const cell = h('button', {type: 'button', class: 'book-ph-thumb', title: (it.album ? it.album + ' · ' : '') + (it.name || 'Poză'), onclick: () => {
+              Sfx.tap();
+              while (page.photos.length <= BookStudio.selectedSlot) page.photos.push({id: 'slot_' + (page.photos.length + 1), path: '', caption: 'Cadru', meta: '', tone: 'amber', glyph: 'photo', tilt: 0});
+              const slot = page.photos[BookStudio.selectedSlot];
+              slot.path = pth;
+              slot.caption = it.album || 'Amintire';
+              slot.meta = it.taken_at ? fmt.day(it.taken_at) : fmt.day(Date.now());
+              BookStudio.selectedSlot = (BookStudio.selectedSlot + 1) % Math.max(1, page.photos.length);
+              BookStudio.scheduleSave();
+              BookStudio.renderStudio(container);
+            }}, icon('photo', 16));
+            BookStudio.attachThumb(pth, cell);
+            return cell;
+          }))
+        : h('p', {class: 'muted', style: {fontSize: '12px', margin: '0'}, text: 'Pozele urcate în Oglindă apar aici automat pentru a le așeza cu un click în pagină.'}));
+
+    // Pasul 3: Lipește Stickere, Post-it & Trofee FORJA
+    const stickers = BookStudio.liveStickerCatalog();
+    const step3 = h('section', {class: 'card book-step'},
+      h('div', {class: 'book-step-hd'},
+        h('span', {class: 'book-step-num'}, h('i', {text: '3'}), 'LIPEȘTE PE PAGINĂ'),
+        h('button', {type: 'button', class: 'book-mini-pill active', id: 'book-add-postit', onclick: () => {
+          Sfx.tap();
+          page.stickers = page.stickers || [];
+          page.stickers.push({
+            uid: 'st_' + Date.now().toString(36),
+            kind: 'postit',
+            tone: 'postit',
+            text: 'Notiță rapidă pe margine…',
+            sub: '',
+            x: 24 + Math.round(Math.random() * 34),
+            y: 26 + Math.round(Math.random() * 34),
+            rot: -2
+          });
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        }}, '+ Post-it Galben')),
+      h('div', {class: 'sticker-drawer'}, stickers.map(st =>
+        h('button', {type: 'button', class: 'sticker-pick', dataset: {sticker: st.id}, onclick: () => {
+          Sfx.spark();
+          page.stickers = page.stickers || [];
+          page.stickers.push({
+            uid: 'st_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 4),
+            kind: 'badge',
+            tone: st.tone,
+            text: st.text,
+            sub: st.note,
+            x: 16 + Math.round(Math.random() * 48),
+            y: 14 + Math.round(Math.random() * 52),
+            rot: Math.round((Math.random() - 0.5) * 10)
+          });
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        }}, h('b', {text: st.label}), h('span', {text: st.sub})))));
+
+    // Răsfoitorul de pagini + Foaia deschisă a Cărții
+    const turn = delta => {
+      if (total <= 1) return;
+      MotionFX.pageTurnSound();
+      BookStudio.flipDir = delta > 0 ? 'next' : 'prev';
+      BookStudio.pageIdx = (BookStudio.pageIdx + delta + total) % total;
+      BookStudio.selectedSlot = 0;
+      BookStudio.renderStudio(container);
+    };
+    const pager = h('div', {class: 'card book-pager'},
+      h('div', {class: 'book-nav-grp'},
+        h('button', {type: 'button', class: 'chip-btn', id: 'book-prev', disabled: total <= 1, onclick: () => turn(-1)}, icon('back', 14), h('span', {text: 'Anterioară'})),
+        monoLabel('PAGINA ' + (BookStudio.pageIdx + 1) + ' DIN ' + total, 'accent'),
+        h('button', {type: 'button', class: 'chip-btn', id: 'book-next', disabled: total <= 1, onclick: () => turn(1)}, h('span', {text: 'Următoare'}), icon('next', 14))),
+      h('span', {class: 'muted', style: {fontSize: '12px'}, text: 'Click direct pe titlu sau pe poveste ca să scrii · trage stickerele oriunde'}));
+
+    const flipCls = BookStudio.flipDir === 'next' ? ' flip-next' : BookStudio.flipDir === 'prev' ? ' flip-prev' : '';
+    BookStudio.flipDir = '';
+    const sheetEl = h('article', {class: 'book-sheet paper-' + (page.paper || 'cream') + flipCls, id: 'inventar-book-sheet'},
+      h('div', {class: 'book-spine', 'aria-hidden': 'true'}),
+      BookStudio.renderSheetContent(page, container),
+      BookStudio.renderStickersLayer(page, container));
+
+    fill(container, h('div', {class: 'book-studio-wrap'},
+      topbar,
+      h('div', {class: 'book-grid'},
+        h('aside', {class: 'book-rail'}, step1, step2, step3),
+        h('div', {class: 'book-stage-col'}, pager, sheetEl))));
+  },
+
+  attachThumb(path, hostEl) {
+    if (!path) return;
+    const cache = typeof Inventar !== 'undefined' ? Inventar.thumbs : null;
+    if (cache && cache.has(path)) {
+      fill(hostEl, h('img', {src: cache.get(path), alt: ''}));
+      return;
+    }
+    api(path, {blob: true}).then(blob => {
+      if (!blob) return;
+      const u = URL.createObjectURL(new Blob([blob], {type: blob.type || 'image/jpeg'}));
+      if (cache) cache.set(path, u);
+      if (hostEl.isConnected) fill(hostEl, h('img', {src: u, alt: ''}));
+    }).catch(() => {});
+  },
+
+  renderPhotoFrame(page, slotIdx, container, opts = {}) {
+    while (page.photos.length <= slotIdx) {
+      page.photos.push({id: 'slot_' + (page.photos.length + 1), path: '', caption: 'Cadru ' + (page.photos.length + 1), meta: fmt.day(Date.now()), tone: 'amber', glyph: 'photo', tilt: 0});
+    }
+    const ph = page.photos[slotIdx];
+    const sel = BookStudio.selectedSlot === slotIdx;
+    const tilt = opts.flat ? 0 : (ph.tilt || 0);
+    const well = h('div', {class: 'bk-ph-well tone-' + (ph.tone || 'amber') + (opts.big ? ' big' : '')},
+      icon(ph.glyph === 'doc' ? 'doc' : 'photo', 28),
+      h('span', {style: {fontSize: '11px', opacity: '0.85'}, text: 'Click ca să alegi poza'}));
+    if (ph.path) {
+      const imgHost = h('div', {style: {width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center'}}, icon('photo', 26));
+      BookStudio.attachThumb(ph.path, imgHost);
+      fill(well, imgHost);
+    }
+    if (ph.meta) well.append(h('span', {class: 'bk-ph-meta', text: ph.meta}));
+    well.append(h('span', {class: 'bk-ph-swap', text: sel ? 'SELECTAT' : 'SCHIMBĂ POZA'}));
+
+    const capIn = h('input', {
+      class: 'bk-cap-in',
+      type: 'text',
+      value: ph.caption || '',
+      maxlength: 90,
+      placeholder: 'Scrie o explicație scurtă…',
+      'aria-label': 'Descriere cadru ' + (slotIdx + 1),
+      onclick: e => e.stopPropagation(),
+      oninput: e => { ph.caption = e.target.value; BookStudio.scheduleSave(); }
+    });
+
+    return h('div', {
+      class: 'bk-polaroid' + (sel ? ' selected' : '') + (!opts.flat ? ' taped' : ''),
+      style: {transform: tilt ? `rotate(${tilt}deg)` : 'none'},
+      onclick: () => { Sfx.tap(); BookStudio.selectedSlot = slotIdx; BookStudio.renderStudio(container); }
+    }, well, capIn);
+  },
+
+  renderSheetContent(page, container) {
+    const header = h('header', {style: {borderBottom: '1px solid rgba(128,128,128,.25)', paddingBottom: '10px'}},
+      h('div', {class: 'bk-kicker', text: [page.tag || 'CAPITOL', page.dateLabel || fmt.day(page.createdAt || Date.now())].filter(Boolean).join(' · ')}),
+      h('input', {
+        class: 'bk-title-in',
+        type: 'text',
+        value: page.title || '',
+        maxlength: 120,
+        placeholder: 'Titlul paginii tale…',
+        'aria-label': 'Titlul paginii',
+        oninput: e => { page.title = e.target.value; BookStudio.scheduleSave(); }
+      }));
+
+    const storyArea = label => h('div', {class: 'bk-story-box'},
+      h('div', {class: 'bk-kicker', style: {marginBottom: '6px'}, text: label || 'POVESTEA TA (CLICK CA SĂ SCRII)'}),
+      (() => {
+        const ta = h('textarea', {
+          class: 'bk-story-in',
+          maxlength: 1200,
+          placeholder: 'Scrie aici povestea, ideile principale sau ce vrei să-ți amintești…',
+          'aria-label': 'Textul paginii',
+          oninput: e => { page.story = e.target.value; BookStudio.scheduleSave(); }
+        });
+        ta.value = page.story || '';
+        return ta;
+      })());
+
+    if (page.tpl === 'study') {
+      const noteTa = h('textarea', {
+        maxlength: 500,
+        placeholder: 'Formule, definiții sau pași esențiali de revizuit…',
+        'aria-label': 'De reținut pentru examen',
+        oninput: e => { page.noteBody = e.target.value; BookStudio.scheduleSave(); }
+      });
+      noteTa.value = page.noteBody || '';
+      return h('div', null,
+        header,
+        h('div', {class: 'bk-study-grid'},
+          h('div', {style: {display: 'flex', flexDirection: 'column', gap: '12px'}},
+            BookStudio.renderPhotoFrame(page, 0, container, {flat: true}),
+            BookStudio.renderPhotoFrame(page, 1, container, {flat: true})),
+          h('div', {style: {display: 'flex', flexDirection: 'column', gap: '12px'}},
+            storyArea('IDEILE ESENȚIALE DIN NOTIȚE'),
+            h('div', {class: 'bk-study-postit'},
+              h('div', {class: 'bk-kicker', text: page.noteTitle || 'DE REȚINUT PENTRU EXAMEN'}),
+              noteTa))));
+    }
+
+    if (page.tpl === 'editorial') {
+      return h('div', null,
+        header,
+        h('div', {class: 'bk-editorial-grid'},
+          BookStudio.renderPhotoFrame(page, 0, container, {big: true, flat: true}),
+          h('div', {style: {display: 'flex', flexDirection: 'column', gap: '12px'}},
+            storyArea('EDITORIAL & REFLECȚIE'),
+            BookStudio.renderPhotoFrame(page, 1, container, {flat: false}))));
+    }
+
+    if (page.tpl === 'expedition') {
+      return h('div', null,
+        header,
+        storyArea('JURNAL DE TRASEU & IEȘIRE'),
+        h('div', {class: 'bk-photos-row'},
+          BookStudio.renderPhotoFrame(page, 0, container, {flat: false}),
+          BookStudio.renderPhotoFrame(page, 1, container, {flat: true}),
+          BookStudio.renderPhotoFrame(page, 2, container, {flat: false})));
+    }
+
+    // Implicit: Polaroid Scrapbook
+    return h('div', null,
+      header,
+      h('div', {class: 'bk-photos-row'},
+        BookStudio.renderPhotoFrame(page, 0, container),
+        BookStudio.renderPhotoFrame(page, 1, container),
+        BookStudio.renderPhotoFrame(page, 2, container)),
+      storyArea('POVESTEA CAPITOLULUI'));
+  },
+
+  renderStickersLayer(page, container) {
+    const layer = h('div', {class: 'bk-stickers-layer'});
+    (page.stickers || []).forEach(st => {
+      const body = st.kind === 'postit' || st.tone === 'postit'
+        ? (() => {
+            const ta = h('textarea', {
+              maxlength: 160,
+              'aria-label': 'Notiță post-it',
+              onpointerdown: e => e.stopPropagation(),
+              oninput: e => { st.text = e.target.value; BookStudio.scheduleSave(); }
+            });
+            ta.value = st.text || '';
+            return h('div', {class: 'bk-st-postit'}, ta);
+          })()
+        : h('div', {class: 'bk-st-pill tone-' + (st.tone || 'amber')},
+            h('span', {text: st.text}),
+            st.sub ? h('small', {text: st.sub}) : null);
+
+      const tools = h('div', {class: 'bk-st-tools'},
+        h('button', {type: 'button', class: 'bk-st-mini', title: 'Înclină', onclick: e => {
+          e.stopPropagation();
+          st.rot = ((st.rot || 0) + 12 > 24) ? -18 : (st.rot || 0) + 12;
+          el.style.transform = `rotate(${st.rot}deg)`;
+          BookStudio.scheduleSave();
+        }}, '↻'),
+        h('button', {type: 'button', class: 'bk-st-mini del', title: 'Șterge', onclick: e => {
+          e.stopPropagation();
+          page.stickers = (page.stickers || []).filter(x => x.uid !== st.uid);
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        }}, '×'));
+
+      const el = h('div', {
+        class: 'bk-sticker',
+        style: {left: (st.x ?? 55) + '%', top: (st.y ?? 14) + '%', transform: `rotate(${st.rot || 0}deg)`}
+      }, body, tools);
+
+      let dragging = false;
+      el.addEventListener('pointerdown', e => {
+        if (e.target.tagName === 'BUTTON' || e.target.tagName === 'TEXTAREA') return;
+        dragging = true;
+        try { el.setPointerCapture(e.pointerId); } catch { /* jsdom */ }
+      });
+      el.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        const sheetNode = $('inventar-book-sheet');
+        if (!sheetNode) return;
+        const r = sheetNode.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        st.x = Math.round(Math.max(2, Math.min(78, ((e.clientX - r.left - 44) / r.width) * 100)) * 10) / 10;
+        st.y = Math.round(Math.max(2, Math.min(86, ((e.clientY - r.top - 16) / r.height) * 100)) * 10) / 10;
+        el.style.left = st.x + '%';
+        el.style.top = st.y + '%';
+      });
+      el.addEventListener('pointerup', () => {
+        if (dragging) { dragging = false; BookStudio.scheduleSave(); }
+      });
+      layer.append(el);
+    });
+    return layer;
+  },
+
+  /** Exportă pagina deschisă ca imagine PNG HiDPI (1400×1750) cu textură, pozele reale, texte și stickere. */
+  async exportPng(page) {
+    Sfx.stamp();
+    const W = 1400, H = 1750;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    let g = null; try { g = cv.getContext('2d'); } catch { g = null; }
+    if (!g) { toast('Exportul PNG nu este disponibil aici.'); return; }
+    const night = page.paper === 'night';
+    const bgMap = {cream: '#FAF6EE', dots: '#F3F5EF', kraft: '#E7D6B9', night: '#13161B'};
+    g.fillStyle = bgMap[page.paper] || '#FAF6EE';
+    g.fillRect(0, 0, W, H);
+    // Umbra cotorului de carte + punctele fine
+    const grad = g.createLinearGradient(0, 0, 56, 0);
+    grad.addColorStop(0, 'rgba(0,0,0,0.24)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 56, H);
+    g.fillStyle = night ? 'rgba(243,185,82,0.12)' : 'rgba(90,80,60,0.11)';
+    for (let x = 44; x < W - 30; x += 34) for (let y = 44; y < H - 30; y += 34) g.fillRect(x, y, 2, 2);
+
+    // Antet
+    g.fillStyle = night ? '#F3B952' : '#85581A';
+    g.font = '700 22px "JetBrains Mono", monospace';
+    g.fillText(((page.tag || 'CARTEA MEA') + ' · ' + (page.dateLabel || fmt.day(Date.now()))).toUpperCase(), 86, 98);
+    g.fillStyle = night ? '#F4F2EE' : '#1E1C1A';
+    g.font = '700 56px "Barlow Condensed", sans-serif';
+    g.fillText((page.title || 'Capitol personal').slice(0, 48), 86, 166);
+    g.strokeStyle = night ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.15)';
+    g.lineWidth = 2; g.beginPath(); g.moveTo(86, 196); g.lineTo(W - 86, 196); g.stroke();
+
+    // Desenarea celor 3 cadre foto Polaroid
+    const slots = (page.photos || []).slice(0, 3);
+    const cache = typeof Inventar !== 'undefined' ? Inventar.thumbs : null;
+    for (let i = 0; i < Math.max(1, slots.length); i++) {
+      const ph = slots[i] || {caption: 'FORJA', tone: 'amber'};
+      const cardW = 382, cardH = 360;
+      const cx = 86 + i * 418, cy = 246;
+      g.save();
+      g.translate(cx + cardW / 2, cy + cardH / 2);
+      g.rotate(((ph.tilt || 0) * Math.PI) / 180);
+      g.fillStyle = night ? '#1E222A' : '#FFFFFF';
+      g.fillRect(-cardW / 2, -cardH / 2, cardW, cardH);
+      g.strokeStyle = night ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.12)';
+      g.strokeRect(-cardW / 2, -cardH / 2, cardW, cardH);
+      g.fillStyle = ph.tone === 'note' ? '#FEF3C7' : ph.tone === 'olive' ? '#36492B' : '#925818';
+      g.fillRect(-cardW / 2 + 16, -cardH / 2 + 16, cardW - 32, cardH - 78);
+
+      const url = ph.path && cache ? cache.get(ph.path) : null;
+      if (url) {
+        try {
+          const im = await new Promise((ok, bad2) => { const img = new Image(); img.onload = () => ok(img); img.onerror = bad2; img.src = url; });
+          g.drawImage(im, -cardW / 2 + 16, -cardH / 2 + 16, cardW - 32, cardH - 78);
+        } catch { /* rămâne fondul cromatic */ }
+      }
+      g.fillStyle = night ? '#E5E7EB' : '#292524';
+      g.font = '600 22px "Hanken Grotesk", sans-serif';
+      g.textAlign = 'center';
+      g.fillText((ph.caption || '').slice(0, 30), 0, cardH / 2 - 24);
+      g.restore();
+    }
+
+    // Caseta cu povestea
+    g.fillStyle = night ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.045)';
+    g.fillRect(86, 660, W - 172, 460);
+    g.strokeStyle = night ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)';
+    g.strokeRect(86, 660, W - 172, 460);
+    g.fillStyle = night ? '#F3B952' : '#85581A';
+    g.font = '700 20px "JetBrains Mono", monospace';
+    g.fillText(page.tpl === 'study' ? 'SINTEZĂ & IDEI ESENȚIALE' : 'POVESTEA CAPITOLULUI', 120, 712);
+
+    g.fillStyle = night ? '#E5E7EB' : '#292524';
+    g.font = '400 29px "Hanken Grotesk", sans-serif';
+    const words = String(page.story || '').split(/\s+/);
+    let line = '', yy = 768;
+    for (const w of words) {
+      const test = line ? line + ' ' + w : w;
+      if (test.length > 68) { g.fillText(line, 120, yy); line = w; yy += 44; if (yy > 1080) break; }
+      else line = test;
+    }
+    if (line && yy <= 1080) g.fillText(line, 120, yy);
+
+    // Stickerele de pe pagină
+    (page.stickers || []).slice(0, 6).forEach((st, idx) => {
+      const sx = 86 + (idx % 3) * 412, sy = 1170 + Math.floor(idx / 3) * 150;
+      g.fillStyle = st.tone === 'olive' ? '#3F5232' : st.tone === 'stamp' ? '#FEE2E2' : '#F3B952';
+      g.fillRect(sx, sy, 384, 112);
+      g.fillStyle = st.tone === 'olive' ? '#ECFCCB' : st.tone === 'stamp' ? '#991B1B' : '#111214';
+      g.font = '700 22px "JetBrains Mono", monospace';
+      g.fillText((st.text || '').slice(0, 26), sx + 22, sy + 50);
+      if (st.sub) { g.font = '500 19px "Hanken Grotesk", sans-serif'; g.fillText(st.sub.slice(0, 32), sx + 22, sy + 84); }
+    });
+
+    g.fillStyle = night ? '#7A7F89' : '#78716C';
+    g.font = '600 20px "JetBrains Mono", monospace';
+    g.fillText('FORJA · CARTEA MEA · ' + (Site.me?.name || 'JURNAL PERSONAL').toUpperCase(), 86, H - 56);
+
+    cv.toBlob(blob => {
+      if (!blob) { toast('Exportul PNG nu a reușit.'); return; }
+      const u = URL.createObjectURL(blob);
+      const a = h('a', {href: u, download: 'cartea-mea-pagina-' + (BookStudio.pageIdx + 1) + '.png'});
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 5000);
+      toast('Pagina PNG a fost descărcată.', true);
+    }, 'image/png');
+  },
+
+  reset() {
+    clearTimeout(BookStudio.saveTimer);
+    BookStudio.state = null;
+    BookStudio.loaded = false;
+    BookStudio.loading = null;
+    BookStudio.openMode = false;
+    BookStudio.pageIdx = 0;
+    BookStudio.selectedSlot = 0;
+    BookStudio.albumFilter = '';
+    BookStudio.mirrorPool = [];
+    BookStudio.poolLoaded = false;
+    AmbientAudio.stop();
+  }
+};

@@ -70,7 +70,21 @@ const Gasire = {
     }
     const main = deviceView(list[0]);
     setChip('gasire', {state: main.tone === 'off' ? 'off' : main.tone === 'warn' ? 'stale' : 'on', lastAt: list[0].seen_at}, main.chip);
-    fill(Gasire.panel, h('div', {class: 'panel-pad'}, ...list.map(d => deviceCard(d)),
+    const d0 = list[0], bat = d0.battery ?? newest(d0)?.battery ?? null;
+    const travelCard = h('section', {class: 'card active-tool-card', style: {display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px'}},
+      h('div', {class: 'block-head tight'}, monoLabel('SCUT DE CĂLĂTORIE · VERIFICARE RAPIDĂ', 'accent'), monoLabel(d0.online ? 'GATA DE DRUM' : 'VERIFICĂ', d0.online ? 'accent' : 'dim')),
+      h('p', {class: 'muted', style: {margin: '0', fontSize: '12.5px'}, text: [
+        bat !== null ? (bat >= 30 ? 'Baterie bună (' + fmt.int(bat) + '%)' : 'Încarcă telefonul înainte să pleci (' + fmt.int(bat) + '%)') : 'Baterie monitorizată',
+        newest(d0) ? 'Ultimul reper GPS salvat' : 'Așteaptă primul reper GPS',
+        d0.online ? 'Răspunde la sonerie de la distanță' : 'În repaus până la următoarea conexiune'
+      ].join(' · ')}),
+      h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap'}},
+        h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+          Sfx.tap();
+          await Gasire.load();
+          toast(Gasire.devices?.[0]?.online ? 'Telefonul răspunde și este în gardă.' : 'Starea telefonului a fost reîmprospătată.', true);
+        }}, icon('refresh', 13), h('span', {text: 'Verifică garda'}))));
+    fill(Gasire.panel, h('div', {class: 'panel-pad'}, travelCard, ...list.map(d => deviceCard(d)),
       h('a', {class: 'find-hub', href: 'https://www.google.com/android/find', target: '_blank', rel: 'noopener noreferrer'}, icon('external', 16), h('span', {text: 'Închis sau fără internet? Încearcă și Google Find Hub'}))));
   },
   async command(d, body) {

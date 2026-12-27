@@ -61,7 +61,15 @@ const Azi = {
             h('button', {type: 'button', class: 'btn', onclick: () => { Sfx.tap(); go('arena'); }}, icon('arena', 17), h('span', {text: 'Arena'})),
             h('button', {type: 'button', class: 'btn btn-secondary', onclick: () => Viu.openWardrobe()}, icon('crown', 16), h('span', {text: 'Cazarmă'})),
             h('button', {type: 'button', class: 'btn btn-secondary', onclick: () => Viu.openBadges()}, icon('trophy', 16), h('span', {text: 'Insigne · ' + earnedBadges})),
-            h('button', {type: 'button', class: 'chip-btn', onclick: () => Viu.shareCard()}, icon('download', 14), h('span', {text: 'Card PNG'})))),
+            h('button', {type: 'button', class: 'chip-btn', onclick: () => Viu.shareCard()}, icon('download', 14), h('span', {text: 'Card PNG'})),
+            h('button', {type: 'button', class: 'chip-btn', onclick: ev => BookStudio.createFromSection({
+              tpl: 'editorial',
+              paper: 'cream',
+              tag: 'JURNALUL ZILEI · GRAD ' + info.rank.name.toUpperCase(),
+              title: 'Ziua mea în FORJA · Pregătire ' + (info.readiness.score || 75) + '/100',
+              story: 'Rezumatul zilei: ' + fmt.int(t.kcal || 0) + ' kcal în Rație, ' + fmt.dec(t.km || 0, 1) + ' km și ' + fmt.int(t.moveMin || 0) + ' min de mișcare' + (night ? ', plus ' + fmt.dur(night.minutes) + ' de somn (scor ' + fmt.int(night.score) + ').' : '.'),
+              sourceKind: 'azi'
+            }, ev.currentTarget)}, icon('spark', 14), h('span', {text: '+ Ziua în Carte'})))),
         h('div', {class: 'readiness-box'},
           monoLabel('PREGĂTIRE AZI'),
           ring(info.readiness.score / 100, 108, 8, info.readiness.score >= 75 ? 'url(#g-olive)' : 'url(#g-amber)',

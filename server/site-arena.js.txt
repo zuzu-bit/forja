@@ -104,13 +104,45 @@ const Arena = {
         bestMs ? h('span', {text: 'REFLEX ' + bestMs + ' MS'}) : null));
 
     const stage = h('div', {class: 'arena-stage', id: 'arena-stage'});
+    const warmup = Arena.renderWarmupCard(info);
     const syncRow = Arena.renderSyncedRow(info);
-    fill(Arena.body, tabs, buffs, stage, syncRow);
+    fill(Arena.body, warmup, tabs, buffs, stage, syncRow);
 
     if (Arena.active === 'forge') Arena.stopGame = mountForgeGame(stage, info);
     else if (Arena.active === 'geo') Arena.stopGame = mountGeoGame(stage);
     else if (Arena.active === 'forest') Arena.stopGame = mountInterceptorGame(stage, info);
     else Arena.stopGame = mountReflexGame(stage, info);
+  },
+  renderWarmupCard(info) {
+    const dayKey = fmt.keyOf(Date.now());
+    const claimId = 'warmup:' + dayKey;
+    const claimed = !!Viu.state.claims[claimId];
+    const pickIdx = new Date().getDate() % ARENA_GAMES.length;
+    const targetGame = ARENA_GAMES[pickIdx];
+    return h('section', {class: 'card active-tool-card', style: {display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', padding: '12px 16px', marginBottom: '12px'}},
+      h('div', {style: {display: 'flex', flexDirection: 'column', gap: '3px'}},
+        monoLabel('ÎNCĂLZIREA CREIERULUI · 2 MINUTE ÎNAINTE DE STUDIU', 'accent'),
+        h('span', {style: {fontSize: '13.5px', color: 'var(--text2)'}, text: 'Misiunea de azi: ' + targetGame.title + ' — îți activează atenția înainte de cursuri sau lucru.'})),
+      h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center'}},
+        Arena.active !== targetGame.id ? h('button', {type: 'button', class: 'chip-btn', onclick: () => Arena.pick(targetGame.id)}, icon(targetGame.icon, 13), h('span', {text: 'Deschide proba'})) : null,
+        claimed
+          ? stamp('ÎNCĂLZIRE BIFATĂ', 'amber')
+          : h('button', {type: 'button', class: 'chip-btn', onclick: ev => {
+              Viu.state.claims[claimId] = Date.now();
+              Viu.state.bonusXp = (Viu.state.bonusXp || 0) + 25;
+              Viu.bumpSoldier(25);
+              Viu.save();
+              Sfx.spark();
+              MotionFX.confetti(ev.currentTarget);
+              toast('Încălzire completă · +25 XP și sticker Arena deblocat.', true);
+              Arena.render();
+            }}, icon('spark', 13), h('span', {text: '+25 XP Încălzire'})),
+        h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+          Sfx.tap();
+          const best = Viu.state.daily['reflex_ms'] ? (Viu.state.daily['reflex_ms'] + ' ms la Reflex') : (fmt.int(Viu.state.scores.forge || 0) + ' pct în Forjă');
+          const txt = 'Te provoc în Arena FORJA · Recordul meu: ' + best + ' (Grad ' + info.rank.name + ').';
+          try { await navigator.clipboard.writeText(txt); toast('Provocarea a fost copiată pentru camarazi.', true); } catch { toast(txt); }
+        }}, icon('bolt', 13), h('span', {text: 'Card Provocare'}))));
   },
   renderSyncedRow(info) {
     const games = Arena.phoneGames || (typeof Inventar !== 'undefined' ? Inventar.data?.games : null) || [];

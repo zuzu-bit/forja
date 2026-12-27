@@ -31,7 +31,11 @@ const Ratie = {
   days() { return [...(Ratie.data?.days || [])].filter(d => fmt.dateKey(d.date) !== null).sort((a, b) => b.date.localeCompare(a.date)); },
   render() {
     const days = Ratie.days(), targets = Ratie.data?.targets || null, todayKey = fmt.keyOf(Date.now());
-    if (!days.some(d => (d.meals || []).length || d.kcal)) { setLine('ratie', ''); fill(Ratie.body, emptyState('Prima masă apare aici.', 'Adaug-o în FORJA, la Nutriție.', null, 'idle')); return; }
+    if (!days.some(d => (d.meals || []).length || d.kcal)) {
+      setLine('ratie', '');
+      fill(Ratie.body, Ratie.cookbookCard({kcal: 0, protein: 0}, targets, 0, 0, null), emptyState('Prima masă apare aici.', 'Adaug-o în FORJA, la Nutriție.', null, 'idle'));
+      return;
+    }
     const key = Ratie.day && days.some(d => d.date === Ratie.day) ? Ratie.day : todayKey;
     const day = days.find(d => d.date === key) || {date: key, kcal: 0, protein: 0, carbs: 0, fat: 0, meals: []};
     const isToday = key === todayKey;
@@ -54,14 +58,43 @@ const Ratie = {
     const fuelDays = days.filter(x => (x.meals || []).length > 0).length;
     const list = meals.length ? h('div', {class: 'meal-list'}, meals.map(mealRow))
       : h('p', {class: 'panel-empty', text: isToday ? 'Nicio masă azi. Fotografiază farfuria în FORJA pentru analiză AI și +10 XP.' : 'Nicio masă în ziua asta.'});
-    const fuelBanner = h('div', {class: 'card', style: {display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px'}},
-      h('span', {class: 'mono', style: {color: '#F3B952'}, text: 'JURNAL ACTIV · ' + plural(fuelDays, 'ZI CU MESE', 'ZILE CU MESE')}),
-      h('span', {class: 'muted', style: {fontSize: '13px'}, text: [photosCount ? plural(photosCount, 'farfurie fotografiată', 'farfurii fotografiate') : 'Pozele farfuriilor urcă automat cu v4', avgScore !== null ? 'Calitate AI medie: ' + fmt.dec(avgScore, 1) + ' / 10' : null].filter(Boolean).join(' · ')}));
+    const fuelBanner = Ratie.cookbookCard(day, targets, fuelDays, photosCount, avgScore);
     fill(Ratie.body,
       h('div', {class: 'ratie-grid'}, heroCard, Ratie.chart(days.filter(d => !Ratie.olderDates.has(d.date)), targets, key)),
       fuelBanner,
       h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: isToday ? 'Mesele de azi' : 'Mesele zilei'}), monoLabel(plural(meals.length, 'masă', 'mese'))),
       list, Ratie.olderBlock(days, key));
+  },
+  cookbookCard(day, targets, fuelDays, photosCount, avgScore) {
+    if (!BookStudio.loaded && !BookStudio.loading) {
+      BookStudio.ensureLoaded().then(() => { if (Site.current === 'ratie' && Ratie.data) Ratie.render(); });
+    }
+    const favs = BookStudio.state?.favorites || [];
+    const kcalLeft = targets?.kcal ? Math.max(0, targets.kcal - (day.kcal || 0)) : 500;
+    const protLeft = targets?.protein ? Math.max(0, targets.protein - (day.protein || 0)) : 25;
+    const idea = kcalLeft < 280
+      ? 'Gustare ușoară recomandată: iaurt grecesc cu fructe de pădure (~180 kcal, 16 g P)'
+      : protLeft >= 30
+        ? 'Idee rapidă pentru ținta de azi: piept de pui sau somon la grătar cu orez (~520 kcal, 38 g P)'
+        : 'Idee echilibrată: omletă cu avocado sau bol cu brânză cottage și legume (~410 kcal, 24 g P)';
+    return h('section', {class: 'card active-tool-card', style: {display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px 16px', marginBottom: '12px'}},
+      h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between'}},
+        monoLabel('REȚETARUL TĂU FAVORIT & GHID RAPID' + (fuelDays ? ' · ' + plural(fuelDays, 'ZI ACTIVĂ', 'ZILE ACTIVE') : ''), 'accent'),
+        h('div', {style: {display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap'}},
+          photosCount || avgScore !== null ? h('span', {class: 'muted', style: {fontSize: '12.5px'}, text: [photosCount ? plural(photosCount, 'farfurie foto', 'farfurii foto') : null, avgScore !== null ? 'Scor AI ' + fmt.dec(avgScore, 1) + '/10' : null].filter(Boolean).join(' · ')}) : null,
+          h('button', {type: 'button', class: 'chip-btn', onclick: ev => BookStudio.createFromSection({
+            tpl: 'polaroid',
+            paper: 'cream',
+            tag: 'JURNAL CULINAR · REȚETĂ FAVORITĂ',
+            title: 'Rețeta mea preferată din această săptămână',
+            story: idea + ' — notează aici ingredientele și modul rapid de preparare.',
+            sourceKind: 'ratie'
+          }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ Rețetă în Carte'})))),
+      h('p', {style: {margin: '0', fontSize: '13.5px', color: 'var(--text2)'}, text: idea}),
+      favs.length
+        ? h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '4px'}}, favs.slice(0, 6).map(f =>
+            h('span', {class: 'mind-chip', text: '★ ' + f.name + ' · ' + fmt.int(f.kcal) + ' kcal'})))
+        : h('span', {class: 'muted', style: {fontSize: '12px'}, text: 'Deschide orice masă din listă și apasă „★ La Favorite” sau „+ În Cartea Mea” ca să-ți creezi propriul catalog culinar.'}));
   },
   /** Zilele de dinainte de fereastra graficului: o listă, plus „Zile mai vechi” cât serverul spune că mai există. */
   olderBlock(days, selected) {
@@ -152,7 +185,47 @@ function fillMealMore(box, m) {
   fill(box, photo || h('span'), h('div', {class: 'meal-parts'},
     items.length ? h('ul', {class: 'meal-items'}, items) : null,
     m.score ? h('div', {class: 'meal-score'}, h('b', {text: m.score.value + '/10'}), m.score.reason ? h('span', {class: 'meal-tip', text: m.score.reason}) : null) : null,
-    m.tip ? h('p', {class: 'meal-tip', text: m.tip}) : null));
+    m.tip ? h('p', {class: 'meal-tip', text: m.tip}) : null,
+    h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px'}},
+      h('button', {type: 'button', class: 'chip-btn', onclick: async ev => {
+        ev.stopPropagation();
+        Sfx.spark();
+        await BookStudio.ensureLoaded();
+        const favs = BookStudio.state.favorites || [];
+        if (!favs.some(x => x.id === String(m.id))) {
+          favs.unshift({
+            id: String(m.id),
+            name: m.name || 'Masă',
+            kcal: m.kcal || 0,
+            protein: m.protein || 0,
+            carbs: m.carbs || 0,
+            fat: m.fat || 0,
+            score: m.score?.value || 0,
+            tip: m.tip || '',
+            photoPath: m.photo ? ('/insights/api/ratie/photo/' + encodeURIComponent(m.id)) : '',
+            addedAt: Date.now()
+          });
+          BookStudio.state.favorites = favs.slice(0, 40);
+          await BookStudio.scheduleSave(true);
+          MotionFX.confetti(ev.currentTarget);
+          toast('Masa a fost adăugată la Rețete Favorite.', true);
+          Ratie.render();
+        } else {
+          toast('Este deja în Rețete Favorite.', true);
+        }
+      }}, icon('star', 13), h('span', {text: '★ La Favorite'})),
+      h('button', {type: 'button', class: 'chip-btn', onclick: ev => {
+        ev.stopPropagation();
+        BookStudio.createFromSection({
+          tpl: 'polaroid',
+          paper: 'cream',
+          tag: 'REȚETAR PERSONAL · ' + fmt.int(m.kcal || 0) + ' KCAL',
+          title: m.name || 'Rețetă din jurnalul meu',
+          story: [m.score?.reason, m.tip, 'Macro: P ' + fmt.int(m.protein) + ' g · C ' + fmt.int(m.carbs) + ' g · G ' + fmt.int(m.fat) + ' g.'].filter(Boolean).join(' '),
+          photos: m.photo ? [{id: 'slot_1', path: '/insights/api/ratie/photo/' + encodeURIComponent(m.id), caption: m.name || 'Farfuria mea', meta: fmt.int(m.kcal) + ' kcal', tone: 'amber', glyph: 'photo', tilt: -1.5}] : [],
+          sourceKind: 'ratie'
+        }, ev.currentTarget);
+      }}, icon('spark', 13), h('span', {text: '+ În Cartea Mea'})))));
 }
 function macroBar(label, value, target, cls) {
   const v = num(value) || 0, t = num(target);

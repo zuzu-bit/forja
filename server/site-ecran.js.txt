@@ -40,7 +40,14 @@ const Ecran = {
       h('div', {style: {display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '10px'}},
         h('div', {class: 'ecran-console', id: 'ecran-console'}, e.out, form),
         h('div', null, btn('Din terminal', () => Ecran.terminalSheet(), 'chip-btn', 'key'))));
-    e.panel = h('div', {class: 'ecran-panel', id: 'ecran-panel'}, e.card, e.keys, typeForm, sayForm, advDrawer);
+    const quickShield = h('section', {class: 'card active-tool-card', style: {display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 14px'}},
+      monoLabel('SCUT ANTI-SCROLL LA BIROU · VERIFICĂ ÎN 5 SECUNDE', 'accent'),
+      h('span', {class: 'muted', style: {fontSize: '12.5px'}, text: 'Vezi un cod sau o notificare direct aici, fără să iei fizic telefonul în mână și să pierzi timp în feed-uri.'}),
+      h('div', {style: {display: 'flex', gap: '6px', flexWrap: 'wrap'}},
+        h('button', {type: 'button', class: 'chip-btn', onclick: () => Ecran.send('key notifications')}, icon('bell', 13), h('span', {text: 'Vezi notificări'})),
+        h('button', {type: 'button', class: 'chip-btn', onclick: () => Ecran.send('read')}, icon('eye', 13), h('span', {text: 'Citește ecranul'})),
+        h('button', {type: 'button', class: 'chip-btn', onclick: () => Ecran.send('key home')}, icon('grid', 13), h('span', {text: 'Acasă & Închide'}))));
+    e.panel = h('div', {class: 'ecran-panel', id: 'ecran-panel'}, e.card, quickShield, e.keys, typeForm, sayForm, advDrawer);
     e.layout = h('div', {class: 'ecran-layout', id: 'ecran-layout'}, e.phone, e.panel);
     e.empty = h('div', {id: 'ecran-empty', hidden: true});
     body.append(e.empty, e.layout);

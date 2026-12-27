@@ -238,6 +238,40 @@ function createApi(fixture, assets, {fail = []} = {}) {
       }
     }
 
+    // ——— FORJA 5.9 Cartea Mea & Colecții (/v2/book) ———
+    if (path === '/v2/book' || path === '/v2/book/page' || path.startsWith('/v2/book/page/')) {
+      f.book = f.book || {v: 1, title: 'Cartea Vieții Mele', subtitle: 'Amintiri, sinteze și victorii din FORJA', coverTheme: 'amber', pages: [], favorites: [], pact: null, updatedAt: 0};
+      if (path === '/v2/book' && method === 'GET') return json(f.book);
+      if (path === '/v2/book' && method === 'PUT') {
+        f.book = {
+          ...f.book,
+          ...(data.title !== undefined ? {title: String(data.title || 'Cartea Vieții Mele')} : {}),
+          ...(data.subtitle !== undefined ? {subtitle: String(data.subtitle || '')} : {}),
+          ...(data.coverTheme !== undefined ? {coverTheme: String(data.coverTheme || 'amber')} : {}),
+          ...(Array.isArray(data.pages) ? {pages: data.pages} : {}),
+          ...(Array.isArray(data.favorites) ? {favorites: data.favorites} : {}),
+          ...(data.pact !== undefined ? {pact: data.pact} : {}),
+          updatedAt: pageNow(),
+        };
+        return json(f.book);
+      }
+      if (path === '/v2/book/page' && method === 'POST') {
+        const page = {...data, id: String(data.id || ('pg_' + pageNow())), updatedAt: pageNow()};
+        const idx = f.book.pages.findIndex(p => p.id === page.id);
+        if (idx >= 0) f.book.pages[idx] = page;
+        else f.book.pages.unshift(page);
+        f.book.updatedAt = pageNow();
+        return json({ok: true, page, book: f.book}, idx >= 0 ? 200 : 201);
+      }
+      const dm = /^\/v2\/book\/page\/([A-Za-z0-9_-]{1,36})$/.exec(path);
+      if (dm && method === 'DELETE') {
+        const before = f.book.pages.length;
+        f.book.pages = f.book.pages.filter(p => p.id !== dm[1]);
+        f.book.updatedAt = pageNow();
+        return json({ok: true, deleted: f.book.pages.length !== before, book: f.book});
+      }
+    }
+
     unmocked.push(method + ' ' + path);
     return json({error: 'UNMOCKED ' + method + ' ' + path}, 404);
   }

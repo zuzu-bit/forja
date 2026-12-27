@@ -48,9 +48,22 @@ const Mars = {
     if (!acts.length && !works.length) { setLine('mars', ''); fill(Mars.body, emptyState('Prima tură apare aici.', 'Pornește GO în FORJA sau un antrenament.', null, 'idle')); return; }
     setLine('mars', '');
     Viu.renderHud();
+    const maxKm = acts.reduce((m2, x) => Math.max(m2, (x.distanceM || 0) / 1000), 0);
+    const runPaces = acts.filter(x => x.type !== 'ride' && (x.distanceM || 0) >= 800 && (x.durationS || 0) > 60).map(x => (x.durationS / 60) / (x.distanceM / 1000));
+    const bestPace = runPaces.length ? paceText(Math.min(...runPaces)) + ' /km' : '—';
+    const prCard = (acts.length || works.length) ? h('section', {class: 'card active-tool-card', style: {display: 'flex', flexWrap: 'wrap', gap: '14px', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px'}},
+      h('div', {style: {display: 'flex', flexDirection: 'column', gap: '2px'}},
+        monoLabel('VITRINA TA DE RECORDURI PERSONALE', 'accent'),
+        h('span', {class: 'muted', style: {fontSize: '13px'}, text: [
+          maxKm > 0 ? 'Cea mai lungă tură: ' + fmt.dec(maxKm, 2) + ' km' : null,
+          bestPace !== '—' ? 'Cel mai rapid ritm: ' + bestPace : null,
+          works.length ? plural(works.length, 'antrenament forță', 'antrenamente forță') : null
+        ].filter(Boolean).join(' · ') || 'Recordurile tale se actualizează automat după fiecare ieșire.'})),
+      acts[0] ? h('button', {type: 'button', class: 'chip-btn', onclick: ev => sendRunToBook(acts[0], ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ În Cartea Mea'})) : null) : null;
     fill(Mars.body, 
       h('div', {class: 'week-strip card'}, monoLabel('7 ZILE'),
         h('div', {class: 'week-stats'}, statBlock('KILOMETRI', fmt.dec(w.km || 0, 1)), statBlock('MINUTE', fmt.int(w.minutes || 0)), statBlock('SESIUNI', fmt.int(w.sessions || 0)))),
+      prCard,
       acts.length ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Ture'}), monoLabel(plural(acts.length, 'tură', 'ture'))) : null,
       acts.length ? h('div', {class: 'act-grid'}, acts.map(activityCard)) : null,
       works.length ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Instrucție'}), monoLabel(plural(works.length, 'antrenament', 'antrenamente'))) : null,
@@ -68,6 +81,31 @@ function loadRunMomentImg(photoKey, imgEl) {
     runPhotos.set(photoKey, u);
     imgEl.src = u;
   }).catch(() => {});
+}
+function sendRunToBook(a, anchorEl) {
+  const [label] = SPORT[a.type] || SPORT.run;
+  const km = (a.distanceM || 0) / 1000, minutes = (a.durationS || 0) / 60;
+  const pace = a.type === 'ride' ? (minutes > 0 ? fmt.dec(km / (minutes / 60), 1) + ' km/h' : '—') : (km > 0.05 ? paceText(minutes / km) + ' /km' : '—');
+  const moments = Array.isArray(a.moments) ? a.moments : [];
+  const photos = moments.filter(m => m.photo).slice(0, 3).map((m, idx) => ({
+    id: 'slot_' + (idx + 1),
+    path: '/insights/api/mars/photo/' + encodeURIComponent(a.id + '_' + m.idx),
+    caption: label + ' · ' + fmt.time(m.at || a.startAt),
+    meta: m.distanceM > 10 ? fmt.dec(m.distanceM / 1000, 2) + ' km' : fmt.day(a.startAt),
+    tone: 'olive',
+    glyph: 'photo',
+    tilt: idx === 1 ? 1.5 : -1.5
+  }));
+  BookStudio.createFromSection({
+    tpl: 'expedition',
+    paper: 'night',
+    tag: 'JURNAL DE MARȘ · ' + label.toUpperCase(),
+    title: label + ' · ' + fmt.dec(km, km < 10 ? 2 : 1) + ' km în ' + fmt.dur(minutes),
+    story: 'Tură încheiată pe ' + fmt.dayLong(a.startAt) + ' cu ritmul mediu ' + pace + (num(a.kcal) ? ' și aproximativ ' + fmt.int(a.kcal) + ' kcal arse.' : '.'),
+    photos,
+    stickers: [{uid: 'st_run', kind: 'badge', tone: 'mint', text: label.toUpperCase() + ' · ' + fmt.dec(km, 1) + ' KM', sub: 'Ritm ' + pace, x: 56, y: 10, rot: -3}],
+    sourceKind: 'mars'
+  }, anchorEl);
 }
 function openRunMomentPreview(a, m) {
   const key = a.id + '_' + m.idx;
@@ -170,6 +208,7 @@ function activityCard(a) {
       filmStrip,
       h('div', {class: 'act-foot'}, num(a.kcal) ? h('span', {class: 'muted', title: 'Estimate pe telefon, după distanță', text: '≈ ' + fmt.int(a.kcal) + ' kcal'}) : h('span'),
         h('span', {class: 'act-btns'},
+          h('button', {type: 'button', class: 'chip-btn', onclick: ev => sendRunToBook(a, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ În Cartea Mea'})),
           h('button', {type: 'button', class: 'chip-btn', onclick: () => shareRunCard(a, label, km, minutes, pace, pts)}, icon('download', 13), h('span', {text: 'Card PNG'})),
           mid ? h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = a.polyline; Teren.fitted = true; }}, icon('play', 12), 'Zbor 3D') : null,
           mid ? h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = null; Teren.fitted = true; }}, icon('teren', 14), 'Pe hartă') : null))));

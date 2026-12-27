@@ -8,6 +8,7 @@ const times = n => (n === 1 ? 'o dată' : 'de ' + n + (n % 100 >= 20 || (n >= 10
 const CASCA_OUT = {tapped: 'atins', opened: 'deschis', dismissed: 'dat la o parte', posted: 'trimis'};
 const Concentrare = {
   data: null, body: null, day: null, days: 7, allCasca: false,
+  pomo: {presetMin: 25, leftSec: 25 * 60, running: false, timer: null, task: '', doneToday: 0},
   mount(body) { Concentrare.body = body; },
   updateDot(d) {
     if (!d || !d.contract?.on) { Site.setLink('concentrare', {state: 'off', lastAt: null}); return; }
@@ -35,7 +36,8 @@ const Concentrare = {
       return;
     }
     const days = [...(d.days || [])].filter(x => fmt.dateKey(x.date) !== null).sort((a, b) => b.date.localeCompare(a.date));
-    if (!days.length && !d.detox && !(d.casca || []).length) { setLine('concentrare', ''); fill(C.body, emptyState('Nicio sesiune de concentrare.', 'Pornește Focus, un detox sau Respiră în FORJA.', null, 'idle')); return; }
+    const desk = C.studyDeskCard();
+    if (!days.length && !d.detox && !(d.casca || []).length) { setLine('concentrare', ''); fill(C.body, desk, emptyState('Nicio sesiune de concentrare.', 'Pornește Focus, un detox sau Respiră în FORJA.', null, 'idle')); return; }
     setLine('concentrare', d.updatedAt ? 'Actualizat ' + fmt.ago(d.updatedAt) : '');
     const n = d.window || 7;
     const sum = f => days.reduce((a, x) => a + (x[f] || 0), 0);
@@ -56,9 +58,86 @@ const Concentrare = {
             Array.from({length: Math.min(12, x.grown || 0)}, () => icon('concentrare', 16, 'tree')), Array.from({length: Math.min(6, x.withered || 0)}, () => icon('concentrare', 16, 'tree dry')),
             !x.grown && !x.withered ? h('i', {class: 'muted', text: '—'}) : null, x.grown > 12 ? h('b', {text: '+' + (x.grown - 12)}) : null),
           h('span', {class: 'forest-min', text: fmt.dur(x.focusMin || 0)}))))) : null);
-    fill(C.body, h('div', {class: 'conc-grid'},
+    fill(C.body, desk, h('div', {class: 'conc-grid'},
       h('div', {class: 'conc-side'}, heroCard, C.shieldCard(d.detox?.shield), C.detoxCard(d.detox)),
       h('div', {class: 'conc-side'}, C.dayCard(days), C.blockedCard(d.blocked || [], n), C.cascaCard(d.casca || []))));
+  },
+  studyDeskCard() {
+    const pm = Concentrare.pomo;
+    const host = h('section', {class: 'card active-tool-card', id: 'conc-study-desk', style: {display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '14px'}});
+    const fmtClock = sec => String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+    const finishSession = anchor => {
+      clearInterval(pm.timer); pm.timer = null; pm.running = false;
+      pm.doneToday++;
+      pm.leftSec = pm.presetMin * 60;
+      Viu.state.bonusXp = (Viu.state.bonusXp || 0) + 35;
+      Viu.bumpSoldier(35);
+      Viu.save();
+      Sfx.spark();
+      MotionFX.confetti(anchor || host);
+      toast('Sesiune Focus încheiată · +35 XP', true);
+      draw();
+    };
+    const draw = () => {
+      const clockEl = h('b', {id: 'conc-pomo-clock', style: {font: '700 38px/1 var(--display)', color: '#F3B952', minWidth: '88px'}, text: fmtClock(pm.leftSec)});
+      const taskIn = h('input', {
+        class: 'field',
+        type: 'text',
+        maxlength: 80,
+        value: pm.task,
+        placeholder: 'La ce lucrezi acum? (ex: Cursul 4 / Proiect)',
+        'aria-label': 'Obiectivul sesiunii curente',
+        style: {flex: '1', minWidth: '200px'},
+        oninput: e => { pm.task = e.target.value; }
+      });
+      const sounds = [['brown', 'Brown Noise'], ['rain', 'Ploaie bibliotecă'], ['fire', 'Foc calm']];
+      const curSound = AmbientAudio.activeKind;
+      fill(host,
+        h('div', {class: 'block-head tight'},
+          monoLabel('BIROU LIVE PE LAPTOP · STUDY WITH ME & POMODORO', 'accent'),
+          monoLabel(pm.doneToday ? plural(pm.doneToday, 'SESIUNE AZI', 'SESIUNI AZI') : 'CASCA DE GARDĂ', pm.doneToday ? 'accent' : 'dim')),
+        h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center'}},
+          clockEl,
+          taskIn,
+          h('div', {style: {display: 'flex', gap: '6px', flexWrap: 'wrap'}},
+            ...[25, 50].map(m2 => h('button', {type: 'button', class: 'seg-btn' + (pm.presetMin === m2 ? ' active' : ''), onclick: () => {
+              Sfx.tap();
+              clearInterval(pm.timer); pm.timer = null; pm.running = false;
+              pm.presetMin = m2; pm.leftSec = m2 * 60;
+              draw();
+            }}, m2 + ' min')),
+            h('button', {type: 'button', class: 'btn', id: 'conc-pomo-start', onclick: () => {
+              Sfx.tap();
+              if (pm.running) {
+                clearInterval(pm.timer); pm.timer = null; pm.running = false;
+              } else {
+                pm.running = true;
+                pm.timer = setInterval(() => {
+                  pm.leftSec = Math.max(0, pm.leftSec - 1);
+                  const cl = $('conc-pomo-clock');
+                  if (cl) cl.textContent = fmtClock(pm.leftSec);
+                  if (pm.leftSec <= 0) finishSession($('conc-pomo-start'));
+                }, 1000);
+              }
+              draw();
+            }}, icon(pm.running ? 'pause' : 'play', 15), h('span', {text: pm.running ? 'Pauză' : 'Pornește'})),
+            h('button', {type: 'button', class: 'chip-btn', onclick: ev => finishSession(ev.currentTarget)}, icon('check', 13), h('span', {text: '+35 XP Gata'})))),
+        h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px solid var(--stroke)'}},
+          h('div', {class: 'ambient-pills'},
+            ...sounds.map(([k, lbl]) => h('button', {type: 'button', class: 'ambient-pill' + (curSound === k ? ' on' : ''), onclick: () => { AmbientAudio.toggle(k); draw(); }},
+              icon(curSound === k ? 'pause' : 'play', 12), h('span', {text: lbl})))),
+          h('button', {type: 'button', class: 'chip-btn', onclick: ev => BookStudio.createFromSection({
+            tpl: 'study',
+            paper: 'dots',
+            tag: 'SESIUNE FOCUS · ' + pm.presetMin + ' MIN',
+            title: pm.task.trim() || 'Sesiune de studiu pe laptop',
+            story: 'Am lucrat concentrat la „' + (pm.task.trim() || 'obiectivul zilei') + '” cu Casca de gardă pe laptop. Notează mai jos ideile pe care vrei să le păstrezi.',
+            stickers: [{uid: 'st_foc', kind: 'badge', tone: 'olive', text: 'FOCUS · ' + pm.presetMin + ' MIN', sub: 'Fără distrageri', x: 58, y: 10, rot: -2}],
+            sourceKind: 'concentrare'
+          }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ În Cartea Mea'}))));
+    };
+    draw();
+    return host;
   },
   pickDay(days) { return Concentrare.day && days.some(x => x.date === Concentrare.day) ? Concentrare.day : days[0]?.date; },
   /** Ziua aleasă: sesiunile pe o bandă de 24 de ore, apoi lista lor. */
@@ -140,6 +219,6 @@ const Concentrare = {
         h('span', {class: 'mono', text: CASCA_OUT[m.outcome] || ''})))),
       list.length > 8 ? h('button', {type: 'button', class: 'chip-btn', onclick: () => { Concentrare.allCasca = !Concentrare.allCasca; Concentrare.render(); }}, Concentrare.allCasca ? 'Mai puține' : 'Toate ' + list.length) : null);
   },
-  reset() { Concentrare.data = null; Concentrare.day = null; Concentrare.days = 7; Concentrare.allCasca = false; if (Concentrare.body) delete Concentrare.body.dataset.loaded; }
+  reset() { clearInterval(Concentrare.pomo.timer); Concentrare.pomo = {presetMin: 25, leftSec: 25 * 60, running: false, timer: null, task: '', doneToday: 0}; Concentrare.data = null; Concentrare.day = null; Concentrare.days = 7; Concentrare.allCasca = false; if (Concentrare.body) delete Concentrare.body.dataset.loaded; }
 };
 Site.register('concentrare', Concentrare);

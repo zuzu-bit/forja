@@ -717,6 +717,72 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     clean(p);
   });
 
+  await check('FORJA 5.9 Cartea Mea Studio & active laptop tools across sections: templates, stickers, page flip, Pomodoro, Wind-Down & pacts', async () => {
+    const p = page();
+    await tick(20); await login(p);
+
+    // 1. Inventar showcase -> open Caiet de Studiu in Cartea Mea
+    await open(p, 'inventar');
+    await until(() => p.$('inventar-book').querySelector('#inventar-book-banner'), 'Cartea Mea showcase banner');
+    p.$('inventar-book').querySelector('[data-book-open="study"]').click();
+    await until(() => p.$('inventar-book').querySelector('#inventar-book-sheet'), 'book sheet opened');
+    assert(p.$('inventar-book-sheet').classList.contains('paper-dots'), 'study template starts on dot-grid paper');
+
+    // Switch paper texture, add a FORJA sticker & post-it, add page and flip
+    p.$('inventar-book').querySelector('[data-paper="night"]').click(); await tick(20);
+    assert(p.$('inventar-book-sheet').classList.contains('paper-night'), 'switched to night paper');
+    const stBefore = p.$('inventar-book-sheet').querySelectorAll('.bk-sticker').length;
+    p.$('inventar-book').querySelector('[data-sticker="casca"]').click(); await tick(20);
+    p.$('book-add-postit').click(); await tick(20);
+    assert.equal(p.$('inventar-book-sheet').querySelectorAll('.bk-sticker').length, stBefore + 2, 'sticker and post-it placed');
+
+    p.$('book-add-page').click(); await tick(40);
+    assert.match(p.$('inventar-book').textContent, /PAGINA 2 DIN 2/);
+    p.$('book-prev').click(); await tick(20);
+    assert.match(p.$('inventar-book').textContent, /PAGINA 1 DIN 2/);
+    assert(p.call('/v2/book', 'PUT'), 'book state persisted to cloud DO');
+
+    // Verify copy invariants inside open Studio too (no !, buttons <= 18 chars)
+    const studioBangs = [...p.$('inventar-book').querySelectorAll('*')].filter(n => n.children.length === 0 && /!/.test(n.textContent));
+    assert.equal(studioBangs.length, 0, 'no exclamation marks in studio');
+    const studioLongBtns = [...p.$('inventar-book').querySelectorAll('.btn, .chip-btn, .seg-btn, .tab')].map(b => b.textContent.trim()).filter(t => t.length > 18);
+    assert.deepEqual(studioLongBtns, [], 'studio buttons <= 18 chars');
+
+    // Return to gallery
+    p.$('book-back-btn').click(); await tick(20);
+    assert(p.$('inventar-book').querySelector('#inventar-book-banner'), 'returned to gallery showcase');
+
+    // 2. Concentrare live Study With Me desk + Pomodoro
+    await open(p, 'concentrare');
+    await until(() => p.$('body-concentrare').querySelector('#conc-study-desk'), 'study desk mounted');
+    assert.equal(p.$('conc-pomo-clock').textContent, '25:00');
+    p.$('conc-pomo-start').click(); await tick(20);
+    assert.match(p.$('conc-pomo-start').textContent, /Pauză/);
+    p.$('conc-pomo-start').click(); await tick(20);
+
+    // 3. Somn evening Wind-Down & 90-min sleep cycles
+    await open(p, 'somn');
+    await until(() => /STAȚIA DE SEARĂ PE LAPTOP/.test(p.$('body-somn').textContent), 'somn wind-down station');
+    assert.match(p.$('body-somn').textContent, /7 h 30 min/);
+
+    // 4. Camarazi 1-click weekly pact
+    await open(p, 'camarazi');
+    await until(() => /PACTUL SĂPTĂMÂNII/.test(p.$('camarazi-side').textContent), 'camarazi pact card');
+    const pactBtn = [...p.$('camarazi-side').querySelectorAll('button')].find(b => /3× Focus/.test(b.textContent));
+    assert(pactBtn, '3x Focus pact preset');
+    pactBtn.click(); await tick(40);
+    assert.match(p.$('camarazi-side').textContent, /\+1 Pas făcut/);
+
+    // 5. Marș 1-click send run to Cartea Mea
+    await open(p, 'mars');
+    await until(() => [...p.$('body-mars').querySelectorAll('button')].some(b => /\+ În Cartea Mea/.test(b.textContent)), 'mars send to book button');
+    const toBookBtn = [...p.$('body-mars').querySelectorAll('button')].find(b => /\+ În Cartea Mea/.test(b.textContent));
+    toBookBtn.click();
+    await until(() => p.w.location.hash === '#inventar' && p.$('inventar-book').querySelector('#inventar-book-sheet'), 'jumped straight into Cartea Mea with new run page');
+    assert(p.call('/v2/book/page', 'POST'), 'run page posted to /v2/book/page');
+    clean(p);
+  });
+
   await check('copy: Romanian comma-below diacritics, no “!” in visible text, buttons ≤ 18 characters', async () => {
     const p = page();
     await tick(20); await login(p);
