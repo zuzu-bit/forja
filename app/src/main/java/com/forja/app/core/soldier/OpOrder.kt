@@ -2,6 +2,8 @@ package com.forja.app.core.soldier
 
 import com.forja.app.ForjaApp
 import com.forja.app.core.network.InsightsApi
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -291,6 +293,12 @@ object OpOrderSync {
         }
         if (creditedPts > 0) {
             SoldierStore.grantBonus(app, creditedPts)
+        }
+        app.auth.currentUid?.let { uid ->
+            try {
+                FirebaseFirestore.getInstance().collection("users").document(uid)
+                    .set(mapOf("posture" to _state.value.posture.id), SetOptions.merge())
+            } catch (_: Exception) { }
         }
         return creditedPts
     }

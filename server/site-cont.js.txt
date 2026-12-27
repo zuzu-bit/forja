@@ -17,7 +17,15 @@ function since(ms) { const d = fmt.day(ms); return 'Din ' + d + (d.endsWith('.')
 const Cont = {
   data: null, body: null, ownChip: true,
   mount(body) { Cont.body = body; },
-  enter() { loadInto('cont', Cont.body, () => api('/insights/api/cont'), d => { Cont.data = d; Cont.render(d); }, {replaceOnError: !Cont.data}); },
+  enter() {
+    loadInto('cont', Cont.body, () => api('/insights/api/cont'), d => {
+      Cont.data = d;
+      Cont.render(d);
+      if (typeof Gasire !== 'undefined' && !Gasire.devices) {
+        Gasire.fetch().then(() => { if (Site.current === 'cont' && Cont.data) Cont.render(Cont.data); }).catch(() => {});
+      }
+    }, {replaceOnError: !Cont.data});
+  },
   render(d) {
     const me = d.me || Site.me || {}, c = d.contract || {}, current = c.current || 3;
     // O semnătură nouă după o revocare păstrează revokedAt-ul vechi în Firestore: contează doar o revocare după semnătură.
@@ -50,9 +58,22 @@ const Cont = {
     const account = h('div', {class: 'card account'}, avatar(me.name || me.email, {size: 56, cls: 'ring-on'}),
       h('div', {class: 'account-text'}, h('span', {class: 'account-name', text: me.name || 'Contul tău'}), h('span', {class: 'account-mail', text: me.email || Auth.session?.email || ''})),
       h('button', {type: 'button', class: 'btn btn-ghost-danger', id: 'cont-logout', onclick: () => signOut()}, icon('logout', 18), h('span', {text: 'Ieși'})));
+    const devs = typeof Gasire !== 'undefined' && Array.isArray(Gasire.devices) ? Gasire.devices : [];
+    const mainDev = devs[0] || null;
+    const latestPipe = (d.pipes || []).reduce((m, p) => (p.lastAt && p.lastAt > m ? p.lastAt : m), 0);
+    const phoneSyncCard = h('div', {class: 'card'},
+      h('div', {class: 'block-head tight'},
+        h('h2', {class: 'block-title', text: 'Telefonul conectat'}),
+        monoLabel(mainDev ? (mainDev.online ? 'ÎN GARDĂ' : 'ÎNREGISTRAT') : (latestPipe ? 'ACTIV' : 'ÎN AȘTEPTARE'), mainDev?.online ? 'accent' : 'dim')),
+      h('p', {class: 'muted', style: {margin: '6px 0 0', fontSize: '13.5px'}, text: mainDev
+        ? (mainDev.name || 'Telefon Android') + (num(mainDev.battery) !== null ? ' · baterie ' + fmt.int(mainDev.battery) + '%' : '') + (mainDev.seen_at ? ' · semnal ' + fmt.ago(mainDev.seen_at) : '')
+        : (signed ? 'La deschiderea aplicației FORJA 5.8 pe telefon, contractul semnat se restaurează automat și pornește toate conductele.' : 'Autentifică-te în FORJA pe telefon pentru sincronizare automată.')}),
+      mainDev ? h('div', {style: {display: 'flex', gap: '8px', marginTop: '10px'}},
+        h('a', {href: '#gasire', class: 'chip-btn'}, icon('gasire', 13), h('span', {text: 'Găsire'})),
+        h('a', {href: '#ecran/' + encodeURIComponent(mainDev.id), class: 'chip-btn'}, icon('ecran', 13), h('span', {text: 'Ecran live'}))) : null);
     const privacy = h('details', {class: 'card privacy'}, h('summary', null, h('span', {class: 'block-title', text: 'Ce vede site-ul'}), icon('next', 16, 'chev')),
       h('dl', {class: 'privacy-list'}, PRIVACY.flatMap(([k, v]) => [h('dt', {text: k}), h('dd', {text: v})])));
-    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, contract, intake, privacy), pipes));
+    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, phoneSyncCard, contract, intake, privacy), pipes));
   },
   reset() { Cont.data = null; if (Cont.body) delete Cont.body.dataset.loaded; }
 };

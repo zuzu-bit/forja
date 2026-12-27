@@ -21,7 +21,14 @@ document.head.append(h('style', {text: `
 .music-chips{display:flex;flex-wrap:wrap;gap:6px}
 .music-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:5px 9px;border-radius:var(--r-chip);background:var(--s1);border:1px solid var(--stroke);font-size:12.5px;color:var(--text2)}
 .music-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mars-more{display:flex;justify-content:center}`}));
+.mars-more{display:flex;justify-content:center}
+.run-film{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding-top:10px;border-top:1px solid var(--stroke)}
+.run-film-strip{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px}
+.run-moment{position:relative;width:76px;height:56px;flex:0 0 auto;border:1px solid var(--stroke2);border-radius:6px;overflow:hidden;background:#101113;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--dim)}
+.run-moment:hover{border-color:var(--amber)}
+.run-moment img{width:100%;height:100%;object-fit:cover;display:block}
+.run-moment-tag{position:absolute;left:4px;bottom:4px;padding:2px 4px;border-radius:3px;background:rgba(10,10,11,.78);color:#F4F2EE;font:700 8.5px/1 var(--mono)}`}))
+;
 const Mars = {
   data: null, body: null, open: new Set(),
   mount(body) { Mars.body = body; },
@@ -50,23 +57,122 @@ const Mars = {
       works.length ? h('div', {class: 'work-list'}, works.map(workoutRow)) : null,
       d.more && d.from ? h('div', {class: 'mars-more'}, btn('Mai vechi', () => Mars.loadOlder(), 'btn btn-secondary btn-more')) : null);
   },
-  reset() { Mars.data = null; Mars.open = new Set(); if (Mars.body) delete Mars.body.dataset.loaded; }
+  reset() { Mars.data = null; Mars.open = new Set(); for (const u of runPhotos.values()) URL.revokeObjectURL(u); runPhotos.clear(); if (Mars.body) delete Mars.body.dataset.loaded; }
 };
+const runPhotos = new Map();
+function loadRunMomentImg(photoKey, imgEl) {
+  if (runPhotos.has(photoKey)) { imgEl.src = runPhotos.get(photoKey); return; }
+  api('/insights/api/mars/photo/' + encodeURIComponent(photoKey), {blob: true}).then(blob => {
+    if (!blob) return;
+    const u = URL.createObjectURL(blob);
+    runPhotos.set(photoKey, u);
+    imgEl.src = u;
+  }).catch(() => {});
+}
+function openRunMomentPreview(a, m) {
+  const key = a.id + '_' + m.idx;
+  const img = h('img', {style: {maxWidth: '100%', maxHeight: '72vh', borderRadius: '8px', display: 'block', margin: '0 auto'}, alt: 'Moment din alergare'});
+  loadRunMomentImg(key, img);
+  const sub = [fmt.day(m.at || a.startAt), fmt.time(m.at || a.startAt), m.kind === 'video' ? 'Clip video' + (m.durationS ? ' · ' + m.durationS + ' s' : '') : 'Fotografie', m.camera === 'front' ? 'camera față' : 'camera spate', m.distanceM > 10 ? fmt.dec(m.distanceM / 1000, 2) + ' km' : null].filter(Boolean).join(' · ');
+  sheet('Filmul alergării tale', h('div', {style: {display: 'flex', flexDirection: 'column', gap: '12px'}},
+    img,
+    h('p', {class: 'muted', style: {textAlign: 'center', margin: '0'}, text: sub})), {stamp: 'MARȘ'});
+}
+function shareRunCard(a, label, km, minutes, pace, pts) {
+  Sfx.stamp();
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+  let g; try { g = c.getContext('2d'); } catch { g = null; }
+  if (!g) { toast('Exportul PNG nu este disponibil aici.'); return; }
+  const info = Viu.xpInfo(), ac = a.type === 'ride' ? '#4FA3A0' : a.type === 'walk' ? '#8AA373' : '#F3B952';
+  g.fillStyle = '#090A0C'; g.fillRect(0, 0, 1080, 1350);
+  g.strokeStyle = 'rgba(255,255,255,0.035)'; g.lineWidth = 1;
+  for (let x = 60; x < 1080; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 1350); g.stroke(); }
+  for (let y = 60; y < 1350; y += 60) { g.beginPath(); g.moveTo(0, y); g.lineTo(1080, y); g.stroke(); }
+  g.strokeStyle = 'rgba(255,255,255,0.16)'; g.lineWidth = 2; g.strokeRect(44, 44, 992, 1262);
+  g.fillStyle = ac; g.fillRect(44, 44, 992, 8);
+  g.fillStyle = '#8AA373'; g.font = '700 24px "JetBrains Mono", monospace';
+  g.fillText('FORJA // FILMUL ALERGĂRII · ' + info.rank.name.toUpperCase(), 92, 118);
+  g.fillStyle = '#F4F2EE'; g.font = '800 80px "Barlow Condensed", sans-serif';
+  g.fillText((label + ' · ' + fmt.day(a.startAt)).toUpperCase(), 92, 212);
+  // Traseul vectorial stil Strava
+  g.fillStyle = '#101216'; g.fillRect(92, 256, 896, 560);
+  g.strokeStyle = 'rgba(255,255,255,0.1)'; g.strokeRect(92, 256, 896, 560);
+  if (pts.length >= 2) {
+    const lat0 = pts.reduce((s2, p) => s2 + p[0], 0) / pts.length, k = Math.cos(lat0 * Math.PI / 180);
+    const xy = pts.map(([la, ln]) => [ln * k, -la]);
+    const xs = xy.map(p => p[0]), ys = xy.map(p => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const sc = Math.min(776 / Math.max(1e-9, maxX - minX), 440 / Math.max(1e-9, maxY - minY));
+    const ox = 92 + (896 - (maxX - minX) * sc) / 2, oy = 256 + (560 - (maxY - minY) * sc) / 2;
+    const P = xy.map(([x, y]) => [ox + (x - minX) * sc, oy + (y - minY) * sc]);
+    g.beginPath(); P.forEach((p, i) => { if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); });
+    g.strokeStyle = 'rgba(243,185,82,0.22)'; g.lineWidth = 18; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke();
+    g.strokeStyle = ac; g.lineWidth = 7; g.stroke();
+    g.fillStyle = '#6F855A'; g.beginPath(); g.arc(P[0][0], P[0][1], 11, 0, Math.PI * 2); g.fill();
+    g.fillStyle = ac; g.beginPath(); g.arc(P.at(-1)[0], P.at(-1)[1], 11, 0, Math.PI * 2); g.fill();
+  }
+  const stats = [
+    ['DISTANȚĂ', fmt.dec(km, km < 10 ? 2 : 1) + ' KM'],
+    ['DURATĂ', fmt.dur(minutes).toUpperCase()],
+    ['RITM', String(pace).toUpperCase()],
+    ['MOMENTE / KCAL', (a.mediaCount ? a.mediaCount + ' FOTO/VIDEO' : (num(a.kcal) ? '≈ ' + fmt.int(a.kcal) + ' KCAL' : 'GPS ACTIV'))]
+  ];
+  stats.forEach(([lbl, val], idx) => {
+    const bx = 92 + (idx % 2) * 462, by = 860 + Math.floor(idx / 2) * 184;
+    g.fillStyle = '#111317'; g.fillRect(bx, by, 434, 158);
+    g.strokeStyle = 'rgba(255,255,255,0.1)'; g.strokeRect(bx, by, 434, 158);
+    g.fillStyle = ac; g.fillRect(bx, by, 6, 158);
+    g.fillStyle = '#7A7D83'; g.font = '600 20px "JetBrains Mono", monospace'; g.fillText(lbl, bx + 28, by + 48);
+    g.fillStyle = '#F4F2EE'; g.font = '800 58px "Barlow Condensed", sans-serif'; g.fillText(val, bx + 28, by + 122);
+  });
+  g.fillStyle = '#6E727A'; g.font = '600 20px "JetBrains Mono", monospace';
+  g.fillText('FORJA · ' + (Site.me?.name || 'UNITATEA TA').toUpperCase() + ' · ' + fmt.time(a.startAt), 92, 1266);
+  c.toBlob(blob => {
+    if (!blob) { toast('Exportul PNG nu a reușit.'); return; }
+    const url = URL.createObjectURL(blob);
+    const link = h('a', {href: url, download: 'forja-alergare-' + fmt.keyOf(a.startAt) + '.png'});
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Cardul alergării s-a descărcat.', true);
+  }, 'image/png');
+}
 function activityCard(a) {
   const [label, ic] = SPORT[a.type] || SPORT.run;
   const km = (a.distanceM || 0) / 1000, minutes = (a.durationS || 0) / 60;
   const pace = a.type === 'ride' ? (minutes > 0 ? fmt.dec(km / (minutes / 60), 1) + ' km/h' : '—') : (km > 0.05 ? paceText(minutes / km) + ' /km' : '—');
   const pts = geoPoints(a.polyline);
   const mid = pts[Math.floor(pts.length / 2)];
+  const moments = Array.isArray(a.moments) ? a.moments : [];
+  const mediaParts = [];
+  if (a.photoCount > 0) mediaParts.push(plural(a.photoCount, 'poză', 'poze'));
+  if (a.videoCount > 0) mediaParts.push(a.videoCount + ' video');
+  const filmStrip = (moments.length || a.mediaCount > 0)
+    ? h('div', {class: 'run-film'},
+        h('div', {class: 'block-head tight'},
+          monoLabel('FILMUL ALERGĂRII · ' + (mediaParts.join(' · ') || plural(a.mediaCount || moments.length, 'moment', 'momente')).toUpperCase(), 'accent')),
+        moments.length ? h('div', {class: 'run-film-strip'}, moments.map(m => {
+          const tile = h('button', {type: 'button', class: 'run-moment', title: fmt.time(m.at || a.startAt) + ' · ' + (m.kind === 'video' ? 'Video' : 'Foto'), onclick: () => openRunMomentPreview(a, m)},
+            icon(m.kind === 'video' ? 'play' : 'photo', 18),
+            h('span', {class: 'run-moment-tag', text: (m.kind === 'video' ? '▶ ' : '') + fmt.time(m.at || a.startAt)}));
+          if (m.photo) {
+            const img = h('img', {alt: 'Moment traseu'});
+            img.addEventListener('load', () => { tile.replaceChildren(img, h('span', {class: 'run-moment-tag', text: (m.kind === 'video' ? '▶ ' : '') + fmt.time(m.at || a.startAt)})); });
+            loadRunMomentImg(a.id + '_' + m.idx, img);
+          }
+          return tile;
+        })) : h('span', {class: 'muted', style: {fontSize: '12px'}, text: 'Momentele urcă de pe telefon la următoarea sincronizare Wi-Fi.'}))
+    : null;
   return h('article', {class: 'card act'},
     routeSketch(pts, a.type),
     h('div', {class: 'act-body'},
       h('div', {class: 'act-top'}, h('span', {class: 'act-kind ' + ic}, icon(ic, 16), label), monoLabel(fmt.day(a.startAt).toUpperCase() + ' · ' + fmt.time(a.startAt))),
       h('div', {class: 'act-stats'}, h('span', null, h('b', {text: fmt.dec(km, km < 10 ? 2 : 1)}), ' km'), h('span', null, h('b', {text: fmt.dur(minutes)})), h('span', null, h('b', {text: pace}))),
+      filmStrip,
       h('div', {class: 'act-foot'}, num(a.kcal) ? h('span', {class: 'muted', title: 'Estimate pe telefon, după distanță', text: '≈ ' + fmt.int(a.kcal) + ' kcal'}) : h('span'),
-        mid ? h('span', {class: 'act-btns'},
-          h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = a.polyline; Teren.fitted = true; }}, icon('play', 12), 'Zbor 3D'),
-          h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = null; Teren.fitted = true; }}, icon('teren', 14), 'Pe hartă')) : null)));
+        h('span', {class: 'act-btns'},
+          h('button', {type: 'button', class: 'chip-btn', onclick: () => shareRunCard(a, label, km, minutes, pace, pts)}, icon('download', 13), h('span', {text: 'Card PNG'})),
+          mid ? h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = a.polyline; Teren.fitted = true; }}, icon('play', 12), 'Zbor 3D') : null,
+          mid ? h('a', {href: '#teren/' + mid[0].toFixed(5) + ',' + mid[1].toFixed(5), class: 'chip-btn', onclick: () => { Sfx.tap(); Teren.focusRoute = {id: a.id, type: a.type, polyline: a.polyline}; Teren.pendingFly = null; Teren.fitted = true; }}, icon('teren', 14), 'Pe hartă') : null))));
 }
 function paceText(minPerKm) { if (!Number.isFinite(minPerKm) || minPerKm <= 0) return '—'; const m = Math.floor(minPerKm), s = Math.round((minPerKm - m) * 60); return m + ':' + String(s === 60 ? 59 : s).padStart(2, '0'); }
 function geoPoints(poly) {

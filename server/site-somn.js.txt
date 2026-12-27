@@ -39,7 +39,7 @@ const Somn = {
         h('span', {class: 'night-dur', text: n.minutes ? fmt.dur(n.minutes) : '—'}),
         phaseBar(n, 'thin'),
         h('span', {class: 'night-score', text: n.state === 'interrupted' && !n.score ? '—' : fmt.int(n.score)}),
-        n.state === 'interrupted' ? badge('întreruptă', 'dim') : audioBadge(n.audio),
+        n.state === 'interrupted' ? badge('întreruptă', 'dim') : n.measurement === 'passive_auto' ? badge('auto-somn', 'pos') : audioBadge(n.audio),
         icon('next', 16, 'dimmed')))) : h('p', {class: 'panel-empty', text: 'Nicio noapte încheiată în ' + Somn.days + ' de zile.'}));
   },
   chart(nights) {
@@ -320,9 +320,21 @@ function nightHero(n, detailed = false) {
   if (al?.target) extra.push(al.firedAt ? 'Alarma a sunat la ' + fmt.time(al.firedAt) + (al.reason === 'cycle' ? ', la final de ciclu' : al.reason === 'movement' ? ', în somn ușor' : '') + (al.snoozes ? ', amânată ' + (al.snoozes === 1 ? 'o dată' : 'de ' + al.snoozes + ' ori') : '') : 'Alarma pusă la ' + fmt.time(al.target));
   if (n.sounds?.length) extra.push(n.sounds.map(x => (SOUND_NAMES[x.sound] || 'Sunet') + ' ' + fmt.dur(x.minutes)).join(', '));
   if (n.bedtime && num(n.bedtime.minute) !== null && n.bedtime.reminder) extra.push('Stingerea la ' + String(Math.floor(n.bedtime.minute / 60)).padStart(2, '0') + ':' + String(n.bedtime.minute % 60).padStart(2, '0'));
+  const syncChips = [];
+  if (n.measurement === 'passive_auto') syncChips.push('Detectat pasiv (Auto-Somn, fără buton)');
+  if (n.bedtime?.alarmOn && num(n.bedtime?.alarmHour) !== null) {
+    const hh = String(n.bedtime.alarmHour).padStart(2, '0') + ':' + String(n.bedtime.alarmMinute || 0).padStart(2, '0');
+    syncChips.push('Alarma ' + hh + (n.bedtime.gentleOn ? ' · trezire blândă 60s' : ''));
+  }
+  if (n.bedtime?.sleepDndOn) syncChips.push('Scut DND de noapte activ');
+  const cascaBattery = n.minutes > 0
+    ? (n.minutes < 330 ? 'Bateria Căștii: sub 5h 30m → Scutul Anti-Epuizare recomandă Bivuac azi.'
+      : (score || 0) >= 75 ? 'Bateria Căștii încărcată optim → gata de Asalt sau Cadență.'
+      : 'Bateria Căștii stabilă → ritm echilibrat azi.')
+    : null;
   return h('article', {class: 'card night-hero'},
     h('div', {class: 'night-top'}, monoLabel((n.endAt ? fmt.dayLong(n.endAt) : 'noaptea').toUpperCase()), n.startAt ? monoLabel(fmt.time(n.startAt) + ' → ' + (n.endAt ? fmt.time(n.endAt) : 'acum')) : null,
-      n.state === 'interrupted' ? stamp('întreruptă', 'amber') : null),
+      n.state === 'interrupted' ? stamp('întreruptă', 'amber') : n.measurement === 'passive_auto' ? stamp('auto-somn', '') : null),
     h('div', {class: 'night-main'},
       h('div', {class: 'night-dur-hero'}, hero(String(p.h), 'h'), hero(String(p.m).padStart(2, '0'), 'min')),
       score !== null ? ring(score / 100, 92, 8, 'url(#g-night)', h('div', null, h('b', {text: fmt.int(score)}), h('small', {text: 'scor'}))) : null),
@@ -338,6 +350,8 @@ function nightHero(n, detailed = false) {
       num(n.coverageMin) ? h('span', null, 'Ascultat ', h('b', {text: fmt.dur(n.coverageMin)})) : null,
       num(n.movements) ? h('span', null, 'Mișcări ', h('b', {text: fmt.int(n.movements)})) : null),
     extra.length ? h('p', {class: 'night-line', text: extra.join(' · ')}) : null,
+    syncChips.length ? h('p', {class: 'night-line', style: {color: '#7FB2F0'}, text: syncChips.join(' · ')}) : null,
+    cascaBattery ? h('p', {class: 'night-line', style: {color: n.minutes < 330 ? '#F3B952' : '#8AA373'}, text: cascaBattery}) : null,
     n.summary ? h('p', {class: 'night-summary', text: n.summary}) : null,
     !detailed && n.id ? h('a', {href: '#somn/' + encodeURIComponent(n.id), class: 'panel-link'}, n.audio === 'ready' ? 'Ascultă noaptea' : 'Cronologia nopții', icon('next', 16)) : null);
 }

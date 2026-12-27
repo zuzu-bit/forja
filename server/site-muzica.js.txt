@@ -21,7 +21,12 @@ const Muzica = {
           h('div', {class: 'top-text'}, h('span', {class: 'top-title', text: t.title || 'Fără titlu'}), h('span', {class: 'top-artist', text: [t.artist, t.app].filter(Boolean).join(' · ')}), bar((t.plays || 0) / maxPlays, 'amber')),
           h('div', {class: 'top-num'}, h('b', {text: '×' + fmt.int(t.plays || 0)}), h('span', {text: fmt.dur(t.minutes || 0)})))))
       : h('p', {class: 'panel-empty', text: 'Topul vine din FORJA în câteva ore.'});
-    fill(Muzica.body, h('div', {class: 'muzica-grid'}, nowCard,
+    const forjaPlays = logDays.reduce((s2, x) => s2 + (x.forja || 0), 0);
+    const totalPlays = top.reduce((s2, x) => s2 + (x.plays || 0), 0) || logDays.reduce((s2, x) => s2 + (x.plays || 0), 0);
+    const vibeStrip = (top.length || logDays.length) ? h('div', {class: 'card', style: {gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px'}},
+      monoLabel('COLOANA SONORĂ A ZILELOR TALE', 'accent'),
+      h('span', {class: 'muted', style: {fontSize: '13px'}, text: [top[0] ? 'Nr. 1: ' + top[0].title + (top[0].artist ? ' (' + top[0].artist + ')' : '') : null, totalPlays ? plural(totalPlays, 'redare', 'redări') : null, forjaPlays ? forjaPlays + ' piese pornite direct din FORJA la mișcare/focus' : null].filter(Boolean).join(' · ')})) : null;
+    fill(Muzica.body, h('div', {class: 'muzica-grid'}, vibeStrip, nowCard,
       h('section', {class: 'card top-card'}, h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Topul săptămânii'}), sum?.updatedAt ? monoLabel('ACTUALIZAT ' + fmt.ago(sum.updatedAt).toUpperCase()) : null), list),
       Muzica.logCard(log, logDays)));
   },

@@ -332,8 +332,20 @@ const Site = {
   register(id, module) { Site.modules[id] = module; },
   /** Stare de conexiune pentru cipul unei secțiuni: {state:'on'|'stale'|'off', lastAt}. */
   setLinks(list) {
+    const prevConc = Site.links.concentrare, prevEcran = Site.links.ecran;
     Site.links = {};
     for (const l of Array.isArray(list) ? list : []) if (l && typeof l.key === 'string') Site.links[l.key] = l;
+    if (prevConc) Site.links.concentrare = prevConc;
+    if (prevEcran && prevEcran.live) Site.links.ecran = prevEcran;
+    else if (Site.links.gasire) Site.links.ecran = {key: 'ecran', state: Site.links.gasire.state, lastAt: Site.links.gasire.lastAt};
+    Site.refreshDots();
+  },
+  setLink(key, linkObj) {
+    if (!key || !linkObj) return;
+    Site.links[key] = {key, ...linkObj};
+    Site.refreshDots();
+  },
+  refreshDots() {
     for (const n of document.querySelectorAll('[data-link-dot]')) { const l = Site.links[n.dataset.linkDot]; n.className = 'dot ' + (l?.state || 'off'); n.title = linkWords(l); }
     for (const x of SECTIONS) if (Site.mounted.has(x.id) && !Site.modules[x.id]?.ownChip) setChip(x.id, Site.links[x.id === 'cont' ? 'cont' : x.id]);
   },
@@ -583,6 +595,7 @@ function enterApp() {
   Viu.init();
   route();
   Site.modules.azi?.prefetch?.();
+  Site.modules.concentrare?.prefetch?.();
 }
 /** „Ieși”: sesiunea, cheia salvată, sondările, datele din memorie și din pagină — tot. */
 function signOut(message = '') {

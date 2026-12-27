@@ -37,17 +37,19 @@ const Azi = {
     const earnedBadges = badges.filter(b => b.earned).length;
     const heat = Viu.heatmapDays(12);
 
-    // ── Centrul tactic: Emblemă metalică, Grad/XP, Indice de pregătire (0–100), Serie & acțiuni ──
+    // ── Centrul tactic: Casca în uniforma din Cazarmă / Postură, Grad real/XP, Indice de pregătire (0–100), Serie & acțiuni ──
+    const gear = Viu.cazarmaGearList();
     const vatraBanner = h('section', {class: 'card vatra-banner'},
       h('div', {class: 'vatra-grid'},
         h('div', {class: 'vatra-left'},
           h('div', {class: 'vatra-id'},
-            h('button', {type: 'button', class: 'emblem-btn', title: 'Schimbă emblema și tema', onclick: () => Viu.openWardrobe()},
-              tacticalEmblem(Viu.state.hat, 62, Viu.state.aura)),
+            h('button', {type: 'button', class: 'emblem-btn', title: 'Vezi Cazarma Căștii și tema', onclick: () => Viu.openWardrobe()},
+              typeof mascot === 'function' ? mascot({size: 62, state: 'happy', outfit: Viu.activeMascotOutfit()}) : tacticalEmblem(Viu.state.hat, 62, Viu.state.aura)),
             h('div', {class: 'vatra-id-text'},
               h('div', {class: 'vatra-head'},
                 stamp('GRAD ' + info.level + ' · ' + info.rank.name.toUpperCase(), 'amber'),
                 h('span', {class: 'streak-pill', title: 'Zile active la rând'}, icon('flame', 14, 'amber'), h('b', {text: info.streak + (info.streak === 1 ? ' zi' : ' zile')}))),
+              gear.length ? h('span', {class: 'mono dim', style: {fontSize: '11px'}, text: 'CAZARMĂ: ' + gear.slice(0, 3).join(' · ').toUpperCase()}) : null,
               h('div', {class: 'vatra-xp'},
                 h('div', {class: 'vatra-xp-top'},
                   h('span', {class: 'vatra-xp-num'}, h('b', {text: fmt.int(info.xp)}), ' XP'),
@@ -57,7 +59,7 @@ const Azi = {
             h('span', {class: 'buff-chip ' + b.tone, title: b.tip}, icon('spark', 12), h('span', {text: b.label})))) : null,
           h('div', {class: 'vatra-actions'},
             h('button', {type: 'button', class: 'btn', onclick: () => { Sfx.tap(); go('arena'); }}, icon('arena', 17), h('span', {text: 'Arena'})),
-            h('button', {type: 'button', class: 'btn btn-secondary', onclick: () => Viu.openWardrobe()}, icon('crown', 16), h('span', {text: 'Emblemă'})),
+            h('button', {type: 'button', class: 'btn btn-secondary', onclick: () => Viu.openWardrobe()}, icon('crown', 16), h('span', {text: 'Cazarmă'})),
             h('button', {type: 'button', class: 'btn btn-secondary', onclick: () => Viu.openBadges()}, icon('trophy', 16), h('span', {text: 'Insigne · ' + earnedBadges})),
             h('button', {type: 'button', class: 'chip-btn', onclick: () => Viu.shareCard()}, icon('download', 14), h('span', {text: 'Card PNG'})))),
         h('div', {class: 'readiness-box'},
@@ -388,6 +390,7 @@ const OpPlan = {
         if (!Viu.state.claims[cid]) {
           Viu.state.claims[cid] = Date.now();
           Viu.state.bonusXp = (Viu.state.bonusXp || 0) + 20;
+          Viu.bumpSoldier(20);
           Viu.save();
           toast('+20 XP pentru timpul fără telefon.', true);
         }
@@ -580,6 +583,7 @@ const OpPlan = {
                       OpPlan.remote = r;
                       if (r.bonusPts > 0) {
                         Viu.state.bonusXp = (Viu.state.bonusXp || 0) + r.bonusPts;
+                        Viu.bumpSoldier(r.bonusPts);
                         Viu.save();
                         toast('+' + r.bonusPts + ' XP pentru obiectiv bifat.', true);
                       }
@@ -652,6 +656,7 @@ const OpPlan = {
           if (!Viu.state.claims[rw.id]) {
             Viu.state.claims[rw.id] = rw.at || Date.now();
             Viu.state.bonusXp = (Viu.state.bonusXp || 0) + (rw.pts || 50);
+            Viu.bumpSoldier(rw.pts || 50);
             if (rw.shieldBonus) Viu.state.shields = Math.min(10, (Viu.state.shields || 0) + rw.shieldBonus);
             Viu.save();
           }

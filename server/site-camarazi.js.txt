@@ -82,6 +82,38 @@ const Camarazi = {
   reset() { Camarazi.discovery = null; }
 };
 const SPORT_LAST = {run: 'alergare', walk: 'mers', ride: 'bicicletă'};
+const FRIEND_POSTURE_LABEL = {
+  ASSAULT_FOCUS: 'În asalt',
+  GARRISON_STEADY: 'În cadență',
+  BIVOUAC_RECOVERY: 'În bivuac',
+  LEAVE_DIPLOMATIC: 'În permisie'
+};
+async function sendFriendImpulse(f, ev) {
+  ev?.preventDefault?.();
+  ev?.stopPropagation?.();
+  if (!f?.uid) return;
+  try {
+    const r = await api('/insights/api/cerc/energy', {method: 'POST', body: {to: f.uid, fromName: Site.me?.name || ''}});
+    if (Circle.data) {
+      if (!Circle.data.energy) Circle.data.energy = {received: [], sent: [], today: 0, week: 0, sentToday: []};
+      if (!Circle.data.energy.sentToday.includes(f.uid)) Circle.data.energy.sentToday.push(f.uid);
+    }
+    if (r && !r.already) {
+      Viu.state.bonusXp = (Viu.state.bonusXp || 0) + 10;
+      Viu.bumpSoldier(10);
+      Viu.save();
+      Sfx.spark();
+      const rect = ev?.currentTarget?.getBoundingClientRect?.();
+      Sparks.burst(rect ? rect.left + rect.width / 2 : undefined, rect ? rect.top + rect.height / 2 : undefined, '#F3B952', 14);
+      toast('Impuls trimis lui ' + firstName(f.name) + ' · +10 XP', true);
+    } else {
+      toast('I-ai trimis deja energie azi lui ' + firstName(f.name) + '.', true);
+    }
+    if (Circle.data && Site.current === 'camarazi') Camarazi.render(Circle.data);
+  } catch (err) {
+    if (err?.name !== 'AbortError') toast(err?.message || 'Impulsul nu s-a putut trimite.');
+  }
+}
 /** „ultima: 5 km alergare, ieri” (FriendsSheet.kt). */
 function lastLine(l) {
   if (!l || !l.at) return null;
@@ -92,8 +124,11 @@ function friendCard(f, me, extra = {}) {
   const has = typeof f.lat === 'number' && (family || !f.ghost);
   const np = f.nowPlaying && f.nowPlaying.title ? f.nowPlaying : null;
   const e = extra.energy, gotToday = e && e.day === fmt.keyOf(Date.now());
-  const stats = [num(f.weekKm) > 0 ? fmt.dec(f.weekKm, 1) + ' km săptămâna asta' : null, lastLine(f.last), num(f.placesCount) ? plural(f.placesCount, 'loc', 'locuri') : null].filter(Boolean);
+  const stats = [f.soldierRank ? 'Grad: ' + f.soldierRank : null, FRIEND_POSTURE_LABEL[f.posture] || null, num(f.weekKm) > 0 ? fmt.dec(f.weekKm, 1) + ' km săptămâna asta' : null, lastLine(f.last), num(f.placesCount) ? plural(f.placesCount, 'loc', 'locuri') : null].filter(Boolean);
   const tags = [f.since ? 'camarad din ' + fmt.day(f.since) : null, f.fromAgenda ? 'din agendă' : null].filter(Boolean);
+  const impulseAction = !extra.sent && f.uid
+    ? h('button', {type: 'button', class: 'chip-btn', onclick: ev => sendFriendImpulse(f, ev)}, icon('bolt', 12, 'amber'), h('span', {text: 'Impuls +10 XP'}))
+    : null;
   const card = h(has ? 'a' : 'div', {class: 'card friend' + (family ? ' family' : '') + (f.ghost ? ' ghost' : ''), ...(has ? {href: '#teren/' + f.lat.toFixed(5) + ',' + f.lng.toFixed(5)} : {})},
     h('div', {class: 'friend-top'}, avatar(f.name, {size: 48, cls: friendRing(f)}),
       h('div', {class: 'friend-id'}, h('span', {class: 'friend-name', text: f.name || 'Camarad'}), h('span', {class: 'friend-state ' + friendRing(f), text: friendState(f)})),
@@ -107,7 +142,11 @@ function friendCard(f, me, extra = {}) {
       !has ? h('span', {class: 'muted', text: f.ghost ? 'nu se vede pe hartă' : 'locație oprită'}) : null),
     stats.length ? h('div', {class: 'friend-stats'}, stats.map(t => h('span', {text: t}))) : null,
     np ? h('div', {class: 'friend-music'}, h('span', {class: 'eq' + (reducedMotion() ? ' still' : '')}, h('i'), h('i'), h('i')), h('span', {class: 'np-title', text: np.title}), h('span', {class: 'np-artist', text: [np.artist, np.app].filter(Boolean).join(' · ')})) : null,
-    tags.length || extra.sent ? h('div', {class: 'friend-tags mono'}, tags.map(t => h('span', {text: t.toUpperCase()})), extra.sent ? h('span', {class: 'sent'}, icon('bolt', 12), 'TRIMISĂ AZI') : null) : null);
+    tags.length || extra.sent || impulseAction ? h('div', {class: 'friend-tags mono', style: {alignItems: 'center', justifyContent: 'space-between'}},
+      h('span', {style: {display: 'inline-flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center'}},
+        ...tags.map(t => h('span', {text: t.toUpperCase()})),
+        extra.sent ? h('span', {class: 'sent'}, icon('bolt', 12), 'TRIMISĂ AZI') : null),
+      impulseAction) : null);
   return card;
 }
 /** „Cine te vede acum”: fantoma (până când), locația în fundal (din settings/presence), familia ta pe nume. */

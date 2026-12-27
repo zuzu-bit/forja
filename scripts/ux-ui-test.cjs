@@ -679,6 +679,44 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     clean(p);
   });
 
+  await check('FORJA 5.8 sidebar unification: 14 Cazarma ranks, concentrare & ecran dots lit, Camarazi +10 XP impulse, Concentrare 2nd-person & Marș run film', async () => {
+    const p = page();
+    p.fixture.data.mars.activities[0].mediaCount = 2;
+    p.fixture.data.mars.activities[0].photoCount = 1;
+    p.fixture.data.mars.activities[0].videoCount = 1;
+    p.fixture.data.mars.activities[0].moments = [{idx: 0, kind: 'photo', camera: 'back', at: Date.now() - 1800000, durationS: 0, distanceM: 1200, photo: true}];
+    p.fixture.data.concentrare.detox = {...(p.fixture.data.concentrare.detox || {guardOn: true, interceptions: 2, byPack: {}}), guardOn: true, shield: {on: true, vipCount: 2, calls: true, messages: true, whatsapp: true, workoutDnd: true, runDnd: true}};
+    await tick(20); await login(p);
+    await until(() => p.w.document.querySelector('[data-link-dot="concentrare"].on') && p.w.document.querySelector('[data-link-dot="ecran"].on'), 'concentrare and ecran sidebar dots lit');
+
+    // Cazarma 14 military ranks in HUD
+    const rankText = p.$('rail-hud').querySelector('.hud-rank').textContent;
+    assert(['Recrut', 'Soldat', 'Fruntaș', 'Caporal', 'Sergent', 'Sergent-major', 'Plutonier', 'Plutonier-adjutant', 'Sublocotenent', 'Locotenent', 'Căpitan', 'Maior', 'Colonel', 'General'].includes(rankText), 'authentic Cazarma military rank: ' + rankText);
+
+    // Camarazi 1-click impulse (+10 XP)
+    await open(p, 'camarazi');
+    await until(() => p.$('camarazi-list').querySelector('.friend'), 'camarazi loaded');
+    const xpBefore = p.ux.Viu.xpInfo().xp;
+    const impBtn = [...p.$('camarazi-list').querySelectorAll('button')].find(b => /Impuls \+10 XP/.test(b.textContent));
+    assert(impBtn, 'impulse button rendered on friend card');
+    impBtn.click(); await tick(50);
+    assert(p.call('/insights/api/cerc/energy', 'POST'), 'energy POST sent');
+    assert(p.ux.Viu.xpInfo().xp >= xpBefore + 10, '+10 XP awarded');
+
+    // Concentrare 2nd-person warm voice + VIP Contact Shield
+    await open(p, 'concentrare');
+    await until(() => /Scut Contacte VIP/.test(p.$('body-concentrare').textContent), 'VIP shield card');
+    assert.match(p.$('body-concentrare').textContent, /2 contacte VIP permise/);
+    assert.doesNotMatch(p.$('body-concentrare').textContent, /Ce i-a spus Casca|CUVINTELE DE CARE SE LASĂ/);
+
+    // Marș Filmul alergării strip + Card PNG button
+    await open(p, 'mars');
+    await until(() => p.$('body-mars').querySelector('.run-film'), 'run film strip');
+    assert.match(p.$('body-mars').textContent, /FILMUL ALERGĂRII/);
+    assert([...p.$('body-mars').querySelectorAll('button')].some(b => /Card PNG/.test(b.textContent)), 'Strava-style Card PNG button');
+    clean(p);
+  });
+
   await check('copy: Romanian comma-below diacritics, no “!” in visible text, buttons ≤ 18 characters', async () => {
     const p = page();
     await tick(20); await login(p);

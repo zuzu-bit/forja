@@ -69,19 +69,33 @@ const Sparks = {
   }
 };
 
-// ───────────────────────── Cataloage: grade, embleme metalice, teme, insigne ─────────────────────────
+// ───────────────────────── Cataloage: cele 14 grade reale din Cazarmă (GearCatalog.kt), piese, embleme, teme, insigne ─────────────────────────
 const VIU_RANKS = [
-  {lvl: 1, min: 0, name: 'Recrut'},
-  {lvl: 2, min: 250, name: 'Cercetaș'},
-  {lvl: 3, min: 600, name: 'Avangardă'},
-  {lvl: 4, min: 1100, name: 'Călăuză'},
-  {lvl: 5, min: 1800, name: 'Operator'},
-  {lvl: 6, min: 2800, name: 'Străjer'},
-  {lvl: 7, min: 4200, name: 'Fierar'},
-  {lvl: 8, min: 6000, name: 'Vârf de Lance'},
-  {lvl: 9, min: 8500, name: 'Comandant'},
-  {lvl: 10, min: 12000, name: 'Maestru FORJA'}
+  {lvl: 1, idx: 0, min: 0, name: 'Recrut'},
+  {lvl: 2, idx: 1, min: 100, name: 'Soldat'},
+  {lvl: 3, idx: 2, min: 250, name: 'Fruntaș'},
+  {lvl: 4, idx: 3, min: 450, name: 'Caporal'},
+  {lvl: 5, idx: 4, min: 700, name: 'Sergent'},
+  {lvl: 6, idx: 5, min: 1000, name: 'Sergent-major'},
+  {lvl: 7, idx: 6, min: 1400, name: 'Plutonier'},
+  {lvl: 8, idx: 7, min: 1900, name: 'Plutonier-adjutant'},
+  {lvl: 9, idx: 8, min: 2500, name: 'Sublocotenent'},
+  {lvl: 10, idx: 9, min: 3200, name: 'Locotenent'},
+  {lvl: 11, idx: 10, min: 4000, name: 'Căpitan'},
+  {lvl: 12, idx: 11, min: 5000, name: 'Maior'},
+  {lvl: 13, idx: 12, min: 6500, name: 'Colonel'},
+  {lvl: 14, idx: 13, min: 8500, name: 'General'}
 ];
+const CAZARMA_GEAR_NAMES = {
+  beret_olive: 'Beretă verde', beret_maroon: 'Beretă vișinie', beret_black: 'Beretă neagră', beret_blue: 'Beretă albastră',
+  patrol_cap: 'Capelă de patrulă', boonie: 'Pălărie boonie', helmet: 'Cască de luptă', officer_cap: 'Chipiu de ofițer',
+  aviators: 'Aviatori', tactical_glasses: 'Ochelari tactici', tshirt_khaki: 'Tricou kaki', field_jacket: 'Geacă de teren',
+  camo_shirt: 'Cămașă de camuflaj', tactical_vest: 'Vestă tactică', dress_jacket: 'Uniformă de paradă', parka: 'Parka de iarnă',
+  hoodie: 'Hanorac de sală', web_belt: 'Centură', tactical_belt: 'Centură tactică', sneakers: 'Adidași',
+  combat_boots: 'Bocanci de luptă', desert_boots: 'Bocanci de deșert', parade_shoes: 'Pantofi de paradă', winter_boots: 'Bocanci de iarnă',
+  backpack: 'Rucsac', dog_tags: 'Plăcuțe de identificare', ribbons: 'Barete', medal: 'Medalie de merit',
+  flag_patch: 'Tricolorul', shemagh: 'Eșarfă de deșert', headset: 'Căști radio'
+};
 const VIU_EMBLEMS = [
   {id: 'helmet', name: 'Scut FORJA', rule: 'Insignă de bază', unlock: () => true},
   {id: 'scout', name: 'Busolă Recon', rule: 'Nivel 2 sau 10 zone pe hartă', unlock: (m, info) => info.level >= 2 || m.cells >= 10},
@@ -218,7 +232,15 @@ const Viu = {
           geo: Math.max(loc.scores.geo || 0, remote.scores?.geo || 0),
           forest: Math.max(loc.scores.forest || 0, remote.scores?.forest || 0),
           breath: Math.max(loc.scores.breath || 0, remote.scores?.breath || 0)
-        }
+        },
+        ...(remote.soldier || loc.soldier ? {
+          soldier: {
+            ...(loc.soldier || {}),
+            ...(remote.soldier || {}),
+            earned: Math.max(loc.soldier?.earned || 0, remote.soldier?.earned || 0),
+            equipped: Object.keys(remote.soldier?.equipped || {}).length ? remote.soldier.equipped : (loc.soldier?.equipped || {})
+          }
+        } : {})
       };
       Viu.state = merged;
       Viu.applyTheme();
@@ -302,7 +324,8 @@ const Viu = {
       m.cells * 8 + m.places * 25 + m.weekKm * 15 + m.acts * 45 +
       m.goodNights * 35 + m.trees * 30 + m.detoxDays * 20 + m.friends * 20 + m.meals * 10
     );
-    const xp = realXp + (st.bonusXp || 0);
+    const soldierEarned = num(st.soldier?.earned) || 0;
+    const xp = Math.max(realXp + (st.bonusXp || 0), soldierEarned);
     let rank = VIU_RANKS[0], nextRank = VIU_RANKS[1];
     for (let i = 0; i < VIU_RANKS.length; i++) {
       if (xp >= VIU_RANKS[i].min) { rank = VIU_RANKS[i]; nextRank = VIU_RANKS[i + 1] || null; }
@@ -319,6 +342,7 @@ const Viu = {
       else if (i === 0) continue;
       else break;
     }
+    streak = Math.max(streak, num(st.soldier?.streak) || 0);
     const buffs = [];
     if (m.sleepScore >= 75) buffs.push({id: 'rested', label: 'Somn optim · +20% precizie', tone: 'night', tip: 'Somn bun: zonă critică mai largă în Forja de Oțel.'});
     if (m.moveMin >= 15 || m.kmToday >= 1) buffs.push({id: 'fired', label: 'Motor cald · ×1,2 XP', tone: 'amber', tip: 'Mișcare consemnată azi: bonus de XP în Arena.'});
@@ -365,12 +389,34 @@ const Viu = {
     ];
     return list.map(q => ({...q, claimed: !!Viu.state.claims[q.id]}));
   },
+  bumpSoldier(pts) {
+    if (!pts || pts <= 0) return;
+    if (Viu.state.soldier && typeof Viu.state.soldier === 'object') {
+      Viu.state.soldier.earned = (Viu.state.soldier.earned || 0) + pts;
+      Viu.state.soldier.balance = (Viu.state.soldier.balance || 0) + pts;
+    }
+  },
+  cazarmaGearList() {
+    const eq = Viu.state.soldier?.equipped;
+    if (!eq || typeof eq !== 'object') return [];
+    return Object.values(eq).map(id => CAZARMA_GEAR_NAMES[id] || null).filter(Boolean);
+  },
+  activeMascotOutfit() {
+    const posture = typeof OpPlan !== 'undefined' && OpPlan.state?.mode ? OpPlan.state.mode : null;
+    if (posture) return posture;
+    const eq = Viu.state.soldier?.equipped || {};
+    if (eq.TORSO === 'tactical_vest' || eq.HEAD === 'helmet') return 'ASSAULT_FOCUS';
+    if (eq.TORSO === 'dress_jacket') return 'LEAVE_DIPLOMATIC';
+    if (eq.TORSO === 'hoodie') return 'BIVOUAC_RECOVERY';
+    return 'GARRISON_STEADY';
+  },
   claimQuest(id, ev) {
     const q = Viu.quests().find(x => x.id === id);
     if (!q || !q.ready || q.claimed) return false;
     const beforeLvl = Viu.xpInfo().level;
     Viu.state.claims[id] = Date.now();
     Viu.state.bonusXp = (Viu.state.bonusXp || 0) + q.xp;
+    Viu.bumpSoldier(q.xp);
     Viu.save();
     Sfx.stamp();
     const r = ev?.currentTarget?.getBoundingClientRect?.();
@@ -393,6 +439,7 @@ const Viu = {
     const gain = Math.round((opts.xp || 35) * mult);
     const beforeLvl = info.level;
     Viu.state.bonusXp = (Viu.state.bonusXp || 0) + gain;
+    Viu.bumpSoldier(gain);
     if (opts.unlock && !Viu.state.unlocked.includes(opts.unlock)) Viu.state.unlocked.push(opts.unlock);
     if (opts.shield) Viu.state.shields = Math.min(5, (Viu.state.shields || 0) + 1);
     Viu.markCheckin(false);
@@ -434,39 +481,44 @@ const Viu = {
     if (Site.current === 'azi' && Azi.data) Azi.render(Azi.data);
     return true;
   },
-  /** HUD-ul compact din bara laterală: Emblemă metalică, Grad, XP, Serie și Sunet. */
+  /** HUD-ul compact din bara laterală: Casca în uniforma din Cazarmă / Postură, Gradul real, XP, Scuturi, Serie și Sunet. */
   renderHud() {
     const host = $('rail-hud');
     if (!host) return;
     if (!Auth.session) { host.replaceChildren(); return; }
     const info = Viu.xpInfo();
     const sfxOn = Viu.state.sfx !== false;
+    const gear = Viu.cazarmaGearList();
+    const outfitKey = Viu.activeMascotOutfit();
     fill(host,
       h('div', {class: 'hud-card'},
-        h('div', {class: 'hud-row'},
-          tacticalEmblem(Viu.state.hat, 34, Viu.state.aura),
+        h('div', {class: 'hud-row', style: {cursor: 'pointer'}, title: gear.length ? 'Cazarmă: ' + gear.join(' · ') : 'Profil Casca și temă', onclick: () => Viu.openWardrobe()},
+          typeof mascot === 'function' ? mascot({size: 38, state: 'happy', outfit: outfitKey}) : tacticalEmblem(Viu.state.hat, 34, Viu.state.aura),
           h('div', {class: 'hud-id'},
             h('div', {class: 'hud-top'},
               h('span', {class: 'hud-lvl', text: 'G' + info.level}),
               h('span', {class: 'hud-rank', text: info.rank.name})),
             h('div', {class: 'hud-bar'}, bar(info.pct, 'amber')))),
         h('div', {class: 'hud-foot'},
-          h('span', {class: 'hud-streak', title: 'Zile active la rând'}, icon('flame', 13, 'amber'), h('b', {text: info.streak + 'z'}), h('span', {class: 'mono', text: '· ' + fmt.int(info.xp) + ' XP'})),
+          h('span', {class: 'hud-streak', title: info.nextRank ? 'Încă ' + fmt.int(info.toNext) + ' pct până la ' + info.nextRank.name : 'Grad maxim în Cazarmă'},
+            icon('flame', 13, 'amber'),
+            h('b', {text: info.streak + 'z'}),
+            h('span', {class: 'mono', text: '· ' + fmt.int(info.xp) + ' XP' + (info.shields ? ' · ' + info.shields + '🛡' : '')})),
           h('button', {type: 'button', class: 'hud-sfx', 'aria-pressed': String(sfxOn), title: sfxOn ? 'Oprește sunetele' : 'Pornește sunetele', onclick: () => Viu.toggleSfx()},
             icon(sfxOn ? 'soundOn' : 'soundOff', 13), h('span', {text: sfxOn ? 'Sunet' : 'Mut'})))));
   },
-  /** Foaia de profil tactic: Embleme metalice și Teme de accent ale panoului. */
+  /** Foaia de profil tactic: Casca din Cazarmă, Embleme metalice și Teme de accent ale panoului. */
   openWardrobe() {
     Sfx.tap();
     const box = h('div', {class: 'wardrobe'});
     const draw = () => {
-      const info = Viu.xpInfo(), m = info.metrics;
+      const info = Viu.xpInfo(), m = info.metrics, gear = Viu.cazarmaGearList();
       const preview = h('div', {class: 'ward-preview'},
-        tacticalEmblem(Viu.state.hat, 84, Viu.state.aura),
+        typeof mascot === 'function' ? mascot({size: 78, state: 'happy', outfit: Viu.activeMascotOutfit()}) : tacticalEmblem(Viu.state.hat, 84, Viu.state.aura),
         h('div', {class: 'ward-meta'},
-          monoLabel('GRAD ' + info.level + ' · ' + info.rank.name.toUpperCase(), 'accent'),
-          h('b', {class: 'ward-title', text: (VIU_EMBLEMS.find(x => x.id === Viu.state.hat) || VIU_EMBLEMS[0]).name}),
-          h('p', {class: 'muted', text: 'Deblochezi embleme și teme din teren, somn și Arena.'})));
+          monoLabel('CAZARMĂ · GRAD ' + info.level + ' · ' + info.rank.name.toUpperCase(), 'accent'),
+          h('b', {class: 'ward-title', text: gear.length ? gear.join(' · ') : (VIU_EMBLEMS.find(x => x.id === Viu.state.hat) || VIU_EMBLEMS[0]).name}),
+          h('p', {class: 'muted', text: info.nextRank ? 'Încă ' + fmt.int(info.toNext) + ' pct până la ' + info.nextRank.name + ' (sincronizat cu telefonul).' : 'Grad maxim atins în Cazarmă.'})));
       const grid = (title, kind, items) => [
         h('div', {class: 'block-head tight'}, monoLabel(title)),
         h('div', {class: 'ward-grid'}, items.map(it => {

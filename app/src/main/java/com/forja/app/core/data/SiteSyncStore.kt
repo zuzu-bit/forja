@@ -38,6 +38,9 @@ object SiteSyncStore {
     /** Mesele a căror poză a urcat deja pe site (id-uri stabile, separate prin virgulă, ultimele 400). */
     fun mealPhotosSent(uid: String) = "meal_photos_$uid"
 
+    /** Momentele din „Filmul alergării” (cloudId_idx) ale căror miniaturi au urcat deja pe site. */
+    fun runPhotosSent(uid: String) = "run_photos_$uid"
+
     /** Amprenta rației trimise ultima dată în users/{uid}/settings/targets. */
     fun targetsSignature(uid: String) = "targets_sig_$uid"
 

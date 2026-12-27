@@ -74,11 +74,23 @@ object SleepCloud {
         } catch (_: Exception) { }
     }
 
-    /** Stingerea aleasă: amintirea pornită și minutul din zi (trezirea − 8 h sau 23:00). */
+    /** Stingerea aleasă și setările de veghe (Auto-Somn, Alarma circadiană blândă, Scutul de noapte DND). */
     suspend fun bedtime(app: ForjaApp): Map<String, Any>? = try {
         val on = app.prefs.alarmEnabled.first()
-        val minute = com.forja.app.core.notify.Bedtime.bedtimeMinute(on, app.prefs.alarmHour.first(), app.prefs.alarmMinute.first())
-        mapOf("reminder" to app.prefs.sleepReminder.first(), "minute" to minute)
+        val ah = app.prefs.alarmHour.first()
+        val am = app.prefs.alarmMinute.first()
+        val minute = com.forja.app.core.notify.Bedtime.bedtimeMinute(on, ah, am)
+        mapOf(
+            "reminder" to app.prefs.sleepReminder.first(),
+            "minute" to minute,
+            "alarmOn" to on,
+            "alarmHour" to ah,
+            "alarmMinute" to am,
+            "windowMin" to app.prefs.alarmWindowMin.first(),
+            "gentleOn" to app.prefs.alarmGentleOn.first(),
+            "sleepDndOn" to app.prefs.sleepDndOn.first(),
+            "autoDetectOn" to app.prefs.sleepAutoDetectOn.first()
+        )
     } catch (_: Exception) { null }
 
     /** Starea urcării, din fișierele sesiunii. */

@@ -157,6 +157,77 @@ test('mars: workout details (exercises, sets, music, completed), older pages and
   assert.equal(back.more, false);
 });
 
+test('5.8 sync upgrades: Marș Filmul alergării moments & R2 photo, Camarazi energy impulse, Concentrare VIP shield & Somn passive_auto', async () => {
+  const f = fixture();
+  f.env.RECORDS = f.records;
+  const V4 = { version: 4, at: NOW - DAY };
+  f.fs.set('users/alice', { name: 'Lana', contract: V4 });
+  f.fs.set('users/bob', { name: 'Bogdan', soldierRank: 'Soldat', soldierLvl: 1, posture: 'ASSAULT_FOCUS' });
+  f.fs.set('friendships/f1', { members: ['alice', 'bob'], since: NOW - 5 * DAY });
+
+  // 1. Marș run film moments + R2 JPEG upload/download
+  const jpg = new Uint8Array([255, 216, 255, 224, 1, 2, 3, 4]);
+  const up = await handle(f, 'alice', '/insights/api/mars/photo/act1_0', 'PUT', jpg);
+  assert.equal(up.status, 201);
+  const dl = await handle(f, 'alice', '/insights/api/mars/photo/act1_0', 'GET');
+  assert.equal(dl.status, 200);
+  assert.equal((await dl.arrayBuffer()).byteLength, jpg.length);
+
+  f.fs.set('users/alice/activities/act1', {
+    type: 'run', startAt: NOW - HOUR, endAt: NOW - 30 * MIN, distanceM: 5120, durationS: 1800, kcal: 340, polyline: '44.43,26.10;44.44,26.11',
+    mediaCount: 2, photoCount: 1, videoCount: 1,
+    moments: [
+      { idx: 0, kind: 'photo', camera: 'back', at: NOW - 50 * MIN, durationS: 0, distanceM: 1200, photo: true },
+      { idx: 1, kind: 'video', camera: 'front', at: NOW - 40 * MIN, durationS: 6, distanceM: 3100, photo: false },
+    ],
+  });
+  const marsBody = (await f.call('/insights/api/mars?days=7')).body;
+  assert.equal(marsBody.activities[0].mediaCount, 2);
+  assert.equal(marsBody.activities[0].moments.length, 2);
+  assert.equal(marsBody.activities[0].moments[0].photo, true);
+  assert.equal(marsBody.activities[0].moments[1].kind, 'video');
+
+  // 2. Camarazi friend rank/posture + 1-click energy impulse
+  const cercBody = (await f.call('/insights/api/cerc')).body;
+  const bob = cercBody.friends.find(x => x.uid === 'bob');
+  assert.equal(bob.soldierRank, 'Soldat');
+  assert.equal(bob.posture, 'ASSAULT_FOCUS');
+  const imp1 = await f.call('/insights/api/cerc/energy', { method: 'POST', body: { to: 'bob', fromName: 'Lana' } });
+  assert.equal(imp1.status, 201);
+  assert.equal(imp1.body.already, false);
+  const imp2 = await f.call('/insights/api/cerc/energy', { method: 'POST', body: { to: 'bob', fromName: 'Lana' } });
+  assert.equal(imp2.status, 200);
+  assert.equal(imp2.body.already, true);
+
+  // 3. Concentrare VIP Contact Shield & Focus Recap capture counts
+  const today = new Date(NOW + 3 * 3600000).toISOString().slice(0, 10);
+  f.fs.set(`users/alice/focus/${today}`, {
+    date: today, updatedAt: NOW - MIN, focusMin: 25, detoxMin: 0, grown: 1, withered: 0, capturesTotal: 3,
+    hits: { 'com.zhiliaoapp.musically': 2 }, labels: { 'com.zhiliaoapp.musically': 'TikTok' },
+    sessions: [{ startAt: NOW - 30 * MIN, endAt: NOW - 5 * MIN, kind: 'focus', plannedMin: 25, rules: ['com.zhiliaoapp.musically'], grown: true, withered: false, hits: { 'com.zhiliaoapp.musically': 2 }, endedBy: 'timer', captures: 3 }],
+  });
+  f.fs.set(`users/alice/detox/${today}`, {
+    date: today, updatedAt: NOW - MIN, interceptions: 0, byPack: {}, guardOn: true, addictionOn: false, slips: 0,
+    shield: { on: true, vipCount: 2, calls: true, messages: true, whatsapp: true, workoutDnd: true, runDnd: true },
+  });
+  const concBody = (await f.call('/insights/api/concentrare')).body;
+  assert.equal(concBody.days[0].capturesTotal, 3);
+  assert.equal(concBody.days[0].sessions[0].captures, 3);
+  assert.deepEqual(concBody.detox.shield, { on: true, vipCount: 2, calls: true, messages: true, whatsapp: true, workoutDnd: true, runDnd: true });
+
+  // 4. Somn passive_auto & circadian gentle alarm bedtime metadata
+  f.fs.set('users/alice/sleep/s99', {
+    startAt: NOW - 9 * HOUR, endAt: NOW - 2 * HOUR, score: 85, deepMin: 95, lightMin: 220, remMin: 105,
+    summary: 'Auto-somn pasiv.', measurement: 'passive_auto',
+    bedtime: { minute: 1380, reminder: true, alarmOn: true, alarmHour: 7, alarmMinute: 15, windowMin: 30, gentleOn: true, sleepDndOn: true, autoDetectOn: true },
+  });
+  const somnBody = (await f.call('/insights/api/somn')).body;
+  const n99 = somnBody.nights.find(x => x.id === 's99');
+  assert.equal(n99.measurement, 'passive_auto');
+  assert.equal(n99.bedtime.gentleOn, true);
+  assert.equal(n99.bedtime.sleepDndOn, true);
+});
+
 async function handle(f, uid, path, method = 'GET', body) {
   const { handleSiteApi } = await import('../site-api.mjs');
   const token = ['e30', Buffer.from(JSON.stringify({ sub: uid })).toString('base64url'), 'sig'].join('.');

@@ -239,11 +239,12 @@ const Teren = {
   renderChips() {
     const box = $('teren-chips'); if (!box) return;
     const cells = Explore.data?.cells?.features || [], places = Explore.data?.places || [];
-    const modes = {walk: 0, run: 0, ride: 0};
-    for (const f of cells) modes[['run', 'ride'].includes(f.properties?.mode) ? f.properties.mode : 'walk']++;
-    fill(box, 
-      h('span', {class: 'map-chip'}, h('b', {text: fmt.int(cells.length)}), ' ', cells.length === 1 ? 'zonă' : 'zone'),
-      h('span', {class: 'map-chip'}, h('b', {text: fmt.int(places.length)}), ' ', places.length === 1 ? 'loc' : 'locuri'),
+    const routes = Circle.data?.routes || [], weekKm = num(Circle.data?.me?.weekKm) || 0;
+    const hoodPct = Math.min(100, Math.round((cells.length / 200) * 100));
+    fill(box,
+      h('span', {class: 'map-chip', title: 'Progresul tău în cartier (țintă de reper: 200 de pătrate a 150 m)'}, h('b', {text: hoodPct + '%'}), ' cartier · ', h('b', {text: fmt.int(cells.length)}), ' ', cells.length === 1 ? 'zonă' : 'zone'),
+      h('span', {class: 'map-chip'}, h('b', {text: fmt.int(places.length)}), ' ', places.length === 1 ? 'loc salvat' : 'locuri salvate'),
+      routes.length ? h('span', {class: 'map-chip'}, h('b', {text: fmt.int(routes.length)}), ' ', routes.length === 1 ? 'traseu' : 'trasee', weekKm > 0 ? ' · ' + fmt.dec(weekKm, 1) + ' km' : '') : null,
       h('span', {class: 'map-chip legend'}, ...Object.entries(MODE_LABELS).map(([k, label]) => h('span', {class: 'legend-item'}, h('i', {class: 'sq ' + k}), label))));
   },
   renderEmpty() {

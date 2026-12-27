@@ -158,6 +158,14 @@ function createApi(fixture, assets, {fail = []} = {}) {
     }
     m = /^\/insights\/api\/ratie\/photo\/([A-Za-z0-9_-]+)$/.exec(path);
     if (m && method === 'GET') return blob('meal:' + m[1]) || json({error: 'Poza nu mai este aici.'}, 404);
+    m = /^\/insights\/api\/mars\/photo\/([A-Za-z0-9_-]+)$/.exec(path);
+    if (m && method === 'GET') return bytes(assets.scene('run'), 'image/jpeg');
+    if (path === '/insights/api/cerc/energy' && method === 'POST') {
+      f.cerc.energy = f.cerc.energy || {received: [], sent: [], today: 0, week: 0, sentToday: []};
+      const already = f.cerc.energy.sentToday.includes(data.to);
+      if (!already && data.to) f.cerc.energy.sentToday.push(data.to);
+      return json({ok: true, already, to: data.to, xp: already ? 0 : 10}, already ? 200 : 201);
+    }
 
     // ——— FORJA Viu (/v2/viu/state) ———
     if (path === '/v2/viu/state') {

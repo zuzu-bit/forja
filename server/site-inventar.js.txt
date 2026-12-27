@@ -136,7 +136,16 @@ const Inventar = {
       return;
     }
     setLine('inventar', mirror ? Inventar.mirrorLine(d) : plural(runs.length, 'rulare', 'rulări') + ' · ultima ' + fmt.ago(runs[0].finishedAt));
-    fill(box, mirror ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Rulări Inventar'}), monoLabel(plural(runs.length, 'rulare', 'rulări').toUpperCase())) : null,
+    const totalMoved = runs.reduce((s2, r) => s2 + (num(r.moved) || 0), 0);
+    const totalFreed = runs.reduce((s2, r) => s2 + (num(r.freedBytes) || num(r.trash?.bytes) || 0), 0);
+    const totalFolders = runs.reduce((s2, r) => s2 + ((r.folders || []).length), 0);
+    const orderHero = h('div', {class: 'card', style: {display: 'flex', flexWrap: 'wrap', gap: '14px', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px'}},
+      h('div', {style: {display: 'flex', flexDirection: 'column', gap: '3px'}},
+        monoLabel('ORDINEA ÎN TELEFON · MISIUNEA AI', 'accent'),
+        h('span', {class: 'muted', style: {fontSize: '13px'}, text: plural(totalMoved, 'fișier organizat', 'fișiere organizate') + ' în ' + plural(totalFolders, 'dosar', 'dosare') + (totalFreed > 0 ? ' · ' + fmt.bytes(totalFreed) + ' identificați pentru curățenie' : '')})),
+      h('a', {href: '#arena', class: 'chip-btn'}, icon('arena', 14), h('span', {text: 'Joacă în Arena'})));
+    fill(box, orderHero,
+      mirror ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Rulări Inventar'}), monoLabel(plural(runs.length, 'rulare', 'rulări').toUpperCase())) : null,
       runCard(runs[0], false),
       runs.length > 1 ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Rulări anterioare'})) : null,
       runs.length > 1 ? h('div', {class: 'run-list'}, runs.slice(1).map(r => h('a', {href: '#inventar/' + encodeURIComponent(r.id), class: 'run-row'},

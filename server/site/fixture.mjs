@@ -51,6 +51,13 @@ export class FakeFirestore {
       return this.docs.has(path) ? json(this.doc(path, mask.length ? mask : null)) : json({ error: { status: 'NOT_FOUND' } }, 404);
     }
     const body = JSON.parse(init.body);
+    if (init.method === 'POST' && rest.startsWith('/energy?')) {
+      const u = new URL('https://x' + rest), docId = u.searchParams.get('documentId') || 'e1', path = 'energy/' + docId;
+      if (this.deny.has(path) || this.docs.has(path)) return json({ error: { status: 'ALREADY_EXISTS' } }, 409);
+      const data = Object.fromEntries(Object.entries(body.fields || {}).map(([k, v]) => [k, firestoreValue(v)]));
+      this.set(path, data);
+      return json(this.doc(path));
+    }
     if (rest === ':batchGet') {
       const paths = body.documents.map(d => d.slice(DOCS.length + 1));
       if (paths.some(p => this.deny.has(p))) return json({ error: { status: 'PERMISSION_DENIED' } }, 403);
@@ -108,8 +115,8 @@ export function fixture() {
     SOCIAL: { idFromName: n => n, get: () => ({ fetch: r => social.fetch(r) }) },
   };
   const token = uid => ['e30', Buffer.from(JSON.stringify({ sub: uid, email: uid + '@example.com' })).toString('base64url'), 'sig'].join('.');
-  const call = async (path, { uid = 'alice', now = NOW, method = 'GET', headers = {} } = {}) => {
-    const res = await handleSiteApi(new Request('https://forja.test' + path, { method, headers: { Authorization: 'Bearer ' + token(uid), ...headers } }), env, uid, { fetcher: fs.fetcher, now });
+  const call = async (path, { uid = 'alice', now = NOW, method = 'GET', headers = {}, body } = {}) => {
+    const res = await handleSiteApi(new Request('https://forja.test' + path, { method, headers: { Authorization: 'Bearer ' + token(uid), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers }, ...(body !== undefined ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}) }), env, uid, { fetcher: fs.fetcher, now });
     const type = res.headers.get('content-type') || '';
     return { res, status: res.status, body: type.includes('json') ? await res.json() : null };
   };

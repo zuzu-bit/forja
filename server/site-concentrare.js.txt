@@ -9,7 +9,23 @@ const CASCA_OUT = {tapped: 'atins', opened: 'deschis', dismissed: 'dat la o part
 const Concentrare = {
   data: null, body: null, day: null, days: 7, allCasca: false,
   mount(body) { Concentrare.body = body; },
-  enter() { loadInto('concentrare', Concentrare.body, () => api('/insights/api/concentrare?days=' + Concentrare.days), d => { Concentrare.data = d; Concentrare.render(); }, {replaceOnError: !Concentrare.data}); },
+  updateDot(d) {
+    if (!d || !d.contract?.on) { Site.setLink('concentrare', {state: 'off', lastAt: null}); return; }
+    const lastAt = d.updatedAt || null;
+    const active = d.detox?.guardOn === true || d.detox?.addictionOn === true || d.detox?.shield?.on === true || (lastAt && Date.now() - lastAt <= 2 * DAY);
+    Site.setLink('concentrare', {state: active ? 'on' : lastAt ? 'stale' : 'off', lastAt});
+  },
+  prefetch() {
+    if (Concentrare.data) return;
+    api('/insights/api/concentrare?days=7').then(d => {
+      if (!d) return;
+      Concentrare.data = d;
+      Concentrare.updateDot(d);
+      Viu.renderHud();
+      if (Site.current === 'azi' && Azi.data) Azi.render(Azi.data);
+    }).catch(() => {});
+  },
+  enter() { loadInto('concentrare', Concentrare.body, () => api('/insights/api/concentrare?days=' + Concentrare.days), d => { Concentrare.data = d; Concentrare.updateDot(d); Concentrare.render(); }, {replaceOnError: !Concentrare.data}); },
   pick(n) { if (Concentrare.days === n) return; Concentrare.days = n; Concentrare.day = null; Concentrare.enter(); },
   render() {
     const d = Concentrare.data || {}, C = Concentrare;
@@ -25,9 +41,11 @@ const Concentrare = {
     const sum = f => days.reduce((a, x) => a + (x[f] || 0), 0);
     const focusMin = sum('focusMin'), p = fmt.durParts(focusMin);
     const seg = h('div', {class: 'seg', role: 'group', 'aria-label': 'Zile'}, [7, 30].map(k => h('button', {type: 'button', class: 'seg-btn' + (k === n ? ' active' : ''), 'aria-pressed': String(k === n), onclick: () => C.pick(k)}, k + ' zile')));
-    const stats = [plural(sum('grown'), 'copac crescut', 'copaci crescuți'), plural(sum('withered'), 'uscat', 'uscați'), plural(sum('hits'), 'încercare blocată', 'încercări blocate')];
+    const totalCaptures = sum('capturesTotal');
+    const stats = [plural(sum('grown'), 'copac crescut', 'copaci crescuți'), plural(sum('withered'), 'uscat', 'uscați'), plural(sum('hits'), 'impuls oprit', 'impulsuri oprite')];
+    if (totalCaptures > 0) stats.push(plural(totalCaptures, 'ieșire în recap', 'ieșiri în recap'));
     const heroCard = h('article', {class: 'card conc-hero'},
-      h('div', {class: 'night-top'}, monoLabel('PĂDUREA · ' + n + ' ZILE'), seg),
+      h('div', {class: 'night-top'}, monoLabel('PĂDUREA TA · ' + n + ' ZILE'), seg),
       h('div', {class: 'paza-total'}, hero(String(p.h), 'h'), hero(String(p.m).padStart(2, '0'), 'min')),
       h('p', {class: 'muted', text: stats.join(' · ')}),
       sum('detoxMin') || sum('breathMin') ? h('p', {class: 'muted', text: [sum('detoxMin') ? fmt.dur(sum('detoxMin')) + ' de detox digital' : null, sum('breathMin') ? fmt.dur(sum('breathMin')) + ' de respirație' : null].filter(Boolean).join(' · ')}) : null,
@@ -39,7 +57,7 @@ const Concentrare = {
             !x.grown && !x.withered ? h('i', {class: 'muted', text: '—'}) : null, x.grown > 12 ? h('b', {text: '+' + (x.grown - 12)}) : null),
           h('span', {class: 'forest-min', text: fmt.dur(x.focusMin || 0)}))))) : null);
     fill(C.body, h('div', {class: 'conc-grid'},
-      h('div', {class: 'conc-side'}, heroCard, C.detoxCard(d.detox)),
+      h('div', {class: 'conc-side'}, heroCard, C.shieldCard(d.detox?.shield), C.detoxCard(d.detox)),
       h('div', {class: 'conc-side'}, C.dayCard(days), C.blockedCard(d.blocked || [], n), C.cascaCard(d.casca || []))));
   },
   pickDay(days) { return Concentrare.day && days.some(x => x.date === Concentrare.day) ? Concentrare.day : days[0]?.date; },
@@ -58,27 +76,41 @@ const Concentrare = {
     const line = r => {
       if (r.kind === 'breath') return h('li', {class: 'conc-row'}, h('span', {class: 'conc-time', text: fmt.time(r.at)}), h('div', {class: 'conc-text'}, h('b', {text: 'Respirație · ' + fmt.dur(Math.max(1, Math.round(r.b.durationS / 60)))}), h('span', {class: 'muted', text: [r.b.pattern, r.b.cycles ? plural(r.b.cycles, 'ciclu', 'cicluri') : null, r.b.completed ? 'dusă la capăt' : null].filter(Boolean).join(' · ')})), h('i', {class: 'conc-dot breath'}));
       const s = r.s, apps = (s.apps || []).map(a => a.label).join(', ');
-      const hits = (s.hits || []).map(x => 'a încercat ' + times(x.n) + ' să deschidă ' + x.label).join(', ');
+      const hits = (s.hits || []).map(x => 'ai oprit ' + times(x.n) + ' impulsul spre ' + x.label).join(', ');
       const end = s.endAt ? fmt.time(s.startAt) + '–' + fmt.time(s.endAt) : fmt.time(s.startAt) + ' · încă în post';
-      const verdict = s.kind === 'detox' ? (s.endedBy === 'timer' ? 'detox dus la capăt' : s.endedBy === 'user' ? 'detox oprit mai devreme' : 'detox') : s.grown ? 'copacul a crescut' : s.withered ? 'copacul s-a uscat' : null;
+      const verdict = s.kind === 'detox' ? (s.endedBy === 'timer' ? 'detox dus la capăt' : s.endedBy === 'user' ? 'detox oprit mai devreme' : 'detox') : s.grown ? 'copacul tău a crescut' : s.withered ? 'copacul s-a uscat' : null;
+      const recapNote = s.captures ? plural(s.captures, 'captură recap pe telefon', 'capturi recap pe telefon') : null;
       return h('li', {class: 'conc-row'}, h('span', {class: 'conc-time', text: end}),
         h('div', {class: 'conc-text'}, h('b', {text: (s.kind === 'detox' ? 'Detox digital' : 'Focus') + (s.minutes !== null ? ' · ' + fmt.dur(s.minutes) : '')}),
-          h('span', {class: 'muted', text: [verdict, apps ? 'consemnate: ' + apps : null].filter(Boolean).join(' · ')}), hits ? h('span', {class: 'conc-hits', text: hits[0].toUpperCase() + hits.slice(1) + '.'}) : null),
+          h('span', {class: 'muted', text: [verdict, recapNote, apps ? 'scut pe: ' + apps : null].filter(Boolean).join(' · ')}), hits ? h('span', {class: 'conc-hits', text: hits[0].toUpperCase() + hits.slice(1) + '.'}) : null),
         h('i', {class: 'conc-dot ' + s.kind}));
     };
     return h('section', {class: 'card conc-card'},
       h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: key === fmt.keyOf(Date.now()) ? 'Azi' : fmt.dayLong(start)}), monoLabel(day.screenMin !== null && day.screenMin !== undefined ? 'PE ECRAN ' + fmt.dur(day.screenMin).toUpperCase() : 'SESIUNILE')),
       strip, rows.length ? h('ol', {class: 'conc-list'}, rows.map(line)) : h('p', {class: 'panel-empty', text: 'Nicio sesiune în ziua asta.'}));
   },
+  shieldCard(sh) {
+    if (!sh) return null;
+    const channels = [sh.calls ? 'Apeluri' : null, sh.messages ? 'SMS' : null, sh.whatsapp ? 'WhatsApp' : null].filter(Boolean);
+    const dndBits = [sh.workoutDnd ? 'DND Exerciții activ' : null, sh.runDnd ? 'DND Alergare activ' : null].filter(Boolean);
+    return h('section', {class: 'card conc-card'},
+      h('div', {class: 'block-head tight'},
+        h('h2', {class: 'block-title', text: 'Scut Contacte VIP & DND'}),
+        monoLabel(sh.on ? 'FILTRU VIP ACTIV' : 'ÎN AȘTEPTARE', sh.on ? 'accent' : 'dim')),
+      h('p', {class: 'muted', text: sh.vipCount > 0
+        ? plural(sh.vipCount, 'contact VIP permis', 'contacte VIP permise') + ' (' + (channels.join(', ') || 'fără canale') + '). Numele rămân private pe telefon.'
+        : 'Niciun contact VIP adăugat încă în Focus pe telefon.'}),
+      dndBits.length ? h('div', {class: 'mind-chips'}, dndBits.map(t => h('span', {class: 'mind-chip', text: t}))) : null);
+  },
   blockedCard(list, n) {
     if (!list.length) return null;
     const max = Math.max(1, ...list.map(x => x.hits || 0));
     return h('section', {class: 'card app-card'},
-      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Aplicațiile consemnate'}), monoLabel('ÎNCERCĂRI · PE ECRAN')),
+      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Aplicațiile ținute sub scut'}), monoLabel('OPRIRI · PE ECRAN')),
       h('ol', {class: 'app-list'}, list.slice(0, 8).map(a => h('li', {class: 'app-row'},
         h('span', {class: 'app-badge', 'aria-hidden': 'true', text: initials(a.label || a.pkg)}),
         h('div', {class: 'app-text'}, h('span', {class: 'app-name', text: a.label || a.pkg}),
-          h('span', {class: 'muted conc-sub', text: a.hits ? 'A încercat ' + times(a.hits) + ' să o deschidă.' : 'Nicio încercare în ' + n + ' zile.'}), bar((a.hits || 0) / max, 'amber')),
+          h('span', {class: 'muted conc-sub', text: a.hits ? 'Scutul te-a oprit ' + times(a.hits) + ' când ai vrut să intri.' : 'Zero opriri în ' + n + ' zile.'}), bar((a.hits || 0) / max, 'amber')),
         h('div', {class: 'app-num'}, h('b', {text: '×' + fmt.int(a.hits || 0)}), h('span', {text: a.screenMin ? fmt.dur(a.screenMin) : '—'}))))));
   },
   detoxCard(x) {
@@ -87,20 +119,20 @@ const Concentrare = {
     const packs = Object.entries(x.byPack || {}).sort((a, b) => b[1] - a[1]);
     const w = x.words;
     return h('section', {class: 'card conc-card detox-card'},
-      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Detoxul'}), x.guardOn === null || x.guardOn === undefined ? null : monoLabel(x.guardOn ? 'PAZNICUL E ÎN POST' : 'PAZNICUL E OPRIT', x.guardOn ? 'accent' : 'dim')),
+      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Detoxul tău'}), x.guardOn === null || x.guardOn === undefined ? null : monoLabel(x.guardOn ? 'PAZNICUL E ÎN POST' : 'PAZNICUL E OPRIT', x.guardOn ? 'accent' : 'dim')),
       h('div', {class: 'detox-top'},
-        streakDays !== null ? h('div', {class: 'stat'}, monoLabel('SERIA'), hero(String(streakDays), streakDays === 1 ? 'zi' : 'zile'), x.slips ? h('span', {class: 'stat-sub', text: plural(x.slips, 'revenire', 'reveniri')}) : null) : null,
+        streakDays !== null ? h('div', {class: 'stat'}, monoLabel('SERIA TA'), hero(String(streakDays), streakDays === 1 ? 'zi' : 'zile'), x.slips ? h('span', {class: 'stat-sub', text: plural(x.slips, 'revenire', 'reveniri')}) : null) : null,
         h('div', {class: 'stat'}, monoLabel('OPRIRI'), hero(fmt.int(x.interceptions || 0), ''), h('span', {class: 'stat-sub', text: 'în fereastra aleasă'}))),
-      packs.length ? h('div', {class: 'mind-chips'}, packs.map(([k, v]) => h('span', {class: 'mind-chip', text: (PACKS[k] || k) + ' · ' + v}))) : h('p', {class: 'panel-empty', text: 'Nicio oprire. Paznicul n-a avut de lucru.'}),
-      w ? h('div', {class: 'detox-words'}, monoLabel('CUVINTELE DE CARE SE LASĂ'), w.words.length ? h('div', {class: 'mind-chips'}, w.words.map(t => h('span', {class: 'mind-chip word', text: t}))) : null,
+      packs.length ? h('div', {class: 'mind-chips'}, packs.map(([k, v]) => h('span', {class: 'mind-chip', text: (PACKS[k] || k) + ' · ' + v}))) : h('p', {class: 'panel-empty', text: 'Zero opriri. Totul curat.'}),
+      w ? h('div', {class: 'detox-words'}, monoLabel('CUVINTELE PE CARE LE EVITĂM'), w.words.length ? h('div', {class: 'mind-chips'}, w.words.map(t => h('span', {class: 'mind-chip word', text: t}))) : null,
         w.letter ? h('blockquote', {class: 'detox-letter', text: w.letter}) : null)
-        : h('p', {class: 'mono dim', text: 'Cuvintele și scrisoarea rămân pe telefon'}));
+        : h('p', {class: 'mono dim', text: 'Cuvintele și scrisoarea ta rămân private pe telefon'}));
   },
   cascaCard(list) {
     if (!list.length) return null;
     const shown = Concentrare.allCasca ? list : list.slice(0, 8);
     return h('section', {class: 'card conc-card'},
-      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Ce i-a spus Casca'}), monoLabel(plural(list.length, 'MESAJ', 'MESAJE'))),
+      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Ce ți-a spus Casca'}), monoLabel(plural(list.length, 'MESAJ', 'MESAJE'))),
       h('ol', {class: 'casca-list'}, shown.map(m => h('li', {class: 'casca-row'},
         h('span', {class: 'conc-time', text: (fmt.keyOf(m.at) === fmt.keyOf(Date.now()) ? '' : fmt.weekday(m.at).replace('.', '') + ' ') + fmt.time(m.at)}),
         h('div', {class: 'conc-text'}, h('b', {text: m.private ? (CASCA_CTX[m.ctx] || 'Mesaj privat') : (m.title || CASCA_CTX[m.ctx] || 'Casca')}),

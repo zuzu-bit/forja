@@ -66,8 +66,15 @@ object FocusMirror {
         app.appScope.launch {
             try {
                 val journals = combine(app.db.focusSessionDao().since(since), app.db.breathSessionDao().since(since), app.prefs.focusForestHistory.distinctUntilChanged()) { a, b, c -> Triple(a, b, c) }.distinctUntilChanged()
+                val shieldFlow = combine(
+                    app.prefs.focusContactShieldOn,
+                    app.prefs.focusAllowedContacts,
+                    app.prefs.focusIncludeWhatsApp,
+                    app.prefs.workoutDndOn,
+                    app.prefs.runDndOn
+                ) { sOn, vip, wa, wDnd, rDnd -> listOf(sOn, vip, wa, wDnd, rDnd) }.distinctUntilChanged()
                 val detox = combine(app.prefs.detoxHits, app.prefs.detoxOn, app.prefs.detoxStreakStart, app.prefs.detoxSlips, guardEnabled(app)) { h, on, st, sl, g -> listOf(h, on, st, sl, g) }.distinctUntilChanged()
-                combine(who, journals, detox) { k, _, _ -> k }.collectLatest { k ->
+                combine(who, journals, detox, shieldFlow) { k, _, _, _ -> k }.collectLatest { k ->
                     if (k == null) return@collectLatest
                     delay(SETTLE_MS)
                     withContext(NonCancellable) { daysPass(app, k) }
@@ -119,13 +126,33 @@ object FocusMirror {
             val streak = app.prefs.detoxStreakStart.first()
             val slips = app.prefs.detoxSlips.first()
             val guardOn = ForjaGuardService.isEnabled(app)
+            val contactShieldOn = app.prefs.focusContactShieldOn.first()
+            val vipCount = MindDocs.countAllowedContacts(app.prefs.focusAllowedContacts.first())
+            val allowCalls = app.prefs.focusAllowCalls.first()
+            val allowMessages = app.prefs.focusAllowMessages.first()
+            val includeWhatsApp = app.prefs.focusIncludeWhatsApp.first()
+            val workoutDndOn = app.prefs.workoutDndOn.first()
+            val runDndOn = app.prefs.runDndOn.first()
+            val todayShield = mapOf(
+                "on" to contactShieldOn,
+                "vipCount" to vipCount,
+                "calls" to allowCalls,
+                "messages" to allowMessages,
+                "whatsapp" to includeWhatsApp,
+                "workoutDnd" to workoutDndOn,
+                "runDnd" to runDndOn
+            )
+            val captureCounts = HashMap<Long, Int>()
+            for (s in sessions) {
+                captureCounts[s.id] = try { app.db.focusCaptureDao().countForSession(s.id) } catch (_: Exception) { 0 }
+            }
             val seen = listOf("focus", "detox").associateWith { com.forja.app.core.focus.FocusJournal.seen(app, it) }
             val labels = labelsOf(app, sessions.flatMap { MindDocs.parseRules(it.rules) + MindDocs.parseHits(it.blockHits).keys }.toSet())
             val prefix = "${k.uid}:${k.signedAt}"
             for (date in days) {
                 val epoch = LocalDate.parse(date).toEpochDay()
                 val daySessions = sessions.filter { MindDocs.dayKey(it.startAt, zone) == date }.map {
-                    MindDocs.Session(it.startAt, it.endAt, it.kind, it.plannedMin, MindDocs.parseRules(it.rules), it.grown, it.withered, MindDocs.parseHits(it.blockHits), it.endedBy)
+                    MindDocs.Session(it.startAt, it.endAt, it.kind, it.plannedMin, MindDocs.parseRules(it.rules), it.grown, it.withered, MindDocs.parseHits(it.blockHits), it.endedBy, captureCounts[it.id] ?: 0)
                 }
                 val tree = forest[epoch]
                 if (daySessions.isNotEmpty() || (tree != null && (tree.first > 0 || tree.second > 0)))
@@ -135,9 +162,10 @@ object FocusMirror {
                 }
                 if (dayBreath.isNotEmpty()) writeIfChanged(app, "$prefix:breath:$date", k.uid, "breath", date, MindDocs.breathDoc(date, dayBreath, now))
                 val packs = hits[epoch].orEmpty()
-                // Azi: ziua poartă și starea paznicului și seria, chiar fără opriri.
-                if (packs.isNotEmpty() || (date == days.first() && (detoxOn || streak > 0)))
-                    writeIfChanged(app, "$prefix:detox:$date", k.uid, "detox", date, MindDocs.detoxDoc(date, packs, guardOn, detoxOn, streak, slips, now))
+                val isToday = date == days.first()
+                // Azi: ziua poartă starea paznicului, seria și Scutul VIP de Contacte/WhatsApp/DND, chiar fără opriri.
+                if (packs.isNotEmpty() || (isToday && (guardOn || detoxOn || streak > 0 || contactShieldOn || vipCount > 0 || workoutDndOn || runDndOn)))
+                    writeIfChanged(app, "$prefix:detox:$date", k.uid, "detox", date, MindDocs.detoxDoc(date, packs, guardOn, detoxOn, streak, slips, now, if (isToday) todayShield else null))
             }
             prune(app, prefix, days.last())
         } catch (e: CancellationException) { throw e } catch (_: Exception) { }

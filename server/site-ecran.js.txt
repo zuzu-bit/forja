@@ -35,7 +35,12 @@ const Ecran = {
       h('button', {type: 'button', class: 'chip-btn', onclick: () => Ecran.send('apps')}, icon('grid', 14), h('span', {text: 'Aplicații'})),
       h('button', {type: 'button', class: 'chip-btn', onclick: () => Ecran.send('shot')}, icon('photo', 14), h('span', {text: 'Cadru'})),
       h('button', {type: 'button', class: 'chip-btn', onclick: () => Ecran.send('info')}, icon('info', 14), h('span', {text: 'Info'})));
-    e.panel = h('div', {class: 'ecran-panel', id: 'ecran-panel'}, e.card, e.keys, typeForm, sayForm, h('div', {class: 'ecran-console', id: 'ecran-console'}, e.out, form));
+    const advDrawer = h('details', {class: 'card privacy ecran-adv'},
+      h('summary', null, h('span', {class: 'block-title', text: 'Mod avansat · Consolă comenzi'}), icon('next', 16, 'chev')),
+      h('div', {style: {display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '10px'}},
+        h('div', {class: 'ecran-console', id: 'ecran-console'}, e.out, form),
+        h('div', null, btn('Din terminal', () => Ecran.terminalSheet(), 'chip-btn', 'key'))));
+    e.panel = h('div', {class: 'ecran-panel', id: 'ecran-panel'}, e.card, e.keys, typeForm, sayForm, advDrawer);
     e.layout = h('div', {class: 'ecran-layout', id: 'ecran-layout'}, e.phone, e.panel);
     e.empty = h('div', {id: 'ecran-empty', hidden: true});
     body.append(e.empty, e.layout);
@@ -70,6 +75,7 @@ const Ecran = {
     if (!Ecran.devices.length) {
       Ecran.disconnect();
       setChip('ecran', {state: 'off'}, 'FĂRĂ TELEFON');
+      Site.setLink('ecran', {state: 'off', lastAt: null});
       const signed = Site.links?.cont?.state === 'on';
       fill(Ecran.els.empty, emptyState('Niciun telefon în gardă.', signed ? 'Deschide FORJA → Profil → Telefonul meu → Probă.' : 'Semnează contractul în FORJA. Telefonul apare aici singur.', null, 'idle'));
       Ecran.els.empty.hidden = false; Ecran.els.layout.hidden = true;
@@ -95,7 +101,9 @@ const Ecran = {
   renderCard() {
     const d = Ecran.device; if (!d) return;
     const v = Ecran.view(), s = Ecran.state, e = Ecran.els;
-    setChip('ecran', {state: v.tone === 'off' ? 'off' : v.tone === 'warn' || v.tone === 'ember' ? 'stale' : 'on', lastAt: s?.frame_at || d.seen_at}, v.chip);
+    const linkState = v.tone === 'off' ? 'off' : v.tone === 'warn' || v.tone === 'ember' ? 'stale' : 'on';
+    setChip('ecran', {state: linkState, lastAt: s?.frame_at || d.seen_at}, v.chip);
+    Site.setLink('ecran', {state: v.tone === 'live' || d.online ? 'on' : linkState, lastAt: s?.frame_at || d.seen_at, live: v.tone === 'live'});
     const meta = [];
     if (s?.width && s?.height) meta.push(h('span', null, icon('phone', 14), s.width + '×' + s.height));
     if (num(s?.battery) !== null) meta.push(h('span', {class: s.battery <= 15 ? 'low' : ''}, icon('battery', 14), fmt.int(s.battery) + '%'));
@@ -108,8 +116,7 @@ const Ecran = {
       v.sub ? h('p', {class: 'device-sub', text: v.sub}) : null,
       meta.length ? h('div', {class: 'device-meta'}, meta) : null,
       h('div', {class: 'device-actions'},
-        v.tone === 'live' || Ecran.ws ? btn('Oprește', () => Ecran.end(), 'btn btn-danger', 'stop') : btn('Conectează', () => Ecran.connect(), 'btn', 'play'),
-        btn('În terminal', () => Ecran.terminalSheet(), 'btn btn-secondary', 'key')));
+        v.tone === 'live' || Ecran.ws ? btn('Oprește', () => Ecran.end(), 'btn btn-danger', 'stop') : btn('Vezi live', () => Ecran.connect(), 'btn', 'play')));
     e.idle.hidden = v.tone === 'live' && !e.img.hidden;
     $('ecran-idle-text').textContent = v.sub || (v.tone === 'live' ? 'Primul cadru vine imediat.' : 'Se conectează la următoarea bătaie, de obicei sub un minut.');
     e.phone.classList.toggle('live', v.tone === 'live');

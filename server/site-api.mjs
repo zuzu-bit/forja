@@ -34,9 +34,9 @@
 // Împărțirea (mirror P0): aici rămân ruterul și ce e comun (reexportat din site/shared.mjs: FirestoreReader, memoria scurtă,
 // contractGate, ajutoarele); fiecare secțiune stă în site/sec-*.mjs și primește același `ctx` { request, env, uid, url, now, fs }.
 import { failure, reply, FirestoreReader } from './site/shared.mjs';
-import { cerc } from './site/sec-cerc.mjs';
+import { cerc, cercEnergy } from './site/sec-cerc.mjs';
 import { somn, somnNight, somnChunk } from './site/sec-somn.mjs';
-import { ratie, mars, ratiePhoto } from './site/sec-body.mjs';
+import { ratie, mars, ratiePhoto, marsPhoto } from './site/sec-body.mjs';
 import { muzica, paza, concentrare } from './site/sec-mind.mjs';
 import { inventar } from './site/sec-inventar.mjs';
 import { azi, cont } from './site/sec-azi-cont.mjs';
@@ -60,14 +60,16 @@ export async function handleSiteApi(request, env, uid, deps = {}) {
   if (!m) return failure('Secțiune necunoscută.', 404);
   const [, section, rest = ''] = m;
   const parts = rest ? rest.split('/') : [];
-  // Poza mesei (pachetul C): singura rută care primește și PUT / DELETE (de la telefon), tot pe uid-ul verificat.
-  const photo = section === 'ratie' && parts.length === 2 && parts[0] === 'photo';
-  if (request.method !== 'GET' && !(photo && ['PUT', 'DELETE'].includes(request.method))) return failure('Metodă nepermisă.', 405);
+  // Poza mesei, momentele foto din alergare și impulsul de energie către un camarad acceptă și scrieri pe uid-ul verificat.
+  const photo = (section === 'ratie' || section === 'mars') && parts.length === 2 && parts[0] === 'photo';
+  const energyPost = section === 'cerc' && parts.length === 1 && parts[0] === 'energy' && request.method === 'POST';
+  if (request.method !== 'GET' && !(photo && ['PUT', 'DELETE'].includes(request.method)) && !energyPost) return failure('Metodă nepermisă.', 405);
   const token = (request.headers.get('Authorization') || '').slice(7);
   const ctx = { request, env, uid, url, now: deps.now ?? Date.now(), fs: new FirestoreReader(uid, token, deps.fetcher || ((u, o) => fetch(u, o))) };
   try {
     let data;
-    if (photo) return await ratiePhoto(ctx, parts[1]);
+    if (photo) return section === 'mars' ? await marsPhoto(ctx, parts[1]) : await ratiePhoto(ctx, parts[1]);
+    if (energyPost) return await cercEnergy(ctx);
     if (section === 'somn' && parts.length === 1) return await somnNight(ctx, parts[0]);
     if (section === 'somn' && parts.length === 3 && parts[1] === 'chunk') return await somnChunk(ctx, parts[0], parts[2]);
     if (parts.length) return failure('Secțiune necunoscută.', 404);

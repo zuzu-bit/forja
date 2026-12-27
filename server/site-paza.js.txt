@@ -24,14 +24,21 @@ const Paza = {
     const week = cal.map(k => byKey.get(k) || {date: k, totalMin: 0, missing: true});
     const wmax = Math.max(60, ...week.map(x => x.totalMin || 0));
     const when = [day.firstAt ? 'prima dată la ' + fmt.time(day.firstAt) : null, day.lastAt ? 'ultima la ' + fmt.time(day.lastAt) : null].filter(Boolean).join(', ');
+    const avgMin = days.length > 1 ? Math.round(days.reduce((s2, x) => s2 + (x.totalMin || 0), 0) / days.length) : null;
+    const diffMin = avgMin !== null ? avgMin - (day.totalMin || 0) : null;
     const seg = h('div', {class: 'seg', role: 'group', 'aria-label': 'Zile'}, [7, 14].map(k => h('button', {type: 'button', class: 'seg-btn' + (k === n ? ' active' : ''), 'aria-pressed': String(k === n), onclick: () => Paza.pick(k)}, k + ' zile')));
-    fill(Paza.body, h('div', {class: 'paza-grid'},
+    const bridgeBar = h('div', {class: 'card', style: {display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', marginBottom: '12px'}},
+      h('span', {class: 'muted', style: {fontSize: '13px'}, text: diffMin !== null && diffMin > 5
+        ? 'Ai stat cu ' + fmt.dur(diffMin) + ' mai puțin pe ecran decât media ta. Pentru scuturi și pădure deschide Concentrare.'
+        : 'Aici vezi timpul petrecut pasiv pe ecran pe ore. Pentru blocarea distragerilor și Scutul VIP deschide Concentrare.'}),
+      h('a', {href: '#concentrare', class: 'chip-btn'}, icon('concentrare', 14), h('span', {text: 'Concentrare'})));
+    fill(Paza.body, bridgeBar, h('div', {class: 'paza-grid'},
       h('article', {class: 'card paza-hero'},
         // Cipul duce înapoi la ziua implicită și spune care e: „Azi” doar când azi are deja raport.
         h('div', {class: 'night-top'}, monoLabel(isToday ? 'AZI' : fmt.dayLong(fmt.dateKey(key)).toUpperCase()), key === latest ? null : h('button', {type: 'button', class: 'chip-btn', onclick: () => { Paza.day = null; Paza.render(); }}, latestIsToday ? 'Azi' : 'Ultima zi')),
         h('div', {class: 'paza-total'}, hero(String(p.h), 'h'), hero(String(p.m).padStart(2, '0'), 'min')),
         h('p', {class: 'muted', text: plural(opens, 'deschidere', 'deschideri') + ' · ' + plural(apps.length, 'aplicație', 'aplicații')}),
-        when ? h('p', {class: 'paza-when', text: 'A luat telefonul ' + when + '.'}) : null,
+        when ? h('p', {class: 'paza-when', text: 'Ai folosit telefonul ' + when + '.'}) : null,
         self && self.minutes ? h('p', {class: 'mono', text: 'FORJA · ' + fmt.dur(self.minutes) + ' · separat'}) : null,
         day.source === 'day' ? h('p', {class: 'mono dim', text: 'Ziua numărată pe telefon'}) : null,
         h('div', {class: 'paza-days'}, seg),

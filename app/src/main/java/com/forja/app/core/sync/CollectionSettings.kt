@@ -19,10 +19,13 @@ import com.forja.app.core.recovery.LostPhoneRecovery
 import com.forja.app.core.recovery.LostPhoneService
 import com.forja.app.core.social.ContactsSync
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import org.json.JSONArray
 
@@ -63,6 +66,8 @@ object CollectionSettings {
      * (fără net, 5xx). Rămâne și după ieșirea din cont; se reîncearcă la fiecare ON_START cât e conectat același cont.
      */
     internal const val KEY_FORGET_PENDING = "site_forget_pending"
+    @Volatile private var restoredForUid: String? = null
+    @Volatile private var restoredTryAt: Long = 0L
 
     fun prefs(c: Context): SharedPreferences = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     fun enabled(c: Context): Set<String> = prefs(c).getStringSet("enabled", emptySet()).orEmpty().toSet().intersect(categories)
@@ -126,6 +131,8 @@ object CollectionSettings {
 
     /** Ieșirea din cont: oprește tot și uită alegerile legate de cont (se apelează ÎNAINTE de auth.logout()). */
     fun logout(c: Context) {
+        restoredForUid = null
+        restoredTryAt = 0L
         stop(c)
         GalleryUploader.cancel(c)
         // O tură, o noapte sau o concentrare în curs se închid acum, pe contul care iese (Journals.claim le vede ca ale lui).
@@ -255,6 +262,8 @@ object CollectionSettings {
      * Nopțile expiră singure în 7 zile.
      */
     suspend fun disableAll(app: ForjaApp) {
+        restoredForUid = null
+        restoredTryAt = 0L
         val sessionId = prefs(app).getString("session_id", null)
         val owner = owner(app)
         val uid = app.auth.currentUid
@@ -327,14 +336,48 @@ object CollectionSettings {
      */
     suspend fun reconcile(app: ForjaApp) {
         val uid = app.auth.currentUid ?: return
-        if (prefs(app).getString(KEY_FORGET_PENDING, null) == uid) app.appScope.launch { retryForgetSite(app) }
-        val signer = app.prefs.contractUid.first()
-        if (signer != null && signer != uid && app.prefs.contractSignedAt.first() > 0L) app.prefs.clearContract()
-        val signed = app.prefs.contractSigned.first()
+        val forgetPending = prefs(app).getString(KEY_FORGET_PENDING, null) == uid
+        if (forgetPending) app.appScope.launch { retryForgetSite(app) }
+        var signer = app.prefs.contractUid.first()
+        if (signer != null && signer != uid && app.prefs.contractSignedAt.first() > 0L) {
+            app.prefs.clearContract()
+            signer = null
+        }
+        var signed = app.prefs.contractSigned.first()
+        // Restaurare automată din Firestore după reinstalare / reconectare: dacă pe site (users/{uid}.contract)
+        // contul are deja contractul v3/v4 semnat și nerevocat, refacem semnătura locală și pornim toate oglinzile.
+        val now = System.currentTimeMillis()
+        if (!signed && !forgetPending && (restoredForUid != uid || now - restoredTryAt > 120_000L)) {
+            restoredForUid = uid
+            restoredTryAt = now
+            val snap = try {
+                withTimeoutOrNull(10_000L) {
+                    FirebaseFirestore.getInstance().collection("users").document(uid).get().await()
+                }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val raw = snap?.get("contract") as? Map<*, *>
+            val remoteVer = (raw?.get("version") as? Number)?.toInt() ?: 0
+            val remoteAt = (raw?.get("at") as? Number)?.toLong() ?: 0L
+            val revokedAt = (raw?.get("revokedAt") as? Number)?.toLong() ?: 0L
+            if (remoteVer >= Prefs.CONTRACT_BASE && remoteAt > 0L && (revokedAt <= 0L || revokedAt < remoteAt)) {
+                app.prefs.setContractSigned(remoteAt, remoteVer, uid)
+                signed = true
+                signer = uid
+            }
+        }
         val p = prefs(app)
         when {
-            // Pornirea automată doar pentru semnătura acestui cont (semnăturile v3 poartă uid-ul semnatarului).
+            // Pornirea automată doar pentru semnătura acestui cont (semnăturile v3/v4 poartă uid-ul semnatarului).
             signed && signer == uid && !contractOn(app) -> enableAll(app)
+            signed && signer == uid && contractOn(app) -> {
+                // Auto-reparare pentru Găsire/Ecran și Teren dacă au rămas neînrolate după update.
+                if (!LostPhoneRecovery.enabled(app) && !LostPhoneRecovery.removed(app)) {
+                    app.appScope.launch { try { LostPhoneRecovery.ensureEnrolled(app) } catch (_: Exception) { } }
+                }
+                if (!app.prefs.exploreSyncSite.first()) {
+                    try { app.prefs.setExploreSyncSite(true); ExploreSync.kick(app); ExploreSync.schedule(app) } catch (_: Exception) { }
+                }
+            }
             !signed && contractOn(app) -> {
                 p.edit().remove(KEY_CONTRACT_VERSION).apply()
                 pause(app)

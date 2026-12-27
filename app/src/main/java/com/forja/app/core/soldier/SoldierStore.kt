@@ -1,12 +1,28 @@
 package com.forja.app.core.soldier
 
 import com.forja.app.ForjaApp
+import com.forja.app.core.network.InsightsApi
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Starea Cascăi, citită o dată la pornire și ținută în memorie ([state]); fiecare schimbare se scrie în DataStore.
@@ -20,6 +36,7 @@ object SoldierStore {
 
     private val lock = Mutex()
     @Volatile private var loaded = false
+    private val syncStarted = AtomicBoolean(false)
 
     /** Citirea de pe disc (o singură dată; apelurile următoare sunt gratuite). */
     suspend fun load(app: ForjaApp): SoldierState {
@@ -43,6 +60,7 @@ object SoldierStore {
             if (next != _state.value) {
                 publish(next)
                 try { app.prefs.setSoldierState(next.toJson()) } catch (_: Exception) { }
+                pushToSiteAsync(app, next)
             }
             next
         }
@@ -94,5 +112,70 @@ object SoldierStore {
             }
         }
         return s.copy(owned = owned, equipped = equipped, gifted = rank)
+    }
+
+    /** Sincronizează Cazarma Căștii (gradul militar real, punctele și ținuta echipată) cu site-ul (/v2/viu/state + profil). */
+    fun startSync(app: ForjaApp) {
+        if (!syncStarted.compareAndSet(false, true)) return
+        app.appScope.launch {
+            try {
+                callbackFlow {
+                    val auth = FirebaseAuth.getInstance()
+                    val l = FirebaseAuth.AuthStateListener { trySend(it.currentUser?.uid) }
+                    auth.addAuthStateListener(l)
+                    awaitClose { auth.removeAuthStateListener(l) }
+                }.distinctUntilChanged().collectLatest { uid ->
+                    if (uid == null) return@collectLatest
+                    delay(3_000L)
+                    syncOnce(app, uid)
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
+    private fun pushToSiteAsync(app: ForjaApp, s: SoldierState) {
+        val uid = try { app.auth.currentUid } catch (_: Exception) { null } ?: return
+        app.appScope.launch {
+            try { pushToSite(uid, s) } catch (_: Exception) { }
+        }
+    }
+
+    private suspend fun syncOnce(app: ForjaApp, uid: String) {
+        var cur = load(app)
+        try {
+            val remote = InsightsApi.json("/v2/viu/state")
+            val remoteSoldier = remote["soldier"]?.jsonObject
+            val remoteEarned = remoteSoldier?.get("earned")?.jsonPrimitive?.intOrNull ?: 0
+            if (remoteEarned > cur.earned) {
+                val delta = remoteEarned - cur.earned
+                cur = grantBonus(app, delta)
+            }
+        } catch (_: Exception) { }
+        pushToSite(uid, cur)
+    }
+
+    private suspend fun pushToSite(uid: String, s: SoldierState) {
+        try {
+            val body = buildJsonObject {
+                put("soldierOnly", true)
+                put("soldier", buildJsonObject {
+                    put("earned", s.earned)
+                    put("balance", s.balance)
+                    put("rankIndex", s.rank.index)
+                    put("rankName", s.rank.name)
+                    put("streak", maxOf(s.streak, s.goodRun))
+                    put("equipped", buildJsonObject {
+                        s.equipped.forEach { (slot, id) -> put(slot.name, id) }
+                    })
+                })
+            }
+            InsightsApi.json("/v2/viu/state", body, "PUT")
+        } catch (_: Exception) { }
+        try {
+            FirebaseFirestore.getInstance().collection("users").document(uid).set(
+                mapOf("soldierRank" to s.rank.name, "soldierLvl" to s.rank.index),
+                SetOptions.merge()
+            )
+        } catch (_: Exception) { }
     }
 }

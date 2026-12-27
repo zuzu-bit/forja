@@ -111,8 +111,58 @@ export async function ratiePhoto({ request, env, fs, uid }, id) {
   return reply({ ok: true, bytes: bytes.length }, 201);
 }
 
-const ACTIVITY_FIELDS = ['type', 'startAt', 'endAt', 'distanceM', 'durationS', 'kcal', 'polyline'];
+const ACTIVITY_FIELDS = ['type', 'startAt', 'endAt', 'distanceM', 'durationS', 'kcal', 'polyline', 'mediaCount', 'photoCount', 'videoCount', 'moments'];
 const WORKOUT_FIELDS = ['startAt', 'endAt', 'durationS', 'title', 'kind', 'sets', 'volumeKg', 'kcal', 'source', 'completed', 'plannedSets', 'exercises', 'music'];
+
+function momentsOf(v) {
+  if (!Array.isArray(v)) return null;
+  const out = v.slice(0, 12).filter(m => m && typeof m === 'object' && time(m.at)).map((m, i) => ({
+    idx: int(m.idx) ?? i,
+    kind: m.kind === 'video' ? 'video' : 'photo',
+    camera: m.camera === 'front' ? 'front' : 'back',
+    at: m.at,
+    durationS: Math.max(0, int(m.durationS) ?? 0),
+    distanceM: num(m.distanceM) ?? 0,
+    photo: m.photo === true,
+  }));
+  return out.length ? out : null;
+}
+
+/**
+ * Miniaturile din „Filmul alergării tale” (Marș): aceeași arhitectură R2 ca ratiePhoto, sub `_insights/{uid}/mars/{id}.jpg`.
+ */
+export async function marsPhoto({ request, env, fs, uid }, id) {
+  if (!PHOTO_ID.test(id)) return failure('Poză necunoscută.', 404);
+  const bucket = env.RECORDS;
+  if (!bucket) return failure('Pozele nu sunt disponibile acum.', 503);
+  const key = `_insights/${uid}/mars/${id}.jpg`;
+  if (request.method === 'GET') {
+    const o = await bucket.get(key);
+    if (!o) return failure('Poza nu mai este aici.', 404);
+    return new Response(o.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } });
+  }
+  if (request.method === 'DELETE') {
+    const was = (await bucket.head?.(key))?.size || 0;
+    await bucket.delete(key);
+    if (was) try { await budgetCall(env, { uid, part: 'mars', delta: -was }); } catch { }
+    return reply({ deleted: true });
+  }
+  const me = await fs.get(`users/${uid}`, ['contract']);
+  if (!contractGate(me?.contract, 4)) return failure('Pozele din alergare cer contractul v4 semnat.', 403);
+  if (Number(request.headers.get('content-length')) > MEAL_PHOTO_MAX) return failure('Poza e prea mare.', 413);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length > MEAL_PHOTO_MAX) return failure('Poza e prea mare.', 413);
+  if (bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) return failure('Poza vine ca JPEG.', 400);
+  const delta = bytes.length - ((await bucket.head?.(key))?.size || 0);
+  if (delta > 0) {
+    let b; try { b = await budgetCall(env, { uid, part: 'mars', delta }); } catch { return failure('Spațiul serverului nu se poate verifica acum.', 503); }
+    if (b?.status === 507) return failure('Spațiul gratuit al serverului FORJA e plin.', 507);
+    if (b && b.status >= 400) return failure('Spațiul serverului nu se poate verifica acum.', 503);
+  }
+  await bucket.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+  if (delta < 0) try { await budgetCall(env, { uid, part: 'mars', delta }); } catch { }
+  return reply({ ok: true, bytes: bytes.length }, 201);
+}
 function weekOf(activities, workouts, now) {
   const since = now - 7 * DAY, a = activities.filter(x => x.startAt >= since), w = workouts.filter(x => x.startAt >= since);
   return { km: round1(sum(a, x => x.distanceM) / 1000), minutes: Math.round((sum(a, x => x.durationS) + sum(w, x => x.durationS)) / 60), sessions: a.length + w.length };
@@ -183,8 +233,18 @@ export async function mars({ env, fs, uid, now, url }) {
     if (!fs.failedSince(mark)) await account(env, uid, '/internal/site/cache', 'POST', { 'mars-routes': { at: now, routes: [...own].slice(-SITE_RULES.mars_cached) } });
   }
   const polylineOf = id => (teren.has(id) ? simplifyPolyline(teren.get(id), SITE_RULES.mini_route_points) : own.get(id) ?? null);
-  const activities = allActs.map(a => ({ id: a.id, type: str(a.type, 20), startAt: a.startAt, endAt: time(a.endAt), distanceM: num(a.distanceM) ?? 0,
-    durationS: num(a.durationS) ?? 0, kcal: int(a.kcal), polyline: a.startAt >= since ? polylineOf(a.id) : null }));
+  const activities = allActs.map(a => {
+    const row = { id: a.id, type: str(a.type, 20), startAt: a.startAt, endAt: time(a.endAt), distanceM: num(a.distanceM) ?? 0,
+      durationS: num(a.durationS) ?? 0, kcal: int(a.kcal), polyline: a.startAt >= since ? polylineOf(a.id) : null };
+    const moments = momentsOf(a.moments), mc = int(a.mediaCount);
+    if (moments || (mc && mc > 0)) {
+      row.mediaCount = mc ?? (moments ? moments.length : 0);
+      row.photoCount = int(a.photoCount) ?? (moments ? moments.filter(x => x.kind !== 'video').length : 0);
+      row.videoCount = int(a.videoCount) ?? (moments ? moments.filter(x => x.kind === 'video').length : 0);
+      if (moments) row.moments = moments;
+    }
+    return row;
+  });
   // Activities are a journal; workouts went up only with contract v3.
   const workouts = (contractGate(me?.contract) ? works || [] : []).filter(w => time(w.startAt) && w.startAt < until).map(workoutRow);
   const olderWorkouts = contractGate(me?.contract) && (olderW || []).length > 0;

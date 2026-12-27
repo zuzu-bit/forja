@@ -2,15 +2,18 @@ package com.forja.app.core.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.forja.app.ForjaApp
 import com.forja.app.core.data.db.ActivityEntity
+import com.forja.app.core.data.db.ActivityMediaEntity
 import com.forja.app.core.data.db.MealEntity
 import com.forja.app.core.music.MusicStats
 import com.forja.app.core.music.PlayEvent
 import com.forja.app.core.network.InsightsApi
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -72,12 +75,14 @@ object JournalMirror {
         }
     }
 
-    /** O trecere: mesele, turele, apoi pozele meselor (v4). Idempotentă (set cu merge pe id-uri stabile). */
+    /** O trecere: mesele, turele, apoi pozele meselor și momentele din „Filmul alergării” (v4). Idempotentă. */
     suspend fun pass(app: ForjaApp, uid: String) = lock.withLock {
         try {
             Journals.claim(app, uid)
             withContext(Dispatchers.IO) { mealsPass(app, uid); activitiesPass(app, uid) }
-            if (app.prefs.contractAtLeast(4).first()) photosPass(app, uid)
+            val v4 = app.prefs.contractAtLeast(4).first()
+            if (v4) photosPass(app, uid)
+            runMediaPass(app, uid, v4)
         } catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
 
@@ -249,5 +254,120 @@ object JournalMirror {
             bmp.recycle()
             out.takeIf { it.size <= PHOTO_MAX }
         } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+    }
+
+    // ─────────────────────────── Filmul alergării tale (Marș media, contract v4 pt. poze) ───────────────────────────
+
+    private fun sentRunPhotos(app: ForjaApp, uid: String): Set<String> =
+        SiteSyncStore.of(app).getString(SiteSyncStore.runPhotosSent(uid), "").orEmpty().split(',').filter { it.isNotBlank() }.toSet()
+
+    private fun videoThumbBytes(path: String?): ByteArray? {
+        val f = path?.let { File(it) }?.takeIf { it.isFile } ?: return null
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(f.absolutePath)
+            val raw = mmr.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            val longest = max(raw.width, raw.height)
+            val bmp = if (longest > PHOTO_EDGE) Bitmap.createScaledBitmap(
+                raw,
+                max(1, (raw.width * PHOTO_EDGE.toFloat() / longest).roundToInt()),
+                max(1, (raw.height * PHOTO_EDGE.toFloat() / longest).roundToInt()),
+                true
+            ).also { if (it !== raw) raw.recycle() } else raw
+            var q = 80
+            var out: ByteArray
+            do {
+                out = ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
+                q -= 12
+            } while (out.size > PHOTO_MAX && q >= 40)
+            bmp.recycle()
+            out.takeIf { it.size <= PHOTO_MAX }
+        } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null } finally {
+            try { mmr.release() } catch (_: Exception) { }
+        }
+    }
+
+    private suspend fun runMediaPass(app: ForjaApp, uid: String, uploadThumbs: Boolean) {
+        val since = System.currentTimeMillis() - PHOTO_DAYS * 86_400_000L
+        val actsWithMedia = withContext(Dispatchers.IO) {
+            val out = ArrayList<Pair<ActivityEntity, List<ActivityMediaEntity>>>()
+            val acts = ArrayList<ActivityEntity>()
+            app.db.query(
+                SimpleSQLiteQuery(
+                    "SELECT DISTINCT a.id, a.startAt, a.endAt, a.distanceM, a.durationS, a.kcal, a.polyline, a.type, a.cloudId " +
+                        "FROM activities a INNER JOIN activity_media m ON m.activityId = a.id " +
+                        "WHERE a.startAt >= ? AND (a.ownerUid IS NULL OR a.ownerUid = ?) ORDER BY a.startAt DESC LIMIT 40",
+                    arrayOf<Any>(since, uid)
+                )
+            ).use { c ->
+                while (c.moveToNext()) {
+                    acts += ActivityEntity(
+                        id = c.getLong(0), startAt = c.getLong(1), endAt = c.getLong(2),
+                        distanceM = c.getDouble(3), durationS = c.getLong(4), kcal = c.getInt(5),
+                        polyline = c.getString(6) ?: "", type = c.getString(7) ?: "run", cloudId = c.getString(8)
+                    )
+                }
+            }
+            for (a0 in acts) {
+                val cid = stamp(app, "activities", a0.id, a0.cloudId, SitePayloads.activityCloudId(a0.startAt))
+                val media = try { app.db.activityMediaDao().forActivity(a0.id) } catch (_: Exception) { emptyList() }
+                if (media.isNotEmpty()) out += a0.copy(cloudId = cid) to media
+            }
+            out
+        }
+        if (actsWithMedia.isEmpty()) return
+        val sent = sentRunPhotos(app, uid).toMutableSet()
+        var uploadedNow = 0
+        for ((act, media) in actsWithMedia) {
+            val cid = CloudSync.activityId(act)
+            val moments = ArrayList<Map<String, Any?>>()
+            for ((idx, item) in media.take(12).withIndex()) {
+                val photoKey = "${cid}_$idx"
+                var hasThumb = photoKey in sent
+                if (uploadThumbs && !hasThumb && uploadedNow < PHOTOS_PER_PASS) {
+                    val bytes = withContext(Dispatchers.IO) {
+                        val src = if (item.thumb.isNotBlank()) item.thumb else item.file
+                        photoBytes(src) ?: if (item.kind == "video") videoThumbBytes(item.file) else null
+                    }
+                    if (bytes != null) {
+                        val ok = try {
+                            InsightsApi.upload("/insights/api/mars/photo/$photoKey", bytes, "image/jpeg", "PUT")
+                            true
+                        } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                        if (ok) {
+                            hasThumb = true
+                            sent += photoKey
+                            uploadedNow++
+                            val list = sent.toList().takeLast(600)
+                            SiteSyncStore.of(app).edit().putString(SiteSyncStore.runPhotosSent(uid), list.joinToString(",")).apply()
+                        }
+                    }
+                }
+                moments += mapOf(
+                    "idx" to idx,
+                    "kind" to if (item.kind == "video") "video" else "photo",
+                    "camera" to if (item.camera == "front") "front" else "back",
+                    "at" to item.at,
+                    "durationS" to item.durationS,
+                    "distanceM" to item.distanceM,
+                    "photo" to hasThumb
+                )
+            }
+            val photos = media.count { it.kind != "video" }
+            val videos = media.count { it.kind == "video" }
+            try {
+                FirebaseFirestore.getInstance().collection("users").document(uid)
+                    .collection("activities").document(cid)
+                    .set(
+                        mapOf(
+                            "mediaCount" to media.size,
+                            "photoCount" to photos,
+                            "videoCount" to videos,
+                            "moments" to moments
+                        ),
+                        SetOptions.merge()
+                    )
+            } catch (_: Exception) { }
+        }
     }
 }

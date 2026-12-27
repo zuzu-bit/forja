@@ -2,13 +2,13 @@
 // Mirror (pachetul A): de când e camaradul, km-ii săptămânii și ultima tură, locurile cucerite, familia în ambele sensuri,
 // cine te vede acum (fantoma, locația în fundal, familia), punctul tău privat în fantomă, tura GO în desfășurare, energia
 // primită și trimisă, agenda (fără nume din agendă, fără numere), locurile pe care le-ai recomandat și ziua pe hartă (24 h).
-import { SITE_RULES, num, int, str, time, where, recall, remember, account, isGhost, nowPlaying, initials, position, byName, simplifyPolyline, contractGate } from './shared.mjs';
+import { SITE_RULES, BASE, num, int, str, time, where, recall, remember, account, isGhost, nowPlaying, initials, position, byName, simplifyPolyline, contractGate, reply, failure } from './shared.mjs';
 import { localDate, localMidnight, DAY } from '../site-time.mjs';
 
 // Tot ce scrie aplicația în users/{uid} și văd prietenii în FriendsSheet: poziția, starea, muzica, km-ii săptămânii,
 // ultima tură (GoTrackService la final) și teritoriul (ExploreTracker.publishCounts). Masca nu costă citiri în plus.
 const FRIEND_FIELDS = ['name', 'lat', 'lng', 'locUpdatedAt', 'state', 'ghostUntil', 'nowPlaying', 'exploreCells', 'placesCount',
-  'weekKm', 'lastActivityType', 'lastActivityKm', 'lastActivityDurS', 'lastActivityAt'];
+  'weekKm', 'lastActivityType', 'lastActivityKm', 'lastActivityDurS', 'lastActivityAt', 'soldierRank', 'soldierLvl', 'posture'];
 const ME_FIELDS = [...FRIEND_FIELDS, 'inviteCode', 'familyUids', 'contract', 'speedMps'];
 const UID = /^[A-Za-z0-9_-]{1,128}$/;
 export const CERC_RULES = Object.freeze({ energy_query: 300, energy_days: 7, energy_kept: 30, go_check_ms: 60000, agenda_max: 50, go_points: 500, go_stale_ms: 10 * 60000, mine_max: 100 });
@@ -79,9 +79,12 @@ async function cercLive(fs, uid, friends, now, prev = null) {
     let p = ghost ? null : position(u), at = p ? time(u.locUpdatedAt) : null, viaFamily = false;
     // He has you in his family: familyLoc is written in the background every 2 min, often fresher than his public pin.
     if (!ghost && fam && (time(fam.locUpdatedAt) || 0) > (at || 0)) { p = position(fam); at = time(fam.locUpdatedAt); viaFamily = true; }
+    const fRank = str(u.soldierRank, 30), fLvl = int(u.soldierLvl), fPosture = str(u.posture, 24);
     out.push({ uid: f, name, initials: initials(name), lat: p?.lat ?? null, lng: p?.lng ?? null, at, state: ghost ? 'ghost' : str(u.state, 20),
       ghost, viaFamily, nowPlaying: ghost ? null : nowPlaying(u.nowPlaying, now), exploreCells: int(u.exploreCells), placesCount: int(u.placesCount),
-      weekKm: weekKmOf(u, now), last: lastActivity(u), inMyFamily: myFamily.has(f), hasMeInFamily: hasMe.has(f) });
+      weekKm: weekKmOf(u, now), last: lastActivity(u), inMyFamily: myFamily.has(f), hasMeInFamily: hasMe.has(f),
+      ...(fRank ? { soldierRank: fRank, ...(fLvl !== null ? { soldierLvl: fLvl } : {}) } : {}),
+      ...(fPosture ? { posture: fPosture } : {}) });
     // Ghost for everyone else, visible to you as family (MapScreen.kt:138-147): the position comes only through familyLoc.
     if (ghost && fam) family.push({ uid: f, name, initials: initials(name), lat: fam.lat, lng: fam.lng, at: time(fam.locUpdatedAt) });
   }
@@ -101,6 +104,46 @@ async function cercLive(fs, uid, friends, now, prev = null) {
       go: goDue ? liveGo(goDoc, now) : null };
   }
   return { me, friends: out.sort(byName), family: family.sort(byName), inviteCode: str(meDoc?.inviteCode, 40), signed, goAt: goDue ? now : checkedAt || null };
+}
+
+/**
+ * Trimite un impuls de energie (⚡) unui camarad direct de pe site (același document Firestore `energy/{to}_{day}_{from}` ca FriendsRepository.sendEnergy pe telefon).
+ */
+export async function cercEnergy({ request, fs, uid, now }) {
+  if (request.method !== 'POST') return failure('Metodă nepermisă.', 405);
+  let body = null;
+  try { body = await request.json(); } catch { return failure('Date invalide.', 400); }
+  const to = typeof body?.to === 'string' && UID.test(body.to) ? body.to : null;
+  if (!to || to === uid) return failure('Camarad invalid.', 400);
+  const meDoc = await fs.get(`users/${uid}`, ['name']);
+  const fromName = str(body?.fromName, 60) || str(meDoc?.name, 60) || 'Camarad FORJA';
+  const day = localDate(now);
+  const id = `${to}_${day}_${uid}`;
+  const doc = {
+    fields: {
+      to: { stringValue: to },
+      from: { stringValue: uid },
+      fromName: { stringValue: fromName },
+      day: { stringValue: day },
+      at: { integerValue: String(Math.round(now)) },
+    },
+  };
+  let res;
+  try {
+    res = await fs.fetcher(`${BASE}/energy?documentId=${encodeURIComponent(id)}`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + fs.token, 'content-type': 'application/json' },
+      body: JSON.stringify(doc),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    return failure('Impulsul nu s-a putut trimite acum.', 503);
+  }
+  if (res.status === 409 || res.status === 403) {
+    return reply({ ok: true, already: true, day, to });
+  }
+  if (!res.ok) return failure('Impulsul nu s-a putut trimite acum.', 503);
+  return reply({ ok: true, already: false, day, to, xp: 10 }, 201);
 }
 const ROUTE_FIELDS = ['type', 'startAt', 'distanceM', 'durationS', 'polyline'];
 /**

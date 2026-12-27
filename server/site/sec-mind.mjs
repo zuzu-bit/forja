@@ -98,12 +98,14 @@ function session(s, labels) {
   const endAt = time(s.endAt) && s.endAt >= startAt ? s.endAt : null;
   const hits = counts(s.hits);
   const apps = (Array.isArray(s.rules) ? s.rules : []).filter(pkgOk).slice(0, 30);
+  const captures = int(s.captures);
   return {
     startAt, endAt, kind: s.kind === 'detox' ? 'detox' : 'focus', plannedMin: Math.max(0, int(s.plannedMin) ?? 0),
     minutes: endAt ? Math.round((endAt - startAt) / 60000) : null, grown: s.grown === true, withered: s.withered === true,
     apps: apps.map(pkg => ({ pkg, label: str(labels[pkg], 80) || pkg })),
     hits: Object.entries(hits).sort((a, b) => b[1] - a[1]).map(([pkg, n]) => ({ pkg, label: str(labels[pkg], 80) || pkg, n })),
     endedBy: ['timer', 'user', 'system'].includes(s.endedBy) ? s.endedBy : null,
+    ...(captures !== null && captures > 0 ? { captures } : {}),
   };
 }
 const CASCA_OUTCOMES = ['posted', 'opened', 'tapped', 'dismissed'];
@@ -159,10 +161,12 @@ export async function concentrare(ctx) {
     if (d) detoxDays.push({ date, interceptions, byPack });
     if (!f && !d && !b) continue;
     const minutesOf = kind => (num(f?.[kind + 'Min']) !== null ? Math.max(0, int(f[kind + 'Min'])) : sessions.filter(s => s.kind === kind).reduce((a, s) => a + (s.minutes || 0), 0));
+    const capturesTotal = int(f?.capturesTotal) ?? sessions.reduce((a, s) => a + (s.captures || 0), 0);
     out.days.push({
       date, focusMin: minutesOf('focus'), detoxMin: minutesOf('detox'),
       grown: Math.max(0, int(f?.grown) ?? 0), withered: Math.max(0, int(f?.withered) ?? 0), hits: total(hits),
       breathMin: bMin, interceptions, screenMin: u ? u.totalMin : null, sessions, breath,
+      ...(capturesTotal > 0 ? { capturesTotal } : {}),
     });
   }
   // Timpul pe ecran în aplicațiile consemnate, în aceeași fereastră (cât există în DO: cel mult 14 zile).
@@ -173,9 +177,20 @@ export async function concentrare(ctx) {
   if (lastDetox || words?.onSite === true) {
     const byPack = {};
     for (const x of detoxDays) for (const [k, v] of Object.entries(x.byPack)) byPack[k] = (byPack[k] || 0) + v;
+    const rawShield = lastDetox?.shield && typeof lastDetox.shield === 'object' ? lastDetox.shield : null;
+    const shield = rawShield ? {
+      on: rawShield.on === true,
+      vipCount: Math.max(0, int(rawShield.vipCount) ?? 0),
+      calls: rawShield.calls !== false,
+      messages: rawShield.messages !== false,
+      whatsapp: rawShield.whatsapp !== false,
+      workoutDnd: rawShield.workoutDnd === true,
+      runDnd: rawShield.runDnd === true,
+    } : null;
     out.detox = {
       guardOn: lastDetox ? lastDetox.guardOn === true : null, addictionOn: lastDetox?.addictionOn === true, streakStart: time(lastDetox?.streakStart),
       slips: Math.max(0, int(lastDetox?.slips) ?? 0), interceptions: detoxDays.reduce((s, x) => s + x.interceptions, 0), byPack, days: detoxDays,
+      ...(shield ? { shield } : {}),
       words: words?.onSite === true ? {
         words: (Array.isArray(words.words) ? words.words : []).map(w => str(w, 60)).filter(Boolean).slice(0, MIND_RULES.words_max),
         packs: (Array.isArray(words.packs) ? words.packs : []).filter(p => MIND_RULES.packs.includes(p)),

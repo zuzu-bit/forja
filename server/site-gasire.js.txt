@@ -116,7 +116,8 @@ function deviceCard(d) {
         toast('Încă 10 minute.', true); await Gasire.load();
       }, 'btn btn-secondary', 'plus'); if (used + 10 > 60) { b.disabled = true; b.title = 'Maximum 60 de minute'; } return b; })() : null]
     : [btn('Sună', () => Gasire.command(d, {kind: 'ring', seconds: 60}).then(() => toast('Cererea a plecat. Telefonul sună la următoarea trezire.', true)), 'btn', 'bell'),
-      btn('Urmărește 10 min', () => Gasire.command(d, {kind: 'locate', minutes: 10}).then(() => toast('Cererea a plecat.', true)), 'btn btn-secondary', 'radar')];
+      btn('Urmărește 10 min', () => Gasire.command(d, {kind: 'locate', minutes: 10}).then(() => toast('Cererea a plecat.', true)), 'btn btn-secondary', 'radar'),
+      h('a', {href: '#ecran/' + encodeURIComponent(d.id), class: 'chip-btn'}, icon('ecran', 14), h('span', {text: 'Vezi ecranul'}))];
   return h('article', {class: 'card device tone-' + v.tone},
     h('div', {class: 'device-head'}, h('span', {class: 'device-ic'}, icon('phone', 22)), h('span', {class: 'device-name', text: d.name || 'Telefonul meu'}),
       h('button', {type: 'button', class: 'icon-btn', 'aria-label': 'Opțiuni pentru ' + (d.name || 'telefon'), onclick: () => deviceMenu(d)}, icon('more', 20))),

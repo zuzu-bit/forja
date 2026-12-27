@@ -77,7 +77,16 @@ function soundsOf(list) {
 function bedtimeOf(b) {
   if (!b || typeof b !== 'object') return null;
   const minute = int(b.minute);
-  return minute === null || minute < 0 || minute >= 1440 ? null : { minute, reminder: b.reminder === true };
+  if (minute === null || minute < 0 || minute >= 1440) return null;
+  const out = { minute, reminder: b.reminder === true };
+  if (typeof b.alarmOn === 'boolean') out.alarmOn = b.alarmOn;
+  if (int(b.alarmHour) !== null) out.alarmHour = int(b.alarmHour);
+  if (int(b.alarmMinute) !== null) out.alarmMinute = int(b.alarmMinute);
+  if (int(b.windowMin) !== null) out.windowMin = int(b.windowMin);
+  if (typeof b.gentleOn === 'boolean') out.gentleOn = b.gentleOn;
+  if (typeof b.sleepDndOn === 'boolean') out.sleepDndOn = b.sleepDndOn;
+  if (typeof b.autoDetectOn === 'boolean') out.autoDetectOn = b.autoDetectOn;
+  return out;
 }
 /**
  * Sunetul nopții, într-un cuvânt: ready · pending (analiză) · waiting (bucățile nu au urcat: Wi-Fi, baterie) ·
@@ -127,7 +136,7 @@ function sleepDetail(t) {
 
 const STAGING_FIELDS = ['awakeMin', 'latencyMin', 'awakenings', 'scoreLines'];
 const LIST_FIELDS = ['startAt', 'endAt', 'score', 'deepMin', 'lightMin', 'remMin', 'snoreMin', 'talkCount', 'coverageMin', 'summary',
-  'movements', 'snoreEvents', 'soundEvents', 'state', 'alarm', 'sounds', 'bedtime', 'audio', ...STAGING_FIELDS];
+  'movements', 'snoreEvents', 'soundEvents', 'state', 'alarm', 'sounds', 'bedtime', 'audio', 'measurement', ...STAGING_FIELDS];
 const NIGHT_FIELDS = [...LIST_FIELDS, 'phases'];
 // fazele / cifrele stau acum în jurnal; din cronologie se citesc doar pentru nopțile scrise înainte (v4)
 const TIMELINE_FIELDS = ['audioStartAt', 'phases', ...STAGING_FIELDS, 'events', 'talkSummary', 'limits', 'stats', 'analysis'];
@@ -147,10 +156,11 @@ export async function somn({ env, fs, uid, now, url }) {
     const state = stateOf(r, now), alarm = alarmOf(r.alarm);
     if (state === 'live') { if (!live || r.startAt > live.startAt) live = { id: r.id, startAt: r.startAt, alarm, sounds: soundsOf(r.sounds) }; continue; }
     const endAt = time(r.endAt) && r.endAt > r.startAt ? r.endAt : null, row = index.get(r.id), upload = uploadOf(r.audio);
+    const meas = typeof r.measurement === 'string' && r.measurement ? str(r.measurement, 24) : null;
     nights.push({ id: r.id, startAt: r.startAt, endAt, minutes: endAt ? Math.round((endAt - r.startAt) / MIN) : 0, score: int(r.score), deepMin: int(r.deepMin), lightMin: int(r.lightMin),
       remMin: int(r.remMin), snoreMin: int(r.snoreMin), talkCount: int(r.talkCount), coverageMin: int(r.coverageMin), summary: str(r.summary, 2000), audio: audioState(row, upload, endAt, now),
       state, movements: int(r.movements), snoreEvents: int(r.snoreEvents), soundEvents: int(r.soundEvents), alarm, sounds: soundsOf(r.sounds), bedtime: bedtimeOf(r.bedtime),
-      upload, audioExpiresAt: row?.chunks ? row.expiresAt : null });
+      upload, audioExpiresAt: row?.chunks ? row.expiresAt : null, ...(meas ? { measurement: meas } : {}) });
   }
   // Adormirea, trezirile și liniile scorului vin din jurnal (fără contract), pentru ultima noapte.
   const last = nights.reduce((m, n) => (!m || n.startAt > m.startAt ? n : m), null);

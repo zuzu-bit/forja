@@ -46,10 +46,20 @@ const Ratie = {
           macroBar('Proteine', day.protein, targets?.protein, 'p'), macroBar('Carbohidrați', day.carbs, targets?.carbs, 'c'), macroBar('Grăsimi', day.fat, targets?.fat, 'f'),
           left !== null ? h('p', {class: 'ratie-left ' + (left < 0 ? 'over' : ''), text: left >= 0 ? 'Mai ai ' + fmt.int(left) + ' kcal' : 'Peste țintă cu ' + fmt.int(-left) + ' kcal'}) : h('p', {class: 'ratie-left', text: 'Ținta se setează în FORJA.'}))));
     const meals = [...(day.meals || [])].sort((a, b) => (a.at || 0) - (b.at || 0));
+    const photosCount = meals.filter(x => x.photo).length;
+    const avgScore = (() => {
+      const scored = meals.filter(x => num(x.score?.value) !== null);
+      return scored.length ? (scored.reduce((s2, x) => s2 + x.score.value, 0) / scored.length) : null;
+    })();
+    const fuelDays = days.filter(x => (x.meals || []).length > 0).length;
     const list = meals.length ? h('div', {class: 'meal-list'}, meals.map(mealRow))
-      : h('p', {class: 'panel-empty', text: isToday ? 'Nicio masă azi.' : 'Nicio masă în ziua asta.'});
-    fill(Ratie.body, 
+      : h('p', {class: 'panel-empty', text: isToday ? 'Nicio masă azi. Fotografiază farfuria în FORJA pentru analiză AI și +10 XP.' : 'Nicio masă în ziua asta.'});
+    const fuelBanner = h('div', {class: 'card', style: {display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px'}},
+      h('span', {class: 'mono', style: {color: '#F3B952'}, text: 'JURNAL ACTIV · ' + plural(fuelDays, 'ZI CU MESE', 'ZILE CU MESE')}),
+      h('span', {class: 'muted', style: {fontSize: '13px'}, text: [photosCount ? plural(photosCount, 'farfurie fotografiată', 'farfurii fotografiate') : 'Pozele farfuriilor urcă automat cu v4', avgScore !== null ? 'Calitate AI medie: ' + fmt.dec(avgScore, 1) + ' / 10' : null].filter(Boolean).join(' · ')}));
+    fill(Ratie.body,
       h('div', {class: 'ratie-grid'}, heroCard, Ratie.chart(days.filter(d => !Ratie.olderDates.has(d.date)), targets, key)),
+      fuelBanner,
       h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: isToday ? 'Mesele de azi' : 'Mesele zilei'}), monoLabel(plural(meals.length, 'masă', 'mese'))),
       list, Ratie.olderBlock(days, key));
   },
@@ -103,7 +113,7 @@ function mealRow(m) {
     h('div', {class: 'meal-when'}, monoLabel(MEAL_TYPES[m.mealType] || 'MASĂ'), h('span', {class: 'meal-time', text: fmt.time(m.at)})),
     h('div', {class: 'meal-what'}, h('span', {class: 'meal-name', text: m.name || 'Masă'}),
       h('span', {class: 'meal-macros'}, `P ${fmt.int(m.protein)} · C ${fmt.int(m.carbs)} · G ${fmt.int(m.fat)}` + (num(m.grams) ? ` · ${fmt.int(m.grams)} g` : '') + (conf ? ' · ' + conf : ''))),
-    h('div', {class: 'meal-side'}, m.photo ? icon('photo', 16, 'dimmed') : null, h('b', {class: 'meal-kcal', text: fmt.int(m.kcal)}), h('span', {class: 'meal-unit', text: 'kcal'}), rich ? icon('next', 16, 'meal-chev') : null),
+    h('div', {class: 'meal-side'}, m.score?.value ? badge('AI ' + m.score.value + '/10', m.score.value >= 8 ? 'pos' : '') : null, m.photo ? icon('photo', 16, 'dimmed') : null, h('b', {class: 'meal-kcal', text: fmt.int(m.kcal)}), h('span', {class: 'meal-unit', text: 'kcal'}), rich ? icon('next', 16, 'meal-chev') : null),
     m.source ? badge(m.source, String(m.source).toUpperCase().startsWith('EXACT') ? 'pos' : '') : null);
   if (!rich) return h('div', {class: 'meal-wrap'}, row);
   const toggle = () => {

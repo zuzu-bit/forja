@@ -7,6 +7,8 @@ const KEY = 'viu:state';
 const MAX_BYTES = 16 * 1024;
 const HATS = new Set(['helmet', 'scout', 'shades', 'headband', 'crown', 'halo']);
 const AURAS = new Set(['ember', 'emerald', 'night', 'solar']);
+const SLOTS = new Set(['HEAD', 'EYES', 'TORSO', 'BELT', 'FEET', 'BACK', 'CHEST']);
+const GEAR_RE = /^[a-z0-9_]{1,32}$/;
 const ID_RE = /^[a-z0-9_:-]{1,48}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const reply = (data, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
@@ -33,6 +35,25 @@ function clampInt(v, min, max, fallback = 0) {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function sanitizeSoldier(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const equipped = {};
+  if (raw.equipped && typeof raw.equipped === 'object' && !Array.isArray(raw.equipped)) {
+    for (const [slot, id] of Object.entries(raw.equipped)) {
+      if (SLOTS.has(slot) && typeof id === 'string' && GEAR_RE.test(id)) equipped[slot] = id;
+    }
+  }
+  const rankName = typeof raw.rankName === 'string' ? raw.rankName.trim().slice(0, 32) : '';
+  return {
+    earned: clampInt(raw.earned, 0, 2000000, 0),
+    balance: clampInt(raw.balance, 0, 2000000, 0),
+    rankIndex: clampInt(raw.rankIndex, 0, 13, 0),
+    ...(rankName ? { rankName } : {}),
+    streak: clampInt(raw.streak, 0, 10000, 0),
+    equipped,
+  };
 }
 
 export function sanitizeViuState(raw, now = Date.now()) {
@@ -68,6 +89,7 @@ export function sanitizeViuState(raw, now = Date.now()) {
     }
     checkins.sort();
   }
+  const soldier = sanitizeSoldier(raw.soldier);
   return {
     v: 1,
     bonusXp: clampInt(raw.bonusXp, 0, 2000000, 0),
@@ -81,6 +103,7 @@ export function sanitizeViuState(raw, now = Date.now()) {
     scores,
     daily,
     checkins: checkins.slice(-120),
+    ...(soldier ? { soldier } : {}),
     updatedAt: Math.max(0, Math.round(now)),
   };
 }
@@ -95,6 +118,14 @@ export async function handleViuStore(request, storage, readJSON, now = Date.now(
   if (request.method === 'PUT') {
     const { value } = await readJSON(request, MAX_BYTES);
     const prev = (await storage.get(KEY)) || defaultViuState();
+    if (value && typeof value === 'object' && value.soldierOnly === true) {
+      const s = sanitizeSoldier(value.soldier);
+      if (!s) bad('Date invalide.');
+      if (prev.soldier) s.earned = Math.max(prev.soldier.earned || 0, s.earned);
+      const merged = { ...prev, soldier: s, updatedAt: Math.max(0, Math.round(now)) };
+      await storage.put(KEY, merged);
+      return reply(merged);
+    }
     const next = sanitizeViuState(value, now);
     // Păstrăm cel mai mare record și cel mai mare XP cumulat dacă două ferestre scriu aproape simultan.
     next.bonusXp = Math.max(prev.bonusXp || 0, next.bonusXp);
@@ -103,6 +134,10 @@ export async function handleViuStore(request, storage, readJSON, now = Date.now(
     next.unlocked = [...mergedUnlocked].slice(0, 48);
     const mergedDays = new Set([...(prev.checkins || []), ...next.checkins]);
     next.checkins = [...mergedDays].sort().slice(-120);
+    if (prev.soldier || next.soldier) {
+      const ps = prev.soldier, ns = next.soldier;
+      next.soldier = ns ? { ...ns, earned: Math.max(ps?.earned || 0, ns.earned || 0), equipped: Object.keys(ns.equipped || {}).length ? ns.equipped : (ps?.equipped || {}) } : ps;
+    }
     await storage.put(KEY, next);
     return reply(next);
   }

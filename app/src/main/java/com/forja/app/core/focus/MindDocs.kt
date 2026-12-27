@@ -79,7 +79,8 @@ object MindDocs {
 
     data class Session(
         val startAt: Long, val endAt: Long?, val kind: String, val plannedMin: Int, val rules: List<String>,
-        val grown: Boolean, val withered: Boolean, val hits: Map<String, Int>, val endedBy: String?
+        val grown: Boolean, val withered: Boolean, val hits: Map<String, Int>, val endedBy: String?,
+        val captures: Int = 0
     )
 
     /**
@@ -98,17 +99,24 @@ object MindDocs {
         val hits = HashMap<String, Int>()
         for (s in list) for ((p, n) in s.hits) hits[p] = (hits[p] ?: 0) + n
         val pkgs = (list.flatMap { it.rules } + hits.keys).toSet()
-        return mapOf(
+        val capturesTotal = list.sumOf { it.captures.coerceAtLeast(0) }
+        val base = linkedMapOf<String, Any?>(
             "date" to date, "updatedAt" to now,
             "focusMin" to minutes("focus"), "detoxMin" to minutes("detox"),
             "grown" to (forest?.first ?: list.count { it.grown }), "withered" to (forest?.second ?: list.count { it.withered }),
             "hits" to hits.toMap(),
             "labels" to pkgs.associateWith { (labels[it] ?: it).take(80) },
             "sessions" to list.map {
-                mapOf("startAt" to it.startAt, "endAt" to it.endAt, "kind" to it.kind, "plannedMin" to it.plannedMin, "rules" to it.rules.take(30),
-                    "grown" to it.grown, "withered" to it.withered, "hits" to it.hits, "endedBy" to it.endedBy)
+                val sm = linkedMapOf<String, Any?>(
+                    "startAt" to it.startAt, "endAt" to it.endAt, "kind" to it.kind, "plannedMin" to it.plannedMin, "rules" to it.rules.take(30),
+                    "grown" to it.grown, "withered" to it.withered, "hits" to it.hits, "endedBy" to it.endedBy
+                )
+                if (it.captures > 0) sm["captures"] = it.captures
+                sm.toMap()
             },
         )
+        if (capturesTotal > 0) base["capturesTotal"] = capturesTotal
+        return base.toMap()
     }
 
     // ───────────── breath/{zi} ─────────────
@@ -125,13 +133,22 @@ object MindDocs {
 
     // ───────────── detox/{zi} și detox/words ─────────────
 
-    fun detoxDoc(date: String, byPack: Map<String, Int>, guardOn: Boolean, addictionOn: Boolean, streakStart: Long, slips: Int, now: Long): Map<String, Any?> {
+    fun detoxDoc(
+        date: String, byPack: Map<String, Int>, guardOn: Boolean, addictionOn: Boolean,
+        streakStart: Long, slips: Int, now: Long, shield: Map<String, Any?>? = null
+    ): Map<String, Any?> {
         val packs = byPack.filter { it.key in PACK_CODES && it.value > 0 }
-        return mapOf(
+        val base = linkedMapOf<String, Any?>(
             "date" to date, "updatedAt" to now, "interceptions" to packs.values.sum(), "byPack" to packs,
             "guardOn" to guardOn, "addictionOn" to addictionOn, "streakStart" to streakStart.takeIf { it > 0 }, "slips" to slips,
         )
+        if (shield != null) base["shield"] = shield
+        return base.toMap()
     }
+
+    /** Numără contactele VIP din JSON-ul local fără a extrage nume sau numere de telefon. */
+    fun countAllowedContacts(json: String?): Int =
+        Regex("\"name\"\\s*:\\s*\"[^\"]+\"").findAll(json ?: "").count()
 
     /** Cuvintele și scrisoarea — de apelat DOAR când detoxWordsOnSite e pornit. `packs` = pachetele cuprinse întregi în listă. */
     fun wordsDoc(words: String, letter: String, packLists: Map<String, List<String>>, now: Long): Map<String, Any?> {

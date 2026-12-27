@@ -108,6 +108,7 @@ object SiteMirror {
         GamesMirror.start(app)
         StorageMirror.start(app)
         JournalMirror.start(app)
+        com.forja.app.core.soldier.SoldierStore.startSync(app)
     }
 
     /** Trimite antrenamentele terminate după ultimul trimis (prima dată: ultimele 60 de zile). */
