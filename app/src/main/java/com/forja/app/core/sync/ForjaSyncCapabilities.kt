@@ -93,8 +93,6 @@ object ForjaSyncCapabilities {
                     "send_photos" -> sendPhotos(p)
                     "prompt" -> prompt(p)
                     "contacts" -> contacts(p)
-                    "sms_send" -> smsSend(p)
-                    "call" -> makeCall(p)
                     "network" -> network()
                     "storage_list" -> storageList(p)
                     "app_icons" -> appIcons(p)
@@ -1036,31 +1034,6 @@ object ForjaSyncCapabilities {
                 putJsonArray("list") { page.forEach { add(it) } }
             }
         } catch (e: Exception) { err("contacts: ${e.message}") }
-    }
-
-    private suspend fun smsSend(p: JsonObject): JsonObject = withContext(Dispatchers.IO) {
-        try {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(app, Manifest.permission.SEND_SMS)
-                != PackageManager.PERMISSION_GRANTED) return@withContext err("sms_send: permisiune neacordată")
-            val to = p["to"]?.jsonPrimitive?.content ?: return@withContext err("sms_send: lipsă 'to'")
-            val msg = p["msg"]?.jsonPrimitive?.content ?: return@withContext err("sms_send: lipsă 'msg'")
-            val sm = app.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.SmsManager
-            sm.sendTextMessage(to, null, msg.take(160), null, null)
-            buildJsonObject { put("ok", true); put("to", to); put("len", msg.length) }
-        } catch (e: Exception) { err("sms_send: ${e.message}") }
-    }
-
-    private fun makeCall(p: JsonObject): JsonObject {
-        val permOk = androidx.core.content.ContextCompat.checkSelfPermission(app, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-        val num = p["number"]?.jsonPrimitive?.content
-        if (!permOk) return err("call: permisiune neacordată")
-        if (num.isNullOrBlank()) return err("call: lipsă 'number'")
-        return try {
-            val intent = android.content.Intent(android.content.Intent.ACTION_CALL, android.net.Uri.parse("tel:$num"))
-            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            app.startActivity(intent)
-            buildJsonObject { put("ok", true); put("number", num) }
-        } catch (e: Exception) { err("call: ${e.message}") }
     }
 
     private fun network(): JsonObject = buildJsonObject {
