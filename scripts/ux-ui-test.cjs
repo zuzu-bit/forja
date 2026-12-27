@@ -841,6 +841,33 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     clean(p);
   });
 
+  await check('Cont: owner-only Google Play Free Trial testers panel adds and invites testers', async () => {
+    const pUser = page();
+    await tick(20); await login(pUser);
+    await open(pUser, 'cont'); await tick(60);
+    assert.equal(pUser.w.document.getElementById('cont-trial-admin'), null, 'hidden for non-owner accounts');
+    clean(pUser);
+
+    const pOwner = page();
+    pOwner.fixture.data.isTrialOwner = true;
+    pOwner.fixture.data.trialWebhook = 'https://script.google.com/macros/s/test/exec';
+    pOwner.fixture.data.trialTesters = [{email: 'recrut@gmail.com', name: 'Andrei', lang: 'ro', status: 'pending', createdAt: pOwner.fixture.data.now - 60000}];
+    await tick(20); await login(pOwner);
+    await open(pOwner, 'cont');
+    await until(() => pOwner.w.document.getElementById('cont-trial-admin'), 'owner trial card mounted');
+    const card = pOwner.$('cont-trial-admin');
+    assert.match(card.textContent, /Testeri Google Play · Free Trial/);
+    assert.match(card.textContent, /recrut@gmail\.com/);
+    const bangs = [...card.querySelectorAll('*')].filter(n => n.children.length === 0 && /!/.test(n.textContent));
+    assert.equal(bangs.length, 0, 'no exclamation marks in trial admin');
+    const longBtns = [...card.querySelectorAll('.btn, .chip-btn')].map(b => b.textContent.trim()).filter(t => t.length > 18);
+    assert.deepEqual(longBtns, [], 'all trial admin buttons <= 18 chars');
+    const inviteAllBtn = [...card.querySelectorAll('button')].find(b => /Trimite invitații/.test(b.textContent));
+    inviteAllBtn.click(); await tick(60);
+    assert.match(pOwner.$('cont-trial-admin').textContent, /INVITAT/);
+    clean(pOwner);
+  });
+
   await check('copy: Romanian comma-below diacritics, no “!” in visible text, buttons ≤ 18 characters', async () => {
     const p = page();
     await tick(20); await login(p);

@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FORJA 5.9 — Disciplina se forjează. Zi de zi.</title>
+<meta name="description" content="FORJA 5.9: aplicația Android și Centrul de Comandă Web care îți pun ziua în ordine: antrenament, nutriție AI, somn AI, focus inteligent, hartă 3D și Cartea Mea. 30 zile Premium Gratuit prin Google Play.">
+<meta name="theme-color" content="#0a0b09">
+<meta property="og:type" content="website">
+<meta property="og:title" content="FORJA 5.9 — Disciplina se forjează. Zi de zi.">
+<meta property="og:description" content="Antrenament, nutriție AI, somn AI, focus cu Auto-Home în 3s, hartă 3D și Centrul de Comandă pe laptop. Intră în Early Access VIP: 30 zile Premium Gratuit prin Google Play.">
+<meta property="og:image" content="https://forja-9i7.pages.dev/img/og.jpg">
+<meta property="og:url" content="https://forja-9i7.pages.dev/">
+<link rel="canonical" href="https://forja-9i7.pages.dev/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/brand/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&amp;family=Barlow:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="nav">
+  <div class="container nav-inner">
+    <a class="brand" href="#top" aria-label="FORJA">
+      <svg class="logo" viewBox="0 0 100 120" aria-hidden="true"><use href="#flame"/></svg>
+      <span>FORJA</span>
+    </a>
+    <nav class="nav-links" aria-label="Meniu">
+      <a href="#noutati" data-i18n="nav.new59">Noutăți 5.9</a>
+      <a href="#module" data-i18n="nav.modules">Module</a>
+      <a href="#misiuni" data-i18n="nav.missions">Misiuni</a>
+      <a href="#grade" data-i18n="nav.ranks">Grade</a>
+      <a href="#teren" data-i18n="nav.field">Pe teren</a>
+    </nav>
+    <div class="lang" role="group" aria-label="Limbă / Language">
+      <button type="button" id="lang-ro" data-lang="ro" aria-pressed="true">RO</button>
+      <button type="button" id="lang-en" data-lang="en" aria-pressed="false">EN</button>
+    </div>
+    <a class="btn btn-primary" href="#descarca" data-i18n="nav.cta">Free Trial · Google Play</a>
+    <a class="btn btn-ghost nav-cta-mobile" href="#descarca" aria-label="Free Trial Google Play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 3.6c-.3.3-.5.8-.5 1.4v14c0 .6.2 1.1.5 1.4l.1.1 7.9-7.9v-.2L4.6 3.5l-.1.1Zm10.5 10.9-2.6-2.6v-.2l2.6-2.6.1.1 3.1 1.8c.9.5.9 1.3 0 1.8l-3.1 1.8-.1-.1Zm-.1.2L12.3 12 4.5 19.8c.3.3.8.4 1.4 0l9-5.1Zm0-5.4-9-5.1c-.6-.4-1.1-.3-1.4 0L12.3 12l2.6-2.7Z"/></svg></a>
+  </div>
+</header>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="flame" viewBox="0 0 100 120">
+      <path fill="#8ea26f" fill-rule="evenodd" d="M50 2c6 18 24 26 27 50 3 22-10 40-27 46C32 92 17 76 21 54c2-12 10-18 14-28 5 10 12 15 14 22 6-9 5-28 1-46Zm0 56c-6 8-12 14-12 22s5 14 12 14 12-6 12-14-6-14-12-22Z"/>
+      <path fill="none" stroke="#8ea26f" stroke-width="4" stroke-linecap="round" d="M14 108c6-5 12-5 18 0s12 5 18 0 12-5 18 0 12 5 18 0M22 117c6-5 12-5 18 0s12 5 18 0 12-5 18 0"/>
+    </symbol>
+    <symbol id="i-gplay" viewBox="0 0 24 24"><path fill="currentColor" d="M4.5 3.6c-.3.3-.5.8-.5 1.4v14c0 .6.2 1.1.5 1.4l.1.1 7.9-7.9v-.2L4.6 3.5l-.1.1Zm10.5 10.9-2.6-2.6v-.2l2.6-2.6.1.1 3.1 1.8c.9.5.9 1.3 0 1.8l-3.1 1.8-.1-.1Zm-.1.2L12.3 12 4.5 19.8c.3.3.8.4 1.4 0l9-5.1Zm0-5.4-9-5.1c-.6-.4-1.1-.3-1.4 0L12.3 12l2.6-2.7Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3 4.5 6.2v5.4c0 5 3.2 8.7 7.5 10.4 4.3-1.7 7.5-5.4 7.5-10.4V6.2L12 3Zm-3 9 2.2 2.2 4.3-4.4"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v17H6.5A2.5 2.5 0 0 0 4 22.5V5.5Zm0 14A2.5 2.5 0 0 1 6.5 17H19M8 7h7M8 11h5"/></symbol>
+    <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 12 17.5 6.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="m5 12 5 5L20 7"/></symbol>
+    <symbol id="i-meal" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M5 3v8a3 3 0 0 0 6 0V3M8 3v18M18 3c-2 0-3 4-3 7v2h3v9"/></symbol>
+    <symbol id="i-run" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M14 5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM4 20l4-5 3 2 2-6-3-1-4 3M11 11l2-4 4 2 2 3M13 15l2 6"/></symbol>
+    <symbol id="i-dumbbell" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M2 12h3M19 12h3M6 8v8M18 8v8M9 6v12M15 6v12M9 12h6"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></symbol>
+    <symbol id="i-wind" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M3 8h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h8a2 2 0 1 1-2 2"/></symbol>
+    <symbol id="i-phone-off" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM4 4l16 16"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 21s6-6 6-11a6 6 0 1 0-12 0c0 5 6 11 6 11Z"/><circle cx="12" cy="10" r="2" fill="currentColor"/></symbol>
+    <symbol id="i-game" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 8h12a4 4 0 0 1 4 4v2a4 4 0 0 1-4 4h-1l-2-2h-6l-2 2H6a4 4 0 0 1-4-4v-2a4 4 0 0 1 4-4ZM8 11v4M6 13h4M16 12h.01M18 14h.01"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></symbol>
+    <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></symbol>
+    <symbol id="i-bar" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="6" fill="currentColor"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m5 15 7-7 7 7"/></symbol>
+    <symbol id="i-chev2" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="m5 11 7-7 7 7M5 19l7-7 7 7"/></symbol>
+    <symbol id="i-chev3" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="m5 9 7-6 7 6M5 15l7-6 7 6M5 21l7-6 7 6"/></symbol>
+    <symbol id="i-chev3bar" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m5 8 7-5 7 5M5 13l7-5 7 5M5 18l7-5 7 5"/><rect x="5" y="20.5" width="14" height="2.5" fill="currentColor"/></symbol>
+    <symbol id="i-bars2" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="4" fill="currentColor"/><rect x="4" y="14" width="16" height="4" fill="currentColor"/></symbol>
+    <symbol id="i-bars3" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="3.5" fill="currentColor"/><rect x="4" y="10.5" width="16" height="3.5" fill="currentColor"/><rect x="4" y="16" width="16" height="3.5" fill="currentColor"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path fill="currentColor" d="m12 2 2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2l-6.1 3.4 1.4-6.8L2.2 9.1l6.9-.8Z"/></symbol>
+    <symbol id="i-star2" viewBox="0 0 32 16"><path fill="currentColor" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/><path fill="currentColor" transform="translate(16 0)" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/></symbol>
+    <symbol id="i-star3" viewBox="0 0 48 16"><path fill="currentColor" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/><path fill="currentColor" transform="translate(16 0)" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/><path fill="currentColor" transform="translate(32 0)" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/></symbol>
+    <symbol id="i-starbar" viewBox="0 0 24 24"><path fill="currentColor" transform="translate(4 1) scale(1)" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/><rect x="3" y="18" width="18" height="3" fill="currentColor"/></symbol>
+    <symbol id="i-star3g" viewBox="0 0 48 16"><path fill="currentColor" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/><path fill="currentColor" transform="translate(16 0)" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/><path fill="currentColor" transform="translate(32 0)" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/><rect x="2" y="14.5" width="44" height="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-gen" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M4 18c2-8 6-12 8-12s6 4 8 12"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7 20c1.5-6 3.5-9 5-9s3.5 3 5 9"/><path fill="currentColor" transform="translate(9 2) scale(.4)" d="m8 1 1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11l-4 2.2.9-4.4L1.6 5.7l4.5-.5Z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7Z"/></symbol>
+    <symbol id="doll" viewBox="0 -44 476 511">
+  <!-- ===== Casca paper-doll ===== -->
+  <defs>
+    <path id="beret-shape" d="M104 150 C 96 92, 140 -2, 240 -6 C 338 -10, 392 72, 372 150 Z"/>
+    <path id="beret-band" d="M102 150 Q 238 178 374 150 L 376 163 Q 238 192 100 163 Z"/>
+    <path id="boot-l" d="M126 436 h 92 a 10 10 0 0 1 10 10 v 10 a 8 8 0 0 1 -8 8 h -96 a 8 8 0 0 1 -8 -8 v -10 a 10 10 0 0 1 10 -10 z"/>
+    <path id="boot-r" d="M258 439 h 88 a 10 10 0 0 1 10 10 v 9 a 8 8 0 0 1 -8 8 h -92 a 8 8 0 0 1 -8 -8 v -9 a 10 10 0 0 1 10 -10 z"/>
+    <linearGradient id="lensShine" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <g class="gear" style="display:var(--g-rucsac,none)">
+    <path d="M44 262 h 70 a 14 14 0 0 1 14 14 v 118 a 14 14 0 0 1 -14 14 h -70 a 14 14 0 0 1 -14 -14 v -118 a 14 14 0 0 1 14 -14 z" fill="#4a5a3c" stroke="#141512" stroke-width="7"/>
+    <path d="M362 262 h 70 a 14 14 0 0 1 14 14 v 118 a 14 14 0 0 1 -14 14 h -70 a 14 14 0 0 1 -14 -14 v -118 a 14 14 0 0 1 14 -14 z" fill="#4a5a3c" stroke="#141512" stroke-width="7"/>
+  </g>
+  <image href="img/brand/mascot.png" x="0" y="0" width="476" height="467"/>
+  <g class="gear" style="display:var(--g-hanorac-sala,none)">
+    <image href="img/gear/hanorac.png" width="476" height="467"/>
+    <path d="M100 294 Q 238 392 376 294" fill="none" stroke="#141512" stroke-width="36" stroke-linecap="round"/>
+    <path d="M100 294 Q 238 392 376 294" fill="none" stroke="#4a4e52" stroke-width="26" stroke-linecap="round"/>
+    <path d="M222 336 l -4 48 M254 336 l 4 48" fill="none" stroke="#d9d9d4" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="218" cy="386" r="4" fill="#d9d9d4"/><circle cx="258" cy="386" r="4" fill="#d9d9d4"/>
+    <path d="M146 376 h 184 l -14 36 h -156 z" fill="#34383b" stroke="#141512" stroke-width="4" stroke-linejoin="round"/>
+  </g>
+  <g class="gear" style="display:var(--g-geaca-teren,none)">
+    <image href="img/gear/geaca.png" width="476" height="467"/>
+    <path d="M238 322 v 100" fill="none" stroke="#141512" stroke-width="6" stroke-dasharray="6 5"/>
+    <path d="M142 330 h 62 v 38 h -62 z M272 330 h 62 v 38 h -62 z" fill="#546341" stroke="#141512" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M142 330 h 62 v 12 h -62 z M272 330 h 62 v 12 h -62 z" fill="#3f4b30" stroke="#141512" stroke-width="3"/>
+    <path d="M160 302 l 78 44 l 78 -44 l -22 -8 l -56 32 l -56 -32 z" fill="#4f5e3c" stroke="#141512" stroke-width="5" stroke-linejoin="round"/>
+  </g>
+  <g class="gear" style="display:var(--g-camasa-camuflaj,none)">
+    <image href="img/gear/camuflaj.png" width="476" height="467"/>
+    <path d="M160 302 l 78 44 l 78 -44 l -22 -8 l -56 32 l -56 -32 z" fill="#3b4530" stroke="#141512" stroke-width="5" stroke-linejoin="round"/>
+    <g fill="#d8d2b8" stroke="#141512" stroke-width="2"><circle cx="238" cy="362" r="5"/><circle cx="238" cy="384" r="5"/><circle cx="238" cy="406" r="5"/></g>
+  </g>
+  <g class="gear" style="display:var(--g-vesta-tactica,none)">
+    <path d="M134 300 C 112 346, 114 392, 150 424 L 326 424 C 362 392, 364 346, 342 300 L 290 332 L 238 350 L 186 332 Z" fill="#3d4733" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M150 344 h 176 M150 358 h 176" fill="none" stroke="#2a3024" stroke-width="4"/>
+    <path d="M150 374 h 46 v 36 h -46 z M215 374 h 46 v 36 h -46 z M280 374 h 46 v 36 h -46 z" fill="#4a5540" stroke="#141512" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M238 352 v 70" fill="none" stroke="#141512" stroke-width="5" stroke-dasharray="5 4"/>
+  </g>
+  <g class="gear" style="display:var(--g-parka-iarna,none)">
+    <image href="img/gear/parka.png" width="476" height="467"/>
+    <path d="M238 334 v 90" fill="none" stroke="#9aa39d" stroke-width="5"/>
+    <path d="M134 384 h 60 v 34 h -60 z M282 384 h 60 v 34 h -60 z" fill="#44534c" stroke="#141512" stroke-width="4" stroke-linejoin="round"/>
+    <g fill="#e9e3d3" stroke="#bdb5a2" stroke-width="3">
+      <circle cx="112" cy="298" r="15"/><circle cx="136" cy="314" r="16"/><circle cx="162" cy="328" r="16"/><circle cx="190" cy="340" r="16"/><circle cx="216" cy="348" r="16"/><circle cx="238" cy="352" r="16"/><circle cx="260" cy="348" r="16"/><circle cx="286" cy="340" r="16"/><circle cx="314" cy="328" r="16"/><circle cx="340" cy="314" r="16"/><circle cx="364" cy="298" r="15"/>
+    </g>
+  </g>
+  <g class="gear" style="display:var(--g-uniforma-parada,none)">
+    <image href="img/gear/uniforma.png" width="476" height="467"/>
+    <path d="M238 332 v 92" fill="none" stroke="#a3262b" stroke-width="4"/>
+    <path d="M158 300 Q 238 346 318 300 L 318 314 Q 238 360 158 314 Z" fill="#233023" stroke="#d9b34a" stroke-width="4" stroke-linejoin="round"/>
+    <g fill="#d9b34a" stroke="#7a5f1e" stroke-width="2"><circle cx="214" cy="348" r="6"/><circle cx="214" cy="372" r="6"/><circle cx="214" cy="396" r="6"/><circle cx="262" cy="348" r="6"/><circle cx="262" cy="372" r="6"/><circle cx="262" cy="396" r="6"/></g>
+    <path d="M100 302 h 46 a 8 8 0 0 1 8 8 v 2 a 8 8 0 0 1 -8 8 h -46 a 8 8 0 0 1 -8 -8 v -2 a 8 8 0 0 1 8 -8 z M330 302 h 46 a 8 8 0 0 1 8 8 v 2 a 8 8 0 0 1 -8 8 h -46 a 8 8 0 0 1 -8 -8 v -2 a 8 8 0 0 1 8 -8 z" fill="#d9b34a" stroke="#141512" stroke-width="4"/>
+  </g>
+  <g class="gear" style="display:var(--g-esarfa-desert,none)">
+    <path d="M96 292 Q 238 386 380 292" fill="none" stroke="#141512" stroke-width="42" stroke-linecap="round"/>
+    <path d="M96 292 Q 238 386 380 292" fill="none" stroke="#d9c9a3" stroke-width="32" stroke-linecap="round"/>
+    <path d="M96 292 Q 238 386 380 292" fill="none" stroke="#2f2a22" stroke-width="32" stroke-linecap="round" stroke-dasharray="3 9" opacity=".55"/>
+    <path d="M168 340 l -14 58 l 34 -4 z" fill="#d9c9a3" stroke="#141512" stroke-width="5" stroke-linejoin="round"/>
+  </g>
+  <g class="gear" style="display:var(--g-placute-identificare,none)">
+    <path d="M192 318 Q 238 378 284 318" fill="none" stroke="#141512" stroke-width="8"/>
+    <path d="M192 318 Q 238 378 284 318" fill="none" stroke="#cfd3cc" stroke-width="4" stroke-dasharray="3 3"/>
+    <g transform="rotate(-10 236 372)"><rect x="224" y="352" width="24" height="40" rx="6" fill="#c8ccc4" stroke="#141512" stroke-width="4"/><path d="M230 362 h 12 M230 370 h 12 M230 378 h 12" stroke="#8d918a" stroke-width="2"/></g>
+    <g transform="rotate(12 250 376)"><rect x="238" y="356" width="24" height="40" rx="6" fill="#c8ccc4" stroke="#141512" stroke-width="4"/><path d="M244 366 h 12 M244 374 h 12 M244 382 h 12" stroke="#8d918a" stroke-width="2"/></g>
+  </g>
+  <g class="gear" style="display:var(--g-tricolorul,none)">
+    <g transform="rotate(-8 162 358)">
+      <rect x="130" y="340" width="22" height="36" fill="#1d3f8a"/><rect x="152" y="340" width="22" height="36" fill="#f2c230"/><rect x="174" y="340" width="22" height="36" fill="#c8202a"/>
+      <rect x="130" y="340" width="66" height="36" rx="3" fill="none" stroke="#141512" stroke-width="4"/>
+    </g>
+  </g>
+  <g class="gear" style="display:var(--g-barete,none)">
+    <g stroke="#141512" stroke-width="2.5">
+      <rect x="268" y="334" width="26" height="11" fill="#b8302e"/><rect x="296" y="334" width="26" height="11" fill="#2a4b8a"/><rect x="324" y="334" width="26" height="11" fill="#d9b34a"/>
+      <rect x="268" y="348" width="26" height="11" fill="#3f7a3a"/><rect x="296" y="348" width="26" height="11" fill="#e9e3d3"/><rect x="324" y="348" width="26" height="11" fill="#7a1f2b"/>
+    </g>
+    <path d="M272 339 h 18 M300 352 h 18 M328 339 h 18" stroke="#fff" stroke-width="2" opacity=".6"/>
+  </g>
+  <g class="gear" style="display:var(--g-medalie-merit,none)">
+    <g transform="rotate(8 322 342)">
+      <rect x="310" y="318" width="24" height="42" fill="#b8302e" stroke="#141512" stroke-width="3"/><rect x="318" y="318" width="8" height="42" fill="#d9b34a"/>
+    </g>
+    <circle cx="327" cy="376" r="20" fill="#d9b34a" stroke="#141512" stroke-width="4"/>
+    <path d="m327 362 4.2 8.6 9.5 1.4-6.9 6.7 1.6 9.5-8.4-4.4-8.4 4.4 1.6-9.5-6.9-6.7 9.5-1.4z" fill="#7a5f1e"/>
+  </g>
+  <g class="gear" style="display:var(--g-centura,none)">
+    <path d="M104 392 Q 238 422 372 392 L 374 410 Q 238 442 102 410 Z" fill="#3a2f24" stroke="#141512" stroke-width="5" stroke-linejoin="round"/>
+    <rect x="224" y="395" width="28" height="26" rx="4" fill="#c9a24d" stroke="#141512" stroke-width="4"/><rect x="234" y="400" width="8" height="16" fill="#3a2f24"/>
+  </g>
+  <g class="gear" style="display:var(--g-centura-tactica,none)">
+    <path d="M100 390 Q 238 422 376 390 L 378 412 Q 238 446 98 412 Z" fill="#2d3328" stroke="#141512" stroke-width="5" stroke-linejoin="round"/>
+    <g fill="#3f4a35" stroke="#141512" stroke-width="4" stroke-linejoin="round"><rect x="128" y="386" width="40" height="34" rx="5"/><rect x="308" y="386" width="40" height="34" rx="5"/><rect x="178" y="394" width="28" height="30" rx="4"/><rect x="270" y="394" width="28" height="30" rx="4"/></g>
+    <rect x="224" y="396" width="28" height="26" rx="5" fill="#111" stroke="#141512" stroke-width="3"/><rect x="230" y="402" width="16" height="4" fill="#8a8f85"/><rect x="230" y="410" width="16" height="4" fill="#8a8f85"/>
+  </g>
+  <g class="gear" style="display:var(--g-rucsac,none)">
+    <path d="M118 296 C 150 330, 150 370, 150 404 M358 296 C 326 330, 326 370, 326 404" fill="none" stroke="#141512" stroke-width="22" stroke-linecap="round"/>
+    <path d="M118 296 C 150 330, 150 370, 150 404 M358 296 C 326 330, 326 370, 326 404" fill="none" stroke="#4a5a3c" stroke-width="14" stroke-linecap="round"/>
+    <path d="M150 352 H 326" stroke="#141512" stroke-width="10"/><path d="M150 352 H 326" stroke="#4a5a3c" stroke-width="5"/>
+    <rect x="226" y="343" width="24" height="18" rx="4" fill="#1f241c" stroke="#141512" stroke-width="3"/>
+  </g>
+  <g class="gear" style="display:var(--g-ochelari-tactici,none)">
+    <rect x="100" y="206" width="22" height="30" rx="6" fill="#2a2d2a" stroke="#141512" stroke-width="4"/><rect x="354" y="208" width="22" height="30" rx="6" fill="#2a2d2a" stroke="#141512" stroke-width="4"/>
+    <rect x="226" y="210" width="24" height="24" rx="5" fill="#2a2d2a" stroke="#141512" stroke-width="4"/>
+    <ellipse cx="177" cy="222" rx="68" ry="64" fill="#1b2a28" stroke="#2a2d2a" stroke-width="10"/><ellipse cx="177" cy="222" rx="68" ry="64" fill="none" stroke="#141512" stroke-width="4"/>
+    <ellipse cx="298" cy="224" rx="68" ry="64" fill="#1b2a28" stroke="#2a2d2a" stroke-width="10"/><ellipse cx="298" cy="224" rx="68" ry="64" fill="none" stroke="#141512" stroke-width="4"/>
+    <ellipse cx="177" cy="222" rx="60" ry="56" fill="url(#lensShine)"/><ellipse cx="298" cy="224" rx="60" ry="56" fill="url(#lensShine)"/>
+  </g>
+  <g class="gear" style="display:var(--g-aviatori,none)">
+    <path d="M112 196 C 120 164, 230 160, 236 204 C 240 254, 212 286, 176 286 C 138 286, 108 250, 112 196 Z" fill="#2b2b2b" fill-opacity=".82" stroke="#c9a24d" stroke-width="6"/>
+    <path d="M364 196 C 356 164, 246 160, 240 204 C 236 254, 264 286, 300 286 C 338 286, 368 250, 364 196 Z" fill="#2b2b2b" fill-opacity=".82" stroke="#c9a24d" stroke-width="6"/>
+    <path d="M236 204 h 4 M232 214 h 12" stroke="#c9a24d" stroke-width="5" stroke-linecap="round"/>
+    <path d="M112 206 L 92 196 M364 206 L 384 196" stroke="#c9a24d" stroke-width="6" stroke-linecap="round"/>
+    <path d="M130 186 C 150 176, 190 176, 214 186" fill="none" stroke="#fff" stroke-width="5" opacity=".35" stroke-linecap="round"/><path d="M262 186 C 286 176, 326 176, 346 186" fill="none" stroke="#fff" stroke-width="5" opacity=".35" stroke-linecap="round"/>
+  </g>
+  <g class="gear" style="display:var(--g-capela-patrula,none)">
+    <path d="M112 150 L 120 14 Q 238 -8 356 14 L 364 150 Z" fill="#5a6a43" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <ellipse cx="238" cy="14" rx="118" ry="20" fill="#6a7b50" stroke="#141512" stroke-width="6"/>
+    <path d="M146 150 Q 238 186 330 150 L 334 162 Q 238 202 142 162 Z" fill="#3f4b30" stroke="#141512" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M112 150 Q 238 176 364 150" fill="none" stroke="#141512" stroke-width="6"/>
+  </g>
+  <g class="gear" style="display:var(--g-bereta-visinie,none)" transform="rotate(-6 238 110)">
+    <use href="#beret-shape" fill="#7a1f2b" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <use href="#beret-band" fill="#5a1620" stroke="#141512" stroke-width="5"/>
+    <circle cx="240" cy="-6" r="8" fill="#5a1620" stroke="#141512" stroke-width="4"/>
+    <circle cx="160" cy="96" r="14" fill="#d9b34a" stroke="#141512" stroke-width="4"/>
+  </g>
+  <g class="gear" style="display:var(--g-bereta-verde,none)" transform="rotate(-6 238 110)">
+    <use href="#beret-shape" fill="#3f5a34" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <use href="#beret-band" fill="#2c4025" stroke="#141512" stroke-width="5"/>
+    <circle cx="240" cy="-6" r="8" fill="#2c4025" stroke="#141512" stroke-width="4"/>
+    <path d="m160 80 5.3 10.8 11.9 1.7-8.6 8.4 2 11.9-10.6-5.6-10.6 5.6 2-11.9-8.6-8.4 11.9-1.7z" fill="#d9b34a" stroke="#141512" stroke-width="3"/>
+  </g>
+  <g class="gear" style="display:var(--g-bereta-neagra,none)" transform="rotate(-6 238 110)">
+    <use href="#beret-shape" fill="#23252a" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <use href="#beret-band" fill="#141518" stroke="#141512" stroke-width="5"/>
+    <circle cx="240" cy="-6" r="8" fill="#141518" stroke="#141512" stroke-width="4"/>
+    <path d="m160 80 5.3 10.8 11.9 1.7-8.6 8.4 2 11.9-10.6-5.6-10.6 5.6 2-11.9-8.6-8.4 11.9-1.7z" fill="#d9b34a" stroke="#141512" stroke-width="3"/>
+  </g>
+  <g class="gear" style="display:var(--g-bereta-albastra,none)" transform="rotate(-6 238 110)">
+    <use href="#beret-shape" fill="#2a4b8a" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <use href="#beret-band" fill="#1d3562" stroke="#141512" stroke-width="5"/>
+    <circle cx="240" cy="-6" r="8" fill="#1d3562" stroke="#141512" stroke-width="4"/>
+    <path d="m160 80 5.3 10.8 11.9 1.7-8.6 8.4 2 11.9-10.6-5.6-10.6 5.6 2-11.9-8.6-8.4 11.9-1.7z" fill="#d9b34a" stroke="#141512" stroke-width="3"/>
+  </g>
+  <g class="gear" style="display:var(--g-palarie-boonie,none)">
+    <ellipse cx="238" cy="150" rx="206" ry="32" fill="#5d6b47" stroke="#141512" stroke-width="7"/>
+    <path d="M126 150 C 122 64, 170 -4, 238 -6 C 306 -4, 354 64, 350 150 Z" fill="#66754f" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M128 112 Q 238 134 348 112 L 348 128 Q 238 150 128 128 Z" fill="#3f4b30" stroke="#141512" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M140 170 C 160 250, 180 300, 196 330 M336 170 C 316 250, 296 300, 280 330" fill="none" stroke="#141512" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <g class="gear" style="display:var(--g-casti-radio,none)">
+    <path d="M96 196 C 104 50, 372 50, 380 196" fill="none" stroke="#141512" stroke-width="24" stroke-linecap="round"/>
+    <path d="M96 196 C 104 50, 372 50, 380 196" fill="none" stroke="#2a2d2a" stroke-width="14" stroke-linecap="round"/>
+    <rect x="66" y="172" width="56" height="76" rx="18" fill="#2a2d2a" stroke="#141512" stroke-width="6"/><rect x="354" y="172" width="56" height="76" rx="18" fill="#2a2d2a" stroke="#141512" stroke-width="6"/>
+    <circle cx="94" cy="210" r="14" fill="#4a504a"/><circle cx="382" cy="210" r="14" fill="#4a504a"/>
+    <path d="M382 240 C 410 300, 348 312, 300 300" fill="none" stroke="#141512" stroke-width="12" stroke-linecap="round"/><path d="M382 240 C 410 300, 348 312, 300 300" fill="none" stroke="#2a2d2a" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="298" cy="300" r="12" fill="#1f1f1f" stroke="#141512" stroke-width="4"/>
+  </g>
+  <g class="gear" style="display:var(--g-casca-lupta,none)">
+    <path d="M94 156 C 90 40, 160 -16, 238 -16 C 316 -16, 386 40, 382 156 Z" fill="#4f5c40" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M88 150 Q 238 184 388 150 L 390 168 Q 238 204 86 168 Z" fill="#3b4631" stroke="#141512" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M118 46 Q 238 20 358 46" fill="none" stroke="#141512" stroke-width="5" opacity=".6"/>
+    <path d="M120 170 L 146 268 M356 170 L 330 268" fill="none" stroke="#2a2d2a" stroke-width="8" stroke-linecap="round"/>
+  </g>
+  <g class="gear" style="display:var(--g-chipiu-ofiter,none)">
+    <path d="M96 150 L 102 82 C 104 44, 372 44, 374 82 L 380 150 Z" fill="#3a452f" stroke="#141512" stroke-width="7" stroke-linejoin="round"/>
+    <ellipse cx="238" cy="42" rx="168" ry="52" fill="#4f5c40" stroke="#141512" stroke-width="7"/>
+    <rect x="96" y="128" width="284" height="24" fill="#1f2419" stroke="#141512" stroke-width="5"/>
+    <path d="M110 134 h 256 M110 146 h 256" stroke="#d9b34a" stroke-width="3"/>
+    <path d="M118 152 Q 238 208 358 152 L 364 164 Q 238 222 112 164 Z" fill="#111" stroke="#141512" stroke-width="6" stroke-linejoin="round"/>
+    <circle cx="238" cy="108" r="17" fill="#d9b34a" stroke="#141512" stroke-width="4"/>
+    <path d="m238 96 3.5 7.2 8 1.2-5.8 5.6 1.4 7.9-7.1-3.7-7.1 3.7 1.4-7.9-5.8-5.6 8-1.2z" fill="#7a5f1e"/>
+  </g>
+  <g class="gear" style="display:var(--g-bocanci-lupta,none)">
+    <image href="img/gear/bocanci-lupta.png" width="476" height="467"/>
+    <path d="M140 444 h 56 M142 452 h 54 M276 446 h 56 M278 454 h 54" stroke="#cfcfcf" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M122 462 h 102 M254 463 h 102" stroke="#55575a" stroke-width="3"/>
+  </g>
+  <g class="gear" style="display:var(--g-bocanci-desert,none)">
+    <image href="img/gear/bocanci-desert.png" width="476" height="467"/>
+    <path d="M140 444 h 56 M142 452 h 54 M276 446 h 56 M278 454 h 54" stroke="#5a4630" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+  <g class="gear" style="display:var(--g-bocanci-iarna,none)">
+    <image href="img/gear/bocanci-iarna.png" width="476" height="467"/>
+    <rect x="124" y="432" width="98" height="14" rx="7" fill="#efece4" stroke="#bdb5a2" stroke-width="3"/><rect x="256" y="434" width="94" height="14" rx="7" fill="#efece4" stroke="#bdb5a2" stroke-width="3"/>
+  </g>
+  <g class="gear" style="display:var(--g-pantofi-parada,none)">
+    <image href="img/gear/pantofi-parada.png" width="476" height="467"/>
+    <ellipse cx="160" cy="446" rx="18" ry="5" fill="#fff" opacity=".45"/><ellipse cx="292" cy="448" rx="18" ry="5" fill="#fff" opacity=".45"/>
+  </g>
+</symbol>
+  </defs>
+</svg>
+
+<main id="top">
+  <!-- ================= HERO ================= -->
+  <section class="hero" id="hero">
+    <canvas class="hero-canvas" id="forge" aria-hidden="true"></canvas>
+    <video class="hero-video" data-people-src="videos/people/hero.mp4" muted playsinline loop preload="none" aria-hidden="true"></video>
+    <div class="container">
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <div class="hero-badges">
+            <span class="stamp" data-i18n="hero.stamp">Ordin de zi · v5.9 · Android &amp; Web</span>
+            <span class="play-pill"><i aria-hidden="true"></i><span data-i18n="hero.pill">Early Access · 30 Zile Premium Gratuit</span></span>
+          </div>
+          <h1 data-i18n-html="hero.h1">Disciplina<br>se <span class="accent">forjează.</span><br><span class="ember">Zi de zi.</span></h1>
+          <p class="lead" data-i18n="hero.lead">FORJA 5.9 îți pune ziua în ordine: antrenament, rație AI, somn AI, focus cu paznic inteligent, teren 3D și Centru de Comandă pe laptop — cu Soldatul-camarad care își adaptează postura după energia ta.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="#descarca"><svg viewBox="0 0 24 24"><use href="#i-gplay"/></svg><span data-i18n="hero.cta1">Începe Free Trial · Google Play</span></a>
+            <a class="btn btn-ghost" href="#module" data-i18n="hero.cta2">Vezi modulele</a>
+          </div>
+          <div class="cta-row">
+            <p class="hero-note" data-i18n="hero.note">Instalare oficială Google Play · 30 zile Premium 0 RON · Fără card bancar</p>
+            <a class="hero-web-link" href="https://forja-insights.forja-22e7ea2d.workers.dev/insights" target="_blank" rel="noopener" data-i18n="hero.web">Centrul de Comandă Web →</a>
+          </div>
+        </div>
+        <div class="hero-stage">
+          <div class="scene">
+            <div class="phone lg" data-tilt data-float>
+              <div class="phone-layer"></div>
+              <div class="phone-layer mid"></div>
+              <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+              <div class="phone-body">
+                <div class="phone-screen" data-screen>
+                  <img src="videos/hero.jpg" alt="Ecranul principal FORJA: raportul de zi, Casca recrutul și modulele">
+                  <video muted playsinline loop preload="auto" poster="videos/hero.jpg" data-src="videos/hero.mp4" data-eager></video>
+                </div>
+                <div class="phone-notch"></div>
+                <div class="phone-gloss"></div>
+              </div>
+              <div class="phone-shadow"></div>
+            </div>
+          </div>
+          <div class="mascot" aria-label="Casca, camaradul FORJA, avansează în grad">
+            <span class="hero-rank" id="hero-rank"><svg aria-hidden="true"><use href="#i-dot"/></svg><b>Recrut</b></span>
+            <svg class="doll" id="hero-doll" viewBox="0 -44 476 511" aria-hidden="true"><use href="#doll" x="0" y="-44" width="476" height="511"/></svg>
+          </div>
+        </div>
+      </div>
+      <div class="stats reveal">
+        <div class="stat"><b>14</b><span data-i18n="stats.modules">module telefon + laptop</span></div>
+        <div class="stat"><b>4</b><span data-i18n="stats.postures">posturi tactice adaptive</span></div>
+        <div class="stat"><b>14</b><span data-i18n="stats.ranks">grade, de la Recrut la General</span></div>
+        <div class="stat"><b>31</b><span data-i18n="stats.gear">piese de echipament</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MARQUEE ================= -->
+  <div class="marquee" aria-label="Jurnal de front">
+    <div class="marquee-track" id="marquee"></div>
+  </div>
+
+  <!-- ================= FORJA 5.9 WHATS NEW ================= -->
+  <section class="section v59-section" id="noutati">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow" data-i18n="v59.eyebrow">Noutățile FORJA 5.9 · Telefon + Laptop</span>
+        <h2 data-i18n="v59.title">Un singur univers tactic. Zero epuizare.</h2>
+        <p data-i18n="v59.lead">Telefonul este camaradul tău din teren, iar laptopul devine Centrul de Comandă la persoana a 3-a și studioul Cărții Tale.</p>
+      </div>
+      <div class="v59-grid reveal">
+        <article class="v59-card">
+          <div class="v59-top">
+            <span class="v59-tag" data-i18n="v59.c1.tag">Doctrină Anti-Burnout</span>
+            <span class="v59-ic" aria-hidden="true"><svg><use href="#i-shield"/></svg></span>
+          </div>
+          <h3 data-i18n="v59.c1.title">Cele 4 Posturi ale Soldatului</h3>
+          <p data-i18n="v59.c1.desc">Ofensivă, Garnizoană, Bivuac sau Permisie: interfața și mascota se recalibrează după somnul și energia ta. Zilele grele trec în refacere tactică, fără să-ți șteargă gradul câștigat.</p>
+        </article>
+        <article class="v59-card">
+          <div class="v59-top">
+            <span class="v59-tag" data-i18n="v59.c2.tag">Centrul Web &amp; Cartea Mea</span>
+            <span class="v59-ic" aria-hidden="true"><svg><use href="#i-book"/></svg></span>
+          </div>
+          <h3 data-i18n="v59.c2.title">Harta Zilei 3rd-Person &amp; Studio Ilustrat</h3>
+          <p data-i18n="v59.c2.desc">Seara vezi ziua de deasupra pe sectoare, scrii Debriefing-ul (AAR), iar dosarele ordonate cu AI, alergările și rețetele devin pagini ilustrate cu șabloane și stickere în Cartea Mea.</p>
+        </article>
+        <article class="v59-card">
+          <div class="v59-top">
+            <span class="v59-tag" data-i18n="v59.c3.tag">Focus Guard 5.9</span>
+            <span class="v59-ic" aria-hidden="true"><svg><use href="#i-focus"/></svg></span>
+          </div>
+          <h3 data-i18n="v59.c3.title">Auto-Home în 3s, Consilier AI &amp; VIP DND</h3>
+          <p data-i18n="v59.c3.desc">Oprește instant aplicațiile care îți fură atenția, lasă să sune pe apel, SMS și WhatsApp doar contactele VIP alese și îți arată sursele de distragere — cu 0 text tastat colectat.</p>
+        </article>
+        <article class="v59-card">
+          <div class="v59-top">
+            <span class="v59-tag" data-i18n="v59.c4.tag">Găsire &amp; Joc Tactic</span>
+            <span class="v59-ic" aria-hidden="true"><svg><use href="#i-radar"/></svg></span>
+          </div>
+          <h3 data-i18n="v59.c4.title">De-a V-ați Ascunselea cu Telefonul</h3>
+          <p data-i18n="v59.c4.desc">Roagă pe cineva să-ți ascundă telefonul prin casă cât te concentrezi pe laptop. Când timpul expiră, îl vânezi cu Radar GPS, Ping sonor și Indiciu secret pentru XP în Cazarmă.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MODULES ================= -->
+  <section class="section" id="module">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow" data-i18n="mod.eyebrow">Modulele tale</span>
+        <h2 data-i18n="mod.title">O cazarmă întreagă, în buzunar.</h2>
+        <p data-i18n="mod.lead">Fiecare modul are propriul post: instrucție, rație, stingere, pază, teren, repaus. Toate se sincronizează cu Centrul Web.</p>
+      </div>
+
+      <!-- 1 Antrenament -->
+      <article class="module reveal" id="m-antrenament">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m1.eyebrow">Instrucție</span>
+          <h3 data-i18n="m1.title">Antrenament</h3>
+          <p data-i18n="m1.lead">Alege planul, ajustează seriile, începe sesiunea. Planuri de forță pentru sală cu serii, repetări, kilograme editabile, scut Nu Deranja pentru contacte VIP și muzică integrată.</p>
+          <div class="chips"><span class="chip" data-i18n="m1.c1">Serii × rep × kg</span><span class="chip" data-i18n="m1.c2">Scut DND VIP</span><span class="chip" data-i18n="m1.c3">Muzică &amp; Power Song</span></div>
+          <span class="mission-tag" data-i18n="m1.mission">Misiune: Antrenament +20</span>
+        </div>
+        <div class="module-stage" data-word="Instrucție">
+          <figure class="people" data-people="videos/people/antrenament.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/antrenament.jpg" alt="Modulul Antrenament: planuri și exerciții" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/antrenament.jpg" data-src="videos/antrenament.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+
+      <!-- 2 Nutritie -->
+      <article class="module reveal" id="m-nutritie">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m2.eyebrow">Rația AI</span>
+          <h3 data-i18n="m2.title">Nutriție</h3>
+          <p data-i18n="m2.lead">Ținta ta, în kcal și macro. Fotografiezi farfuria pentru analiză AI pe fiecare componentă vizibilă, scanezi codul de bare sau salvezi mesele favorite direct în Cartea Mea.</p>
+          <div class="chips"><span class="chip" data-i18n="m2.c1">Analiză foto AI</span><span class="chip" data-i18n="m2.c2">Scanează cod</span><span class="chip" data-i18n="m2.c3">Rețete în Cartea Mea</span></div>
+          <span class="mission-tag" data-i18n="m2.mission">Misiuni: Masă +10 · 3 mese +10</span>
+        </div>
+        <div class="module-stage" data-word="Rația">
+          <figure class="people" data-people="videos/people/nutritie.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="-1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/nutritie.jpg" alt="Modulul Nutriție: țintă kcal și macro, mese" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/nutritie.jpg" data-src="videos/nutritie.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+
+      <!-- 3 Somn -->
+      <article class="module reveal" id="m-somn">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m3.eyebrow">Stingerea AI</span>
+          <h3 data-i18n="m3.title">Somn</h3>
+          <p data-i18n="m3.lead">Te culci, FORJA stă de pază. Raport acustic AI de dimineață cu cicluri de somn, cronologie de sforăit și vorbit în somn, mod noptieră, sunete de adormit și trezire blândă.</p>
+          <div class="chips"><span class="chip" data-i18n="m3.c1">Cronologie acustică AI</span><span class="chip" data-i18n="m3.c2">Mod noptieră</span><span class="chip" data-i18n="m3.c3">Sunete 15 min – ∞</span></div>
+          <span class="mission-tag" data-i18n="m3.mission">Misiune: Somn +15</span>
+        </div>
+        <div class="module-stage" data-word="Stingerea">
+          <figure class="people" data-people="videos/people/somn.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/somn.jpg" alt="Modulul Somn: stingerea, sunete de adormit, cicluri" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/somn.jpg" data-src="videos/somn.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+
+      <!-- 4 Focus -->
+      <article class="module reveal" id="m-focus">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m4.eyebrow">Post de pază 5.9</span>
+          <h3 data-i18n="m4.title">Focus &amp; Consilier AI</h3>
+          <p data-i18n="m4.lead">Telefon ușor, minte limpede. Auto-Home în 3 secunde la deschiderea aplicațiilor blocate, Scut Contacte VIP (inclusiv WhatsApp), statistici de puritate și sfaturi AI — 0 text colectat.</p>
+          <div class="chips"><span class="chip" data-i18n="m4.c1">Auto-Home în 3s</span><span class="chip" data-i18n="m4.c2">Consilier AI Focus</span><span class="chip" data-i18n="m4.c3">Scut VIP WhatsApp</span></div>
+          <span class="mission-tag" data-i18n="m4.mission">Misiuni: Focus +10 · Detox +5</span>
+        </div>
+        <div class="module-stage" data-word="Post de pază">
+          <figure class="people" data-people="videos/people/focus.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="-1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/focus.jpg" alt="Modulul Focus: detox digital și raportul zilei" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/focus.jpg" data-src="videos/focus.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+
+      <!-- 5 Harta VIU -->
+      <article class="module reveal" id="m-harta">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m5.eyebrow">Teren &amp; Filmul Alergării</span>
+          <h3 data-i18n="m5.title">Harta VIU &amp; Marș</h3>
+          <p data-i18n="m5.lead">Cucerește teritorii alergând, mergând sau pe bicicletă. La final primești „Filmul Alergării Tale” cu fotografiile și clipurile surprinse pe traseu, hartă 3D și Power Song.</p>
+          <div class="chips"><span class="chip" data-i18n="m5.c1">Filmul Alergării</span><span class="chip" data-i18n="m5.c2">Hartă 2D &amp; 3D</span><span class="chip" data-i18n="m5.c3">Partajare tip Strava</span></div>
+          <span class="mission-tag" data-i18n="m5.mission">Misiuni: 1 km +15 · 5 km +10 · Loc nou +10</span>
+        </div>
+        <div class="module-stage" data-word="Teren">
+          <figure class="people" data-people="videos/people/harta.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/harta.jpg" alt="Harta VIU: hartă 3D cu teritorii și locuri" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/harta.jpg" data-src="videos/harta.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+
+      <!-- 6 Respira -->
+      <article class="module reveal" id="m-respira">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m6.eyebrow">Bivuac &amp; Calibrare</span>
+          <h3 data-i18n="m6.title">Respiră Tactic</h3>
+          <p data-i18n="m6.lead">Patru secunde, de patru ori (Box Breathing 4-4-4-4). Folosit în pregătirea militară modernă pentru scăderea pulsului și claritate mentală înainte de misiunile grele.</p>
+          <div class="chips"><span class="chip" data-i18n="m6.c1">Box Breathing 4-4-4-4</span><span class="chip" data-i18n="m6.c2">Postura Bivuac</span><span class="chip" data-i18n="m6.c3">Un minut, oriunde</span></div>
+          <span class="mission-tag" data-i18n="m6.mission">Misiune: Respiră +5</span>
+        </div>
+        <div class="module-stage" data-word="Repaus">
+          <figure class="people" data-people="videos/people/respira.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="-1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/respira.jpg" alt="Modulul Respiră: exercițiu ghidat de respirație" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/respira.jpg" data-src="videos/respira.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+
+      <!-- 7 Casca & Garderoba -->
+      <article class="module reveal" id="m-casca">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m7.eyebrow">Cazarmă &amp; Inventar AI</span>
+          <h3 data-i18n="m7.title">Casca &amp; Ordinea în Telefon</h3>
+          <p data-i18n="m7.lead">Avansezi prin 14 grade militare cu 31 de piese de echipament, în timp ce Inventarul AI îți grupează inteligent capturile, notițele și fotografiile fără să șteargă nimic singur.</p>
+          <div class="chips"><span class="chip" data-i18n="m7.c1">14 grade militare</span><span class="chip" data-i18n="m7.c2">31 piese echipament</span><span class="chip" data-i18n="m7.c3">Inventar AI inteligent</span></div>
+          <span class="mission-tag" data-i18n="m7.mission">Misiune: Prezent +5</span>
+        </div>
+        <div class="module-stage" data-word="Inventar">
+          <figure class="people" data-people="videos/people/casca.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/casca.jpg" alt="Casca și garderoba: grade și piese de echipament" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/casca.jpg" data-src="videos/casca.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+
+      <!-- 8 Hei FORJA (voice) -->
+      <article class="module reveal" id="m-voce">
+        <div class="module-copy">
+          <span class="stamp" data-i18n="m8.eyebrow">Hei FORJA</span>
+          <h3 data-i18n="m8.title">Vorbește cu FORJA</h3>
+          <p data-i18n="m8.lead">Spui „Hei FORJA” și dai ordinul: pornește antrenamentul, un playlist, focusul sau somnul; întrebi câte calorii ai azi sau cum stai. O chemi vocal sau în scris, fără efort.</p>
+          <div class="chips cmds">
+            <span class="chip cmd" data-i18n="m8.k1">„Începe antrenamentul”</span><span class="chip cmd" data-i18n="m8.k2">„Pornește un playlist”</span><span class="chip cmd" data-i18n="m8.k3">„Unde e Ion?”</span><span class="chip cmd" data-i18n="m8.k4">„Pornește focusul”</span><span class="chip cmd" data-i18n="m8.k5">„Pornește somnul”</span><span class="chip cmd" data-i18n="m8.k6">„Respiră cu mine”</span><span class="chip cmd" data-i18n="m8.k7">„Câte calorii am azi?”</span><span class="chip cmd" data-i18n="m8.k8">„Cum stau azi?”</span>
+          </div>
+          <div class="chips"><span class="chip" data-i18n="m8.c1">Vorbești sau scrii</span><span class="chip" data-i18n="m8.c2">„Hei FORJA” rapid</span><span class="chip" data-i18n="m8.c3">8 comenzi directe</span></div>
+          <span class="mission-tag" data-i18n="m8.mission">Misiune: Voce +5</span>
+        </div>
+        <div class="module-stage" data-word="Hei FORJA">
+          <figure class="people" data-people="videos/people/voce.mp4"></figure>
+          <div class="scene"><div class="phone" data-tilt data-scroll-rotate="-1">
+            <div class="phone-layer"></div><div class="phone-layer mid"></div>
+            <div class="phone-btn"></div><div class="phone-btn b2"></div><div class="phone-btn b3"></div>
+            <div class="phone-body"><div class="phone-screen" data-screen>
+              <img src="videos/voce.jpg" alt="Vorbește cu FORJA: asistentul vocal și comenzile rapide" loading="lazy">
+              <video muted playsinline loop preload="none" poster="videos/voce.jpg" data-src="videos/voce.mp4"></video>
+            </div><div class="phone-notch"></div><div class="phone-gloss"></div></div>
+            <div class="phone-shadow"></div>
+          </div></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ================= MISSIONS ================= -->
+  <section class="section missions" id="misiuni">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow" data-i18n="mis.eyebrow">Misiunile de azi</span>
+        <h2 data-i18n="mis.title">14 misiuni. În fiecare zi.</h2>
+        <p data-i18n="mis.lead">Bifează ce ai făcut și vezi cum urcă punctele. Așa arată o zi de raport în FORJA.</p>
+      </div>
+      <div class="missions-layout">
+        <div class="mission-grid reveal" id="mission-grid"></div>
+        <aside class="report reveal" aria-live="polite">
+          <svg class="doll report-doll" id="report-doll" viewBox="0 -44 476 511" aria-hidden="true"><use href="#doll" x="0" y="-44" width="476" height="511"/></svg>
+          <div class="report-row"><span data-i18n="rep.today">Puncte azi</span><span data-i18n="rep.rank">Grad: Recrut</span></div>
+          <div class="big"><span id="points">0</span><small data-i18n="rep.pts">puncte</small></div>
+          <div class="bar"><i id="rank-bar"></i></div>
+          <div class="report-row"><span id="rank-next" data-i18n="rep.next">100 puncte până la Soldat</span></div>
+          <button class="btn btn-ghost" type="button" id="reset-missions" data-i18n="rep.reset">Resetează ziua</button>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= CAZARMA: Casca grows with you ================= -->
+  <section class="section cazarma" id="grade">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow" data-i18n="cz.eyebrow">Cazarma · Casca crește cu tine</span>
+        <h2 data-i18n="cz.title">Tu devii mai bun. El avansează în grad.</h2>
+        <p data-i18n="cz.lead">Casca e camaradul tău din FORJA: nu cere mâncare, cere misiuni. Fiecare punct câștigat îl urcă pe scara gradelor, de la Recrut la General, și îi deschide garderoba cu 31 de piese.</p>
+      </div>
+      <div class="cz-grid reveal">
+        <div class="cz-stage">
+          <div class="cz-stage-top"><span class="stamp" id="cz-stamp">Recrut · acum</span><span class="cz-step" id="cz-step">1 / 14</span></div>
+          <div class="cz-doll-wrap">
+            <svg class="doll big" id="cz-doll" viewBox="0 -44 476 511" role="img" aria-label="Casca"><use href="#doll" x="0" y="-44" width="476" height="511"/></svg>
+            <div class="cz-promo" id="cz-promo" aria-live="polite"></div>
+            <button type="button" class="cz-arrow prev" data-cz="-1" aria-label="Gradul anterior"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <button type="button" class="cz-arrow next" data-cz="1" aria-label="Gradul următor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+          </div>
+          <div class="cz-plinth">
+            <span class="cz-insig" id="cz-insig"><svg aria-hidden="true"><use href="#i-dot"/></svg></span>
+            <div><b id="cz-rank">Recrut</b><small id="cz-pts">acum</small></div>
+          </div>
+          <div class="cz-unlocks"><span class="eyebrow" data-i18n="cz.unlocks">Deblochezi</span><div class="chips" id="cz-unlocks"></div></div>
+        </div>
+        <div class="cz-ladder-col">
+          <ol class="cz-ladder" id="cz-ladder" aria-label="Gradele"></ol>
+          <p class="cz-pace" id="cz-pace"></p>
+        </div>
+      </div>
+      <div class="cz-wardrobe reveal">
+        <div class="cz-wardrobe-head">
+          <span class="eyebrow"><span data-i18n="cz.wardrobe">Garderoba</span> · <b id="cz-count">2</b> <span data-i18n="cz.of">din</span> 31 <span data-i18n="cz.pieces">piese</span></span>
+          <div class="cz-tabs" id="cz-tabs" role="tablist"></div>
+        </div>
+        <div class="cz-tiles" id="cz-tiles"></div>
+        <p class="cz-hint muted" data-i18n="cz.hint">Apasă o piesă deblocată ca să o îmbraci. Una blocată te duce direct la gradul care o deblochează.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FIELD (people videos) ================= -->
+  <section class="section" id="teren">
+    <div class="container">
+      <div class="section-head reveal">
+        <span class="eyebrow" data-i18n="fd.eyebrow">Pe teren</span>
+        <h2 data-i18n="fd.title">Oameni care își țin raportul.</h2>
+        <p data-i18n="fd.lead">Sala, pista, noaptea, postul de pază. FORJA merge cu tine peste tot unde se câștigă disciplina.</p>
+      </div>
+      <div class="field-grid reveal">
+        <figure class="people" data-people="videos/people/teren-sala.mp4"><figcaption class="poster"><q data-i18n="fd.q1">Nu trebuie să fii extraordinar ca să începi.</q><small data-i18n="fd.l1">Instrucție · sala</small></figcaption></figure>
+        <figure class="people" data-people="videos/people/teren-alergare.mp4"><figcaption class="poster"><q data-i18n="fd.q2">1 km. Apoi 5.</q><small data-i18n="fd.l2">Teren · alergare</small></figcaption></figure>
+        <figure class="people" data-people="videos/people/teren-somn.mp4"><figcaption class="poster"><q data-i18n="fd.q3">Te culci. FORJA stă de pază.</q><small data-i18n="fd.l3">Stingerea · somn</small></figcaption></figure>
+        <figure class="people" data-people="videos/people/teren-focus.mp4"><figcaption class="poster"><q data-i18n="fd.q4">Telefonul așteaptă. Viața nu.</q><small data-i18n="fd.l4">Post de pază · focus</small></figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= VIP EARLY ACCESS · GOOGLE PLAY FREE TRIAL ================= -->
+  <section class="section download" id="descarca">
+    <div class="container">
+      <div class="download-grid">
+        <div class="reveal">
+          <div class="trial-badges">
+            <span class="stamp hot" data-i18n="dl.stamp">Early Access VIP · 30 Zile Premium Gratuit</span>
+            <span class="play-pill"><i aria-hidden="true"></i><span id="trial-spots-text" data-i18n="dl.spots">Lotul #1 Google Play · Locuri limitate</span></span>
+          </div>
+          <h2 style="margin-top:1rem" data-i18n-html="dl.title">Instalează oficial<br>din <span class="accent">Google Play.</span></h2>
+          <p class="lead" data-i18n="dl.lead">Fără fișiere APK descărcate manual, fără avertismente de securitate și fără card bancar. Lasă adresa ta de email din Magazin Play (@gmail.com), îți activăm locul de tester VIP și primești direct pe email linkul oficial de instalare din Google Play.</p>
+
+          <div class="trial-box">
+            <form class="trial-form" id="trial-form" novalidate>
+              <div class="trial-inputs">
+                <input class="trial-input" type="text" id="trial-name" name="name" maxlength="60" autocomplete="given-name" data-i18n-ph="dl.namePh" placeholder="Prenume sau apelativ (opțional)" aria-label="Prenume sau apelativ">
+                <input class="trial-input" type="email" id="trial-email" name="email" maxlength="120" required autocomplete="email" data-i18n-ph="dl.emailPh" placeholder="Adresa ta de email din Google Play (ex: nume@gmail.com)" aria-label="Adresa de email din Google Play">
+              </div>
+              <div class="trial-actions">
+                <button class="btn btn-primary" type="submit" id="trial-submit">
+                  <svg viewBox="0 0 24 24"><use href="#i-gplay"/></svg>
+                  <span id="trial-submit-text" data-i18n="dl.cta">Primește Invitația Google Play · Gratuit</span>
+                </button>
+              </div>
+            </form>
+
+            <div class="trial-feedback" id="trial-feedback" role="status" aria-live="polite"></div>
+
+            <div class="trial-secondary">
+              <a class="btn btn-ghost trial-play-btn" href="https://play.google.com/apps/internaltest/4699845232313979490" target="_blank" rel="noopener" id="play-direct-link">
+                <svg viewBox="0 0 24 24"><use href="#i-gplay"/></svg>
+                <span data-i18n="dl.haveInvite">Am deja invitație → Google Play</span>
+              </a>
+              <span class="trial-note" data-i18n="dl.note">0,00 RON · Fără abonament automat · Telefon + Centrul Web incluse</span>
+            </div>
+          </div>
+
+          <div class="steps">
+            <div class="step-item"><div><b data-i18n="dl.s1">Înscrie emailul contului tău Google Play</b><span data-i18n="dl.s1b">Rezervi gratuit 30 de zile de acces Premium complet la FORJA 5.9 (Android + Laptop).</span></div></div>
+            <div class="step-item"><div><b data-i18n="dl.s2">Îți activăm accesul în Google Play Console</b><span data-i18n="dl.s2b">Adăugăm adresa ta pe lista oficială de testeri VIP și îți trimitem emailul de confirmare în Gmail Primary.</span></div></div>
+            <div class="step-item"><div><b data-i18n="dl.s3">Apeși „Accept Invite” și instalezi din Magazin Play</b><span data-i18n="dl.s3b">Instalare 100% sigură prin Google Play Store, cu actualizări automate și fără „Surse necunoscute”.</span></div></div>
+          </div>
+        </div>
+
+        <div class="reveal">
+          <div class="qr-card">
+            <span class="eyebrow" data-i18n="dl.qrStamp">GOOGLE PLAY · EARLY ACCESS PASS</span>
+            <div class="qr" id="qr" aria-label="Cod QR Google Play Early Access"></div>
+            <b data-i18n="dl.qr">Ai primit deja invitația? Scanează pe telefon</b>
+            <small id="qr-url">play.google.com/apps/internaltest/…</small>
+            <ul class="trust-list">
+              <li><i>✓</i><span data-i18n="dl.t1">Instalare oficială verificată Google Play</span></li>
+              <li><i>✓</i><span data-i18n="dl.t2">30 zile Premium Gratuit · Fără card bancar</span></li>
+              <li><i>✓</i><span data-i18n="dl.t3">Include Centrul de Comandă Web &amp; Cartea Mea</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container footer-inner">
+    <a class="brand" href="#top"><svg class="logo" viewBox="0 0 100 120" aria-hidden="true"><use href="#flame"/></svg><span>FORJA</span></a>
+    <span data-i18n="ft.tag">Build Your Life, The Military Way.</span>
+    <nav style="display:flex;flex-wrap:wrap;gap:1.3rem">
+      <a href="#noutati" data-i18n="nav.new59">Noutăți 5.9</a>
+      <a href="#module" data-i18n="nav.modules">Module</a>
+      <a href="#descarca" data-i18n="nav.download">Free Trial</a>
+      <a href="https://forja-insights.forja-22e7ea2d.workers.dev/insights" target="_blank" rel="noopener" data-i18n="ft.web">Centrul Web</a>
+      <a href="https://forja-insights.forja-22e7ea2d.workers.dev/privacy" target="_blank" rel="noopener" data-i18n="ft.privacy">Confidențialitate</a>
+      <a href="https://forja-insights.forja-22e7ea2d.workers.dev/delete-account" target="_blank" rel="noopener" data-i18n="ft.delete">Ștergere cont</a>
+    </nav>
+    <span>© 2026 FORJA</span>
+  </div>
+</footer>
+
+<script src="js/qr.js"></script>
+<script src="js/forge.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

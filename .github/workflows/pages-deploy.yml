@@ -1,0 +1,44 @@
+name: Deploy FORJA Landing Page
+on:
+  push:
+    branches: ['main']
+    paths: ['landing/**', '.github/workflows/pages-deploy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: forja-pages-deploy
+  cancel-in-progress: false
+jobs:
+  deploy-pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Publică pagina de prezentare pe Cloudflare Pages (forja-9i7.pages.dev)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN lipsește din secretele proiectului."
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then unset CLOUDFLARE_ACCOUNT_ID; fi
+          npx wrangler@4 pages deploy landing --project-name=forja --branch=main --commit-dirty=true
+      - name: Verifică pagina live forja-9i7.pages.dev
+        run: |
+          for i in 1 2 3 4 5; do
+            BODY=$(curl -fsSL "https://forja-9i7.pages.dev/?v=$RANDOM" || true)
+            if echo "$BODY" | grep -q "trial-form" && echo "$BODY" | grep -q "v5.9"; then
+              echo "FORJA 5.9 Landing Page live la https://forja-9i7.pages.dev/ ✓"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Pagina nu s-a propagat încă la verificare."
+          exit 1

@@ -4,6 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { handleInsights, accountStub } from './insights-ai.mjs';
 import { handleSiteApi, isSiteApi } from './site-api.mjs';
 import { handleC2Api } from './site-c2.mjs';
+import { isPublicTrialRoute, isOwnerTrialRoute, handlePublicTrialApi, handleOwnerTrialApi } from './trial-invites.mjs';
 import { somnSigned, isSignedAudio } from './site/sec-somn.mjs';
 import { reply } from './insights-store.mjs';
 import { siteStatic } from './site-static.mjs';
@@ -21,10 +22,11 @@ export default {
     if (request.method === 'GET' && path === '/health') return reply({ ok:true, service:'forja-insights', version:20, mirror:1, screen_mirror:1, organizer_jobs:4, journey:1, explore_sync:2, map3d:1, content_ai:2, visual_ui:1, sleep_audio:1, lost_phone:2, partners:1, contacts:2, social:1, organizer_modes:1, files_sync:1, cleanup_schedule:1, background_audio:1, organizer:1, site_sections:1, inventory_runs:1, music_summary:1 });
     // Sunetul nopții pe URL semnat (fără token: <audio> nu trimite antete); semnătura HMAC e credențialul.
     if (isSignedAudio(path)) { try { return await somnSigned(request, env); } catch { return reply({error:'Sunetul nu poate fi redat acum.'},500); } }
+    if (isPublicTrialRoute(path)) return await handlePublicTrialApi(request, env, path);
     if (!path.startsWith('/v2/') && !path.startsWith('/insights/api/')) return reply({error:'Not found'},404);
     // 5.1 Ecranul pe site: browserul nu poate pune antete pe un WebSocket, deci tokenul vine în Sec-WebSocket-Protocol
     // („forja, bearer.<token>”) și e verificat exact ca Authorization. Doar pe cererile de Upgrade.
-    let auth = request.headers.get('Authorization') || ''; let uid,verifiedPhone='',tokenIssued=0;
+    let auth = request.headers.get('Authorization') || ''; let uid,verifiedPhone='',userEmail='',tokenIssued=0;
     if (!auth && (request.headers.get('upgrade') || '').toLowerCase() === 'websocket') {
       const bearer = (request.headers.get('sec-websocket-protocol') || '').split(',').map(s => s.trim()).find(s => s.startsWith('bearer.'));
       if (bearer) auth = 'Bearer ' + bearer.slice(7);
@@ -32,10 +34,11 @@ export default {
     try {
       if (!auth.startsWith('Bearer ')) throw Error();
       const {payload} = await jwtVerify(auth.slice(7), keys, {issuer:'https://securetoken.google.com/'+project,audience:project,algorithms:['RS256']});
-      uid = payload.sub;verifiedPhone=typeof payload.phone_number==='string'&&/^\+[1-9][0-9]{7,14}$/.test(payload.phone_number)?payload.phone_number:'';tokenIssued=payload.iat||0;
+      uid = payload.sub;verifiedPhone=typeof payload.phone_number==='string'&&/^\+[1-9][0-9]{7,14}$/.test(payload.phone_number)?payload.phone_number:'';userEmail=typeof payload.email==='string'?payload.email:'';tokenIssued=payload.iat||0;
       if (typeof uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw Error();
     } catch { return reply({error:'Conectează-te cu contul FORJA.'},401); }
     try {
+      if (isOwnerTrialRoute(path)) return await handleOwnerTrialApi(request, env, uid, userEmail, path);
       if (path.startsWith('/v2/social/')) {const headers=new Headers(request.headers);headers.set('x-forja-owner',uid);headers.set('x-forja-phone',verifiedPhone);headers.set('x-forja-phone-declared',declaredPhone(request));headers.set('x-forja-token-issued',String(tokenIssued));return await env.SOCIAL.get(env.SOCIAL.idFromName('friends-v1')).fetch(new Request(request,{headers}));}
       if(path.startsWith('/v2/sleep/'))return await handleSleepAPI(request,env,uid);
       if(path==='/insights/api/organizer-analysis'&&request.method==='POST')return await organizeJobAI(request,env,uid,accountStub(env,uid));

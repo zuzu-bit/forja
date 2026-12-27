@@ -15,12 +15,20 @@ const PRIVACY = [
 /** „Din vin. 25 sept. ” — fără punct dublu după luna prescurtată. */
 function since(ms) { const d = fmt.day(ms); return 'Din ' + d + (d.endsWith('.') ? ' ' : '. '); }
 const Cont = {
-  data: null, body: null, ownChip: true,
+  data: null, body: null, trial: null, ownChip: true,
   mount(body) { Cont.body = body; },
+  refreshTrial() {
+    return api('/insights/api/trial-testers').then(tr => {
+      Cont.trial = tr;
+      if (Site.current === 'cont' && Cont.data) Cont.render(Cont.data);
+      return tr;
+    }).catch(() => null);
+  },
   enter() {
     loadInto('cont', Cont.body, () => api('/insights/api/cont'), d => {
       Cont.data = d;
       Cont.render(d);
+      Cont.refreshTrial();
       if (typeof Gasire !== 'undefined' && !Gasire.devices) {
         Gasire.fetch().then(() => { if (Site.current === 'cont' && Cont.data) Cont.render(Cont.data); }).catch(() => {});
       }
@@ -126,8 +134,111 @@ const Cont = {
         }}, icon('download', 13), h('span', {text: 'Backup JSON'}))));
     const privacy = h('details', {class: 'card privacy'}, h('summary', null, h('span', {class: 'block-title', text: 'Ce vede site-ul'}), icon('next', 16, 'chev')),
       h('dl', {class: 'privacy-list'}, PRIVACY.flatMap(([k, v]) => [h('dt', {text: k}), h('dd', {text: v})])));
-    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, phoneSyncCard, c2Card, bookArchiveCard, contract, intake, privacy), pipes));
+    const trialCard = Cont.buildTrialCard();
+    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, trialCard, phoneSyncCard, c2Card, bookArchiveCard, contract, intake, privacy), pipes));
   },
-  reset() { Cont.data = null; if (Cont.body) delete Cont.body.dataset.loaded; }
+  buildTrialCard() {
+    const tr = Cont.trial;
+    if (!tr || !tr.isOwner) return null;
+    const testers = Array.isArray(tr.testers) ? tr.testers : [];
+    const pending = testers.filter(t => t.status !== 'invited');
+    const invited = testers.filter(t => t.status === 'invited');
+    const copyEmails = async list => {
+      Sfx.tap();
+      if (!list.length) { toast('Niciun email de copiat momentan.'); return; }
+      const csv = list.map(t => t.email).join(', ');
+      try {
+        await navigator.clipboard.writeText(csv);
+        toast('Am copiat ' + plural(list.length, 'email', 'emailuri') + ' pentru Google Play Console.', true);
+      } catch {
+        toast(csv, true);
+      }
+    };
+    const sendInvites = async payload => {
+      Sfx.tap();
+      try {
+        const res = await api('/insights/api/trial-testers/invite', {method: 'POST', body: payload});
+        await Cont.refreshTrial();
+        const cnt = res?.sent?.length || 0;
+        if (cnt > 0) toast('Am trimis ' + plural(cnt, 'invitație oficială', 'invitații oficiale') + ' pe Gmail.', true);
+        else toast(res?.failed?.[0]?.error || 'Nu s-a putut trimite emailul.');
+      } catch (e) {
+        toast(e?.message || 'Conectează întâi scriptul Gmail din Setare Gmail.');
+      }
+    };
+    const manualIn = h('input', {
+      class: 'field',
+      id: 'trial-add-email',
+      type: 'email',
+      placeholder: 'Adaugă email tester (@gmail.com)',
+      'aria-label': 'Email tester nou pentru Google Play',
+      style: {flex: '1', minWidth: '180px', minHeight: '36px', padding: '6px 10px', fontSize: '13px'}
+    });
+    const webhookIn = h('input', {
+      class: 'field',
+      id: 'trial-webhook-url',
+      type: 'url',
+      placeholder: 'https://script.google.com/macros/s/.../exec',
+      'aria-label': 'URL Web App Google Apps Script',
+      style: {flex: '1', minWidth: '200px', minHeight: '36px', padding: '6px 10px', fontSize: '12.5px'}
+    });
+    return h('div', {class: 'card active-tool-card', id: 'cont-trial-admin', style: {display: 'flex', flexDirection: 'column', gap: '10px'}},
+      h('div', {class: 'block-head tight'},
+        h('h2', {class: 'block-title', text: 'Testeri Google Play · Free Trial'}),
+        monoLabel(pending.length ? pending.length + ' ÎN AȘTEPTARE · ' + invited.length + ' ACTIVI' : invited.length + ' / ' + (tr.maxSpots || 100) + ' ACTIVI', pending.length ? 'accent' : 'dim')),
+      h('p', {class: 'muted', style: {margin: '0', fontSize: '12.5px', lineHeight: '1.45'}, text: '1) Copiază emailurile noi și salvează-le în lista Testeri din Google Play Console. 2) Apasă Trimite invitații ca fiecare să primească automat linkul oficial în Gmail Primary.'}),
+      h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap'}},
+        h('button', {type: 'button', class: 'chip-btn', onclick: () => copyEmails(pending.length ? pending : testers)}, icon('check', 13), h('span', {text: 'Copiază CSV Play'})),
+        h('a', {href: tr.playConsoleUrl, target: '_blank', rel: 'noopener', class: 'chip-btn'}, icon('gasire', 13), h('span', {text: 'Play Console'})),
+        h('button', {type: 'button', class: 'btn', disabled: !pending.length, style: {minHeight: '32px', padding: '0 12px', fontSize: '13px'}, onclick: () => sendInvites({allPending: true})}, icon('spark', 13), h('span', {text: 'Trimite invitații'}))),
+      h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center'}},
+        manualIn,
+        h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+          const em = (manualIn.value || '').trim();
+          if (!em) return;
+          try {
+            await api('/insights/api/trial-testers/add', {method: 'POST', body: {email: em}});
+            manualIn.value = '';
+            await Cont.refreshTrial();
+            toast('Tester adăugat în listă.', true);
+          } catch (e) { toast(e?.message || 'Email invalid.'); }
+        }}, h('span', {text: 'Adaugă tester'}))),
+      testers.length ? h('div', {style: {display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto'}},
+        ...testers.slice(0, 20).map(t => h('div', {style: {display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '7px 10px', borderRadius: '8px', background: 'rgba(255,255,255,.03)', border: '1px solid var(--line)'}},
+          h('div', {style: {minWidth: '0', flex: '1'}},
+            h('div', {style: {fontSize: '13px', fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}, text: t.email + (t.name ? ' · ' + t.name : '')}),
+            h('div', {class: 'mono dim', style: {fontSize: '10.5px'}, text: t.status === 'invited' ? ('INVITAT · ' + (t.invitedAt ? fmt.ago(t.invitedAt) : 'activ')) : ('ÎNSCRIS · ' + (t.createdAt ? fmt.ago(t.createdAt) : 'acum'))})),
+          h('div', {style: {display: 'flex', gap: '6px', alignItems: 'center'}},
+            h('button', {type: 'button', class: 'chip-btn', onclick: () => sendInvites({emails: [t.email]})}, h('span', {text: t.status === 'invited' ? 'Retrimite' : 'Trimite email'})),
+            h('button', {type: 'button', class: 'chip-btn', 'aria-label': 'Elimină ' + t.email, onclick: async () => {
+              await api('/insights/api/trial-testers/remove', {method: 'POST', body: {email: t.email}});
+              await Cont.refreshTrial();
+              toast('Email eliminat din listă.', true);
+            }}, h('span', {text: '×'}))))))
+        : h('p', {class: 'muted', style: {margin: '0', fontSize: '12px'}, text: 'Nicio înscriere încă pe forja-9i7.pages.dev.'}),
+      h('details', {style: {borderTop: '1px solid var(--line)', paddingTop: '8px'}},
+        h('summary', {style: {cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12.5px'}},
+          h('span', {class: 'mono', text: 'SETARE GMAIL APPS SCRIPT'}),
+          monoLabel(tr.webhookConfigured ? ('ACTIV · ' + (tr.webhookUrlMasked || 'GMAIL')) : 'NECONECTAT', tr.webhookConfigured ? 'accent' : 'dim')),
+        h('div', {style: {display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px'}},
+          h('p', {class: 'muted', style: {margin: '0', fontSize: '12px'}, text: 'Deschide script.google.com, lipește codul de mai jos, apasă Deploy → Web app (Execute as: Me, Access: Anyone) și salvează URL-ul /exec aici (0,00 RON, livrare în Primary Inbox).'}),
+          h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap'}},
+            h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+              try { await navigator.clipboard.writeText(tr.appsScriptCode || ''); toast('Codul Google Apps Script a fost copiat.', true); }
+              catch { toast('Nu am putut accesa clipboard-ul.'); }
+            }}, h('span', {text: 'Copiază scriptul'})),
+            h('a', {href: 'https://script.google.com/home', target: '_blank', rel: 'noopener', class: 'chip-btn'}, h('span', {text: 'Deschide Script'}))),
+          h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center'}},
+            webhookIn,
+            h('button', {type: 'button', class: 'chip-btn', onclick: async () => {
+              try {
+                await api('/insights/api/trial-testers/config', {method: 'POST', body: {webhookUrl: webhookIn.value}});
+                webhookIn.value = '';
+                await Cont.refreshTrial();
+                toast('Gmail Apps Script conectat și verificat.', true);
+              } catch (e) { toast(e?.message || 'URL-ul scriptului nu a răspuns.'); }
+            }}, h('span', {text: 'Salvează Gmail'}))))));
+  },
+  reset() { Cont.data = null; Cont.trial = null; if (Cont.body) delete Cont.body.dataset.loaded; }
 };
 Site.register('cont', Cont);

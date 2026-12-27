@@ -297,6 +297,58 @@ function createApi(fixture, assets, {fail = []} = {}) {
       }
     }
 
+    // ——— VIP Early Access & Google Play Trial (/v2/public/trial-*, /insights/api/trial-testers*) ———
+    if (path === '/v2/public/trial-spots' && method === 'GET') {
+      const list = f.trialTesters || [];
+      return json({ok: true, maxSpots: 100, claimed: list.length, spotsLeft: Math.max(3, 100 - list.length), trialDays: 30, playUrl: 'https://play.google.com/apps/internaltest/4699845232313979490'});
+    }
+    if (path === '/v2/public/trial-signup' && method === 'POST') {
+      f.trialTesters = f.trialTesters || [];
+      const em = String(data.email || '').trim().toLowerCase();
+      if (!em.includes('@')) return json({ok: false, error: 'Email invalid.'}, 400);
+      if (!f.trialTesters.some(x => x.email === em)) f.trialTesters.unshift({email: em, name: String(data.name || ''), lang: 'ro', status: 'pending', createdAt: pageNow(), invitedAt: null});
+      return json({ok: true, email: em, status: 'pending', spotsLeft: Math.max(3, 100 - f.trialTesters.length), playUrl: 'https://play.google.com/apps/internaltest/4699845232313979490'});
+    }
+    if (path === '/insights/api/trial-testers' || path.startsWith('/insights/api/trial-testers/')) {
+      f.trialTesters = f.trialTesters || [];
+      const isOwner = Boolean(f.isTrialOwner);
+      if (!isOwner && path === '/insights/api/trial-testers' && method === 'GET') return json({ok: true, isOwner: false});
+      if (!isOwner) return json({error: 'Acces rezervat.'}, 403);
+      if (path === '/insights/api/trial-testers' && method === 'GET') {
+        return json({
+          ok: true,
+          isOwner: true,
+          testers: f.trialTesters,
+          pendingCount: f.trialTesters.filter(t => t.status !== 'invited').length,
+          invitedCount: f.trialTesters.filter(t => t.status === 'invited').length,
+          maxSpots: 100,
+          playOptInUrl: 'https://play.google.com/apps/internaltest/4699845232313979490',
+          playConsoleUrl: 'https://play.google.com/console/u/0/developers/8644283262282945465/app/4972697764038112821/tracks/4699845232313979490?tab=testers',
+          landingUrl: 'https://forja-9i7.pages.dev/',
+          webhookConfigured: Boolean(f.trialWebhook),
+          webhookUrlMasked: f.trialWebhook ? 'script.google.com/…/exec' : '',
+          appsScriptCode: '// mock script'
+        });
+      }
+      if (path === '/insights/api/trial-testers/config' && method === 'POST') {
+        f.trialWebhook = String(data.webhookUrl || '').trim();
+        return json({ok: true, webhookConfigured: Boolean(f.trialWebhook), webhookUrlMasked: f.trialWebhook ? 'script.google.com/…/exec' : ''});
+      }
+      if (path === '/insights/api/trial-testers/add' && method === 'POST') {
+        const em = String(data.email || '').trim().toLowerCase();
+        f.trialTesters.unshift({email: em, name: String(data.name || ''), lang: 'ro', status: 'pending', createdAt: pageNow(), invitedAt: null});
+        return json({ok: true, testers: f.trialTesters});
+      }
+      if (path === '/insights/api/trial-testers/remove' && method === 'POST') {
+        f.trialTesters = f.trialTesters.filter(t => t.email !== String(data.email || '').trim().toLowerCase());
+        return json({ok: true, testers: f.trialTesters});
+      }
+      if (path === '/insights/api/trial-testers/invite' && method === 'POST') {
+        for (const t of f.trialTesters) { t.status = 'invited'; t.invitedAt = pageNow(); }
+        return json({ok: true, sent: f.trialTesters.map(t => t.email), failed: [], testers: f.trialTesters});
+      }
+    }
+
     unmocked.push(method + ' ' + path);
     return json({error: 'UNMOCKED ' + method + ' ' + path}, 404);
   }
