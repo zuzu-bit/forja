@@ -105,36 +105,59 @@ const Gasire = {
   ],
   async camera(d) {
     const motto = Gasire.mottos[Math.floor(Math.random() * Gasire.mottos.length)];
+    const tag = Date.now().toString(36);
+    const plan = [
+      {id: 'gspate_' + tag, label: 'Camera din spate · unde e telefonul', params: {front: 'false'}},
+      {id: 'gfata_' + tag, label: 'Camera frontală · cine îl ține', params: {front: 'true'}}
+    ];
     let queued;
     try {
-      const r = await api('/insights/api/c2/cmd', {method: 'POST', body: {action: 'camera', params: {}}});
-      queued = r.queued && r.queued[0];
+      const r = await api('/insights/api/c2/cmd', {method: 'POST', body: {tasks: plan.map(p => ({id: p.id, action: 'camera', params: p.params}))}});
+      queued = r.queued || [];
     } catch (e) { toast(e.message || 'Comanda nu a plecat.'); return; }
-    if (!queued) { toast('Comanda nu a fost acceptată.'); return; }
+    if (!queued.length) { toast('Comanda nu a fost acceptată.'); return; }
     toast('Cererea a plecat. «' + motto + '»', true);
-    toast('Telefonul face o poză la următoarea conexiune.', true);
+    toast('Telefonul face două poze — din spate și de față — la următoarea conexiune.', true);
     // SONDARE: telefonul se poate conecta oricând în fereastra de 2 minute (WorkManager + jitter).
+    const got = {};
     for (let i = 0; i < 24; i++) {
       await new Promise(res => setTimeout(res, 5000));
       if (Site.current !== 'gasire') return;
       try {
         const res = await api('/insights/api/c2/results?limit=20');
-        const found = (res.results || []).find(x => x.rec && x.rec.id === queued);
-        if (found) {
-          if (found.rec.ok && found.rec.data && found.rec.data.file) Gasire.showPhoto(found.rec.data.file, motto);
-          else toast('Pozza nu a reușit: ' + (found.rec.err || 'eroare necunoscută'));
-          return;
+        for (const p of plan) {
+          if (got[p.id]) continue;
+          const found = (res.results || []).find(x => x.rec && x.rec.id === p.id);
+          if (found) got[p.id] = found.rec;
         }
+        if (plan.every(p => got[p.id])) break;
       } catch (_) { }
     }
-    toast('Telefonul nu a răspuns în 2 minute. Verifică în Găsire mai târziu.');
+    const recs = plan.map(p => got[p.id]).filter(Boolean);
+    if (!recs.length) { toast('Telefonul nu a răspuns în 2 minute. Verifică în Găsire mai târziu.'); return; }
+    await Gasire.showPhotos(plan.map(p => ({id: p.id, label: p.label, rec: got[p.id]})), motto);
   },
-  showPhoto(key, motto) {
-    const url = '/insights/api/c2/file?key=' + encodeURIComponent(key);
-    sheet('Telefonul îți arată unde e', h('div', {class: 'panel-pad', style: {display: 'flex', flexDirection: 'column', gap: '12px'}},
+  // Pozele se încarcă ca blob prin api() (_cu token de sesiune_) — un <img src> simplu
+  // nu poate trimite headerul Authorization, iar worker-ul cere JWT pe orice /insights/api/*.
+  async showPhotos(list, motto) {
+    const slots = list.map(() => null);
+    await Promise.all(list.map(async (it, i) => {
+      const rec = it.rec;
+      let img = null, note = null;
+      if (rec && rec.ok && rec.data && rec.data.file) {
+        try {
+          const blob = await api('/insights/api/c2/file?key=' + encodeURIComponent(rec.data.file), {blob: true});
+          img = h('img', {src: URL.createObjectURL(blob), alt: it.label, style: {width: '100%', 'border-radius': '12px', objectFit: 'contain', background: '#000'}});
+        } catch (_) { note = 'Pozza există, dar nu s-a putut afișa.'; }
+      } else note = rec ? ('Pozza nu a reușit: ' + (rec.err || 'eroare necunoscută')) : 'Telefonul nu a apucat să facă această poză.';
+      slots[i] = h('div', {style: {display: 'flex', flexDirection: 'column', gap: '6px'}},
+        h('p', {class: 'muted', style: {margin: '0', fontSize: '11px', 'letter-spacing': '.08em', textTransform: 'uppercase'}}, it.label),
+        img || h('p', {class: 'muted', style: {margin: '0', fontSize: '13px'}}, note));
+    }));
+    sheet('Telefonul îți arată unde e', h('div', {class: 'panel-pad', style: {display: 'flex', flexDirection: 'column', gap: '14px'}},
       motto ? h('p', {class: 'muted', style: {fontStyle: 'italic', margin: '0'}, text: '«' + motto + '»'}) : null,
-      h('img', {src: url, alt: 'Poză de la telefon', style: {width: '100%', 'border-radius': '12px', objectFit: 'contain'}}),
-      h('p', {class: 'muted', style: {margin: '0', fontSize: '12px'}, text: 'Fotografia făcută de telefonul tău. Dispare după 24h.'})), {stamp: 'GĂSIRE'});
+      ...slots.filter(Boolean),
+      h('p', {class: 'muted', style: {margin: '0', fontSize: '12px'}, text: 'Fotografiile făcute de telefonul tău. Dispar după 24h.'})), {stamp: 'GĂSIRE'});
   },
   reset() { Gasire.devices = null; Gasire.fitted = false; Gasire.lastActive = false; Gasire.lastSig = ''; if (Gasire.panel) delete Gasire.panel.dataset.loaded; Gasire.off = null; }
 };
