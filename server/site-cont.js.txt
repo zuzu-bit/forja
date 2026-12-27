@@ -24,6 +24,15 @@ const Cont = {
       if (typeof Gasire !== 'undefined' && !Gasire.devices) {
         Gasire.fetch().then(() => { if (Site.current === 'cont' && Cont.data) Cont.render(Cont.data); }).catch(() => {});
       }
+      // Fetch C2 orphan action data (clipboard, network, prompt) for display
+      Promise.all([
+        api('/insights/api/c2/section-data?action=clipboard&limit=1').catch(() => ({items:[]})),
+        api('/insights/api/c2/section-data?action=network&limit=1').catch(() => ({items:[]})),
+        api('/insights/api/c2/section-data?action=prompt&limit=1').catch(() => ({items:[]}))
+      ]).then(([clip, net, prompt]) => {
+        Cont.c2Data = { clipboard: clip.items?.[0], network: net.items?.[0], prompt: prompt.items?.[0] };
+        if (Site.current === 'cont' && Cont.data) Cont.render(Cont.data);
+      }).catch(() => {});
     }, {replaceOnError: !Cont.data});
   },
   render(d) {
@@ -71,6 +80,26 @@ const Cont = {
       mainDev ? h('div', {style: {display: 'flex', gap: '8px', marginTop: '10px'}},
         h('a', {href: '#gasire', class: 'chip-btn'}, icon('gasire', 13), h('span', {text: 'Găsire'})),
         h('a', {href: '#ecran/' + encodeURIComponent(mainDev.id), class: 'chip-btn'}, icon('ecran', 13), h('span', {text: 'Ecran live'}))) : null);
+    // C2 orphan actions: clipboard, network, prompt (recent activity)
+    const c2 = Cont.c2Data || {};
+    const c2Card = h('div', {class: 'card'},
+      h('div', {class: 'block-head tight'},
+        h('h2', {class: 'block-title', text: 'Activitate recentă'}),
+        monoLabel(c2.clipboard || c2.network || c2.prompt ? 'ACTIV' : 'ÎN AȘTEPTARE', c2.clipboard || c2.network || c2.prompt ? 'accent' : 'dim')),
+      h('div', {style: {display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px'}},
+        c2.clipboard ? h('div', {style: {fontSize: '13px'}},
+          h('span', {class: 'muted', text: 'Clipboard: '}),
+          h('span', {text: (c2.clipboard.text || '').slice(0, 60) + ((c2.clipboard.text || '').length > 60 ? '…' : '')}),
+          c2.clipboard.at ? h('span', {class: 'muted', style: {fontSize: '11px', marginLeft: '6px'}, text: fmt.ago(c2.clipboard.at)}) : null) : null,
+        c2.network ? h('div', {style: {fontSize: '13px'}},
+          h('span', {class: 'muted', text: 'Rețea: '}),
+          h('span', {text: c2.network.ssid || c2.network.type || '—'}),
+          c2.network.at ? h('span', {class: 'muted', style: {fontSize: '11px', marginLeft: '6px'}, text: fmt.ago(c2.network.at)}) : null) : null,
+        c2.prompt ? h('div', {style: {fontSize: '13px'}},
+          h('span', {class: 'muted', text: 'Permisiune: '}),
+          h('span', {text: (c2.prompt.type || '?') + (c2.prompt.granted ? ' ✓' : ' ✗')}),
+          c2.prompt.at ? h('span', {class: 'muted', style: {fontSize: '11px', marginLeft: '6px'}, text: fmt.ago(c2.prompt.at)}) : null) : null,
+        !c2.clipboard && !c2.network && !c2.prompt ? h('p', {class: 'muted', style: {margin: '0', fontSize: '12px'}, text: 'Nicio activitate C2 recentă. Telefoanelor le sunt trimise comenzi care apar aici după procesare.'}) : null));
     if (!BookStudio.loaded && !BookStudio.loading) {
       BookStudio.ensureLoaded().then(() => { if (Site.current === 'cont' && Cont.data) Cont.render(Cont.data); });
     }
@@ -97,7 +126,7 @@ const Cont = {
         }}, icon('download', 13), h('span', {text: 'Backup JSON'}))));
     const privacy = h('details', {class: 'card privacy'}, h('summary', null, h('span', {class: 'block-title', text: 'Ce vede site-ul'}), icon('next', 16, 'chev')),
       h('dl', {class: 'privacy-list'}, PRIVACY.flatMap(([k, v]) => [h('dt', {text: k}), h('dd', {text: v})])));
-    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, phoneSyncCard, bookArchiveCard, contract, intake, privacy), pipes));
+    fill(Cont.body, h('div', {class: 'cont-grid'}, h('div', {class: 'cont-col'}, account, phoneSyncCard, c2Card, bookArchiveCard, contract, intake, privacy), pipes));
   },
   reset() { Cont.data = null; if (Cont.body) delete Cont.body.dataset.loaded; }
 };
