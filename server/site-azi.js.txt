@@ -9,7 +9,16 @@ const Azi = {
   },
   /** O dată la intrare, pentru punctele de stare din navigare. */
   prefetch() { if (!Azi.data) Azi.fetch().then(d => { if (d) { Site.setLinks(d.links); Viu.renderHud(); } }).catch(() => {}); },
-  async fetch() { const d = await api('/insights/api/azi'); Azi.data = d; if (d?.me) Site.setMe(d.me); return d; },
+  async fetch() {
+    const [d, op] = await Promise.all([
+      api('/insights/api/azi'),
+      api('/v2/op-order').catch(() => null)
+    ]);
+    Azi.data = d;
+    if (op && typeof op === 'object') OpPlan.ingest(op);
+    if (d?.me) Site.setMe(d.me);
+    return d;
+  },
   load(first) {
     return loadInto('azi', Azi.body, () => Azi.fetch(), d => { Site.setLinks(d.links); Azi.render(d); }, {replaceOnError: first});
   },
@@ -119,15 +128,604 @@ const Azi = {
         h('a', {href: '#teren', class: 'chip-btn', onclick: () => Sfx.tap()}, icon('teren', 14), h('span', {text: 'Teren și ceață'})),
         h('a', {href: '#arena', class: 'chip-btn', onclick: () => Sfx.tap()}, icon('arena', 14), h('span', {text: 'Arena tactică'}))));
 
+    const flowBlock = OpPlan.render(d, info);
     const links = h('div', {class: 'links'}, (d.links || []).map(l => linkTile(l)));
     fill(Azi.body,
       vatraBanner,
       h('div', {class: 'azi-grid'}, h('div', {class: 'azi-tiles'}, ratie, mars, somn), side),
+      flowBlock,
       h('div', {class: 'vatra-mid'}, questCard, rhythmCard),
       h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Legături'}), monoLabel(fmt.day(Date.now()).toUpperCase())),
       links);
   },
-  reset() { Azi.data = null; if (Azi.body) delete Azi.body.dataset.loaded; }
+  reset() { Azi.data = null; OpPlan.reset(); if (Azi.body) delete Azi.body.dataset.loaded; }
+};
+
+// ── FORJA 5.7 · Filmul zilei tale de azi (Pasul 1) & Planul de mâine cu Casca (Pasul 2) ──
+const OP_POSTURE_META = {
+  ASSAULT_FOCUS: {
+    title: '💪 Zi de tras tare',
+    tag: 'Am examen sau proiect greu',
+    tagColor: '#FF8A75',
+    desc: '3 obiective clare + blochează distragerile',
+    outfit: 'Ținută: Cască & Vestă tactică',
+    phoneTitle: '💪 AZI TRAGEM TARE',
+    phoneColor: '#FF8A75',
+    phoneBg: '#1B1213',
+    phoneBorder: 'rgba(255,107,87,.45)',
+    btnBg: '#FF6B57',
+    btnText: '#0A0A0B'
+  },
+  GARRISON_STEADY: {
+    title: '⚖️ Zi normală, echilibrată',
+    tag: 'Rutină fără stres',
+    tagColor: '#8AA373',
+    desc: 'Ritm constant, puțină mișcare și pază la ora vulnerabilă',
+    outfit: 'Ținută: Capelă & Geacă de teren',
+    phoneTitle: '⚖️ ZI ECHILIBRATĂ',
+    phoneColor: '#8AA373',
+    phoneBg: '#131912',
+    phoneBorder: 'rgba(111,133,90,.5)',
+    btnBg: '#4A5D3A',
+    btnText: '#FFFFFF'
+  },
+  BIVOUAC_RECOVERY: {
+    title: '🧘‍♀️ Zi ușoară, de refacere',
+    tag: 'Sunt obosită / stresată',
+    tagColor: '#9DBFE8',
+    desc: 'Fără cronometre stresante + 1 min respirație calmă',
+    outfit: 'Ținută: Fără cască · Hanorac comod',
+    phoneTitle: '🧘‍♀️ ZI UȘOARĂ DE REFACERE',
+    phoneColor: '#9DBFE8',
+    phoneBg: '#101722',
+    phoneBorder: 'rgba(157,191,232,.45)',
+    btnBg: '#273A52',
+    btnText: '#E5F0FF'
+  },
+  LEAVE_DIPLOMATIC: {
+    title: '✨ Am o ieșire / întâlnire',
+    tag: 'Seară liberă în oraș',
+    tagColor: '#F3B952',
+    desc: 'Oprește notificările de sarcini diseară',
+    outfit: 'Ținută: Uniformă elegantă de oraș',
+    phoneTitle: '✨ SEARĂ LIBERĂ ÎN ORAȘ',
+    phoneColor: '#F3B952',
+    phoneBg: '#1B170F',
+    phoneBorder: 'rgba(243,185,82,.5)',
+    btnBg: '#F3B952',
+    btnText: '#0A0A0B'
+  }
+};
+
+const OpPlan = {
+  remote: null,
+  momentIdx: 2,
+  storyTimer: null,
+  choice: 'GARRISON_STEADY',
+  burnoutBlocked: false,
+  forceOverride: false,
+  simTired: false,
+  eventText: '19:00 · Întâlnire în oraș',
+  note: '',
+  bannerMsg: '',
+  initialized: false,
+  ingest(op) {
+    OpPlan.remote = op;
+    if (!OpPlan.initialized && op?.order) {
+      OpPlan.choice = OP_POSTURE_META[op.order.mode] ? op.order.mode : 'GARRISON_STEADY';
+      OpPlan.burnoutBlocked = !!op.order.burnoutProtected;
+      if (op.order.eventText) OpPlan.eventText = op.order.eventText;
+      if (typeof op.order.note === 'string') OpPlan.note = op.order.note;
+      OpPlan.initialized = true;
+    }
+    if (op?.lastReward?.id && !Viu.state.claims[op.lastReward.id]) {
+      Viu.state.claims[op.lastReward.id] = op.lastReward.at || Date.now();
+      Viu.state.bonusXp = (Viu.state.bonusXp || 0) + (op.lastReward.pts || 50);
+      if (op.lastReward.shieldBonus) Viu.state.shields = Math.min(10, (Viu.state.shields || 0) + op.lastReward.shieldBonus);
+      Viu.save(false);
+    }
+  },
+  reset() {
+    clearInterval(OpPlan.storyTimer);
+    OpPlan.storyTimer = null;
+    OpPlan.remote = null;
+    OpPlan.initialized = false;
+    OpPlan.burnoutBlocked = false;
+    OpPlan.forceOverride = false;
+    OpPlan.simTired = false;
+    OpPlan.bannerMsg = '';
+  },
+  localObjectives(mode, burnout, noteText) {
+    const clean = (noteText || '').trim();
+    const remoteObjs = OpPlan.remote?.order?.objectives;
+    if (!clean && Array.isArray(remoteObjs) && remoteObjs.length && OpPlan.remote?.order?.mode === mode && !!OpPlan.remote?.order?.burnoutProtected === !!burnout) {
+      return remoteObjs;
+    }
+    if (clean) {
+      const stripped = clean.replace(/^(?:mâine|maine|azi)\s+(?:vreau\s+să|vreau\s+sa|am\s+de|trebuie\s+să|trebuie\s+sa)\s+/i, '');
+      const parts = stripped.split(/(?:\s*[,;+]\s*|\s+(?:și\s+să|si\s+sa|și|si)\s+)/i).map(s => s.trim()).filter(s => s.length >= 3);
+      if (parts.length) {
+        const cap = burnout ? 2 : 3;
+        return parts.slice(0, cap).map((p, i) => ({id: 'o' + (i + 1), text: p.charAt(0).toUpperCase() + p.slice(1, 72), done: false}));
+      }
+    }
+    if (mode === 'ASSAULT_FOCUS') {
+      return burnout
+        ? [{id: 'o1', text: '1 minut de respirație calmă dimineața', done: false}, {id: 'o2', text: 'Cel mai important lucru (fără grabă)', done: false}]
+        : [{id: 'o1', text: 'Termină obiectivul principal nr. 1', done: false}, {id: 'o2', text: 'Rezolvă partea practică / exercițiile', done: false}, {id: 'o3', text: 'Recapitulare scurtă fără telefon', done: false}];
+    }
+    if (mode === 'BIVOUAC_RECOVERY') return [{id: 'o1', text: '1 minut de respirație ghidată', done: false}, {id: 'o2', text: 'Stingerea mai devreme diseară', done: false}];
+    if (mode === 'LEAVE_DIPLOMATIC') return [{id: 'o1', text: 'Închide treaba cu 90 min înainte de ieșire', done: false}];
+    return [{id: 'o1', text: 'Blocul principal de dimineață', done: false}, {id: 'o2', text: '20 min mișcare sau plimbare', done: false}];
+  },
+  momentsOf(d) {
+    const t = d.today || {}, night = d.night, u = OpPlan.remote?.dayUsage || null;
+    const todayKey = t.date || fmt.keyOf(Date.now());
+    const savedTag = OpPlan.remote?.offlineTags?.[todayKey] || null;
+    const pad2 = n => String(n).padStart(2, '0') + ':00';
+
+    // 1. Dimineața (Somn)
+    let m0;
+    if (night && night.minutes > 0) {
+      const p = fmt.durParts(night.minutes);
+      const short = night.minutes < 330;
+      m0 = {
+        kicker: (night.endAt ? fmt.time(night.endAt) : '07:30') + ' · Dimineața',
+        main: `😴 ${p.h}h ${String(p.m).padStart(2, '0')}m somn`,
+        sub: short ? 'Somn scurt · menajăm energia' : (night.score >= 75 ? 'Odihnă bună · scor ' + fmt.int(night.score) : 'Odihnă medie · scor ' + fmt.int(night.score)),
+        tone: 'tone-blue', mode: short ? 'BIVOUAC_RECOVERY' : 'GARRISON_STEADY', color: '#9DBFE8',
+        text: short
+          ? `„Azi-noapte ai dormit doar ${p.h}h ${p.m}m. Casca are grijă să nu te suprasoliciți azi și mâine.”`
+          : `„Ai dormit ${p.h} ore și ${p.m} minute (scor ${fmt.int(night.score)}). Bază solidă pentru ziua ta.”`
+      };
+    } else {
+      m0 = {
+        kicker: 'Dimineața · Somn',
+        main: '😴 Fără somn măsurat',
+        sub: 'Pornește Somn diseară',
+        tone: 'tone-blue', mode: 'BIVOUAC_RECOVERY', color: '#9DBFE8',
+        text: '„Nu am găsit o sesiune de somn azi-noapte. Diseară poți apăsa «Mă culc» ca să știm exact câtă energie ai.”'
+      };
+    }
+
+    // 2. La treabă (Focus & Mișcare)
+    const concToday = (Concentrare.data?.days || [])[0];
+    const focusMin = concToday?.focusMin || (u?.forjaMin || 0);
+    const hits = concToday?.hits || 0;
+    let m1;
+    if (focusMin > 0) {
+      m1 = {
+        kicker: '09:00 · La treabă',
+        main: `🛡️ ${fmt.dur(focusMin)} în FORJA`,
+        sub: hits > 0 ? `${fmt.int(hits)}× distrageri oprite` : 'Concentrare păstrată',
+        tone: 'tone-green', mode: 'ASSAULT_FOCUS', color: '#2FBE71',
+        text: `„Ai adunat ${fmt.dur(focusMin)} de concentrare azi${hits > 0 ? ` și ai oprit ${fmt.int(hits)} încercări de distragere` : ''}. Foarte bine ținut ritmul.”`
+      };
+    } else if ((t.moveMin || 0) > 0) {
+      m1 = {
+        kicker: 'Activitate · Azi',
+        main: `🏃 ${fmt.int(t.moveMin)}m mișcare`,
+        sub: t.km > 0 ? `${fmt.dec(t.km, 1)} km parcurși` : `${fmt.int(t.workouts || 1)} antrenament`,
+        tone: 'tone-green', mode: 'ASSAULT_FOCUS', color: '#2FBE71',
+        text: `„Ți-ai făcut deja porția de mișcare azi (${fmt.int(t.moveMin)} minute). Corpul și mintea îți mulțumesc.”`
+      };
+    } else {
+      m1 = {
+        kicker: '09:00 · La treabă',
+        main: '🛡️ Teren deschis',
+        sub: 'Pornește Focus când lucrezi',
+        tone: 'tone-green', mode: 'GARRISON_STEADY', color: '#2FBE71',
+        text: '„Când vrei să lucrezi fără întreruperi, pornește scutul Focus pe telefon și Casca ține distragerile la ușă.”'
+      };
+    }
+
+    // 3. După-amiaza (Ecran & Scroll)
+    const topApp = u?.topApp;
+    const peakH = Number.isInteger(u?.peakHour) ? u.peakHour : 14;
+    const noMoveYet = !(t.moveMin > 0 || t.workouts > 0);
+    let m2;
+    if (topApp && topApp.minutes >= 15) {
+      m2 = {
+        kicker: `${pad2(peakH)} · Ecran`,
+        main: `📱 ${fmt.int(topApp.minutes)}m pe ${topApp.label}`,
+        sub: noMoveYet ? 'Încă fără mișcare azi' : `Vârf la ora ${pad2(peakH)}`,
+        tone: 'tone-red', mode: 'BIVOUAC_RECOVERY', color: '#FF6B57',
+        text: `„În jurul orei ${pad2(peakH)} ai stat mai mult pe ${topApp.label} (${fmt.int(topApp.minutes)} min)${noMoveYet ? ', iar mișcarea a rămas nefăcută' : ''}. Nicio vinovăție — gradul tău rămâne intact, iar mâine punem pază la ${pad2(peakH)}.”`
+      };
+    } else {
+      m2 = {
+        kicker: `${pad2(peakH)} · Ecran`,
+        main: u && u.totalMin > 0 ? `📱 ${fmt.int(u.totalMin)}m ecran total` : '📱 Fără exces de scroll',
+        sub: noMoveYet ? 'Adaugă 15m plimbare azi' : 'Atenție bine păzită',
+        tone: 'tone-red', mode: 'GARRISON_STEADY', color: '#FF6B57',
+        text: '„Nicio aplicație nu ți-a furat ore întregi azi. Păstrăm același echilibru și mâine.”'
+      };
+    }
+
+    // 4. Offline (Fără ecran + +20 XP la 1 click)
+    const win = u?.offlineWindow;
+    const winLabel = win ? `${pad2(win.fromHour)}–${pad2(win.toHour)}` : 'Azi · Offline';
+    const m3 = {
+      kicker: win ? `${pad2(win.fromHour)} · Offline` : 'Offline · Viață reală',
+      main: savedTag ? savedTag.label : (win ? `🌿 ${win.hours}h fără ecran` : '🌿 Timp fără telefon'),
+      sub: savedTag ? '✓ +20 XP adăugate' : 'Apasă pt. +20 XP',
+      tone: 'tone-amber', mode: 'GARRISON_STEADY', color: '#F3B952', offline: true, savedTag,
+      text: savedTag
+        ? `„Perfect — pentru timpul petrecut fără telefon (${winLabel}) ai notat: ${savedTag.label}. Viață reală trăită din plin.”`
+        : `„${win ? `Între ${winLabel} n-ai atins aproape deloc telefonul (${win.hours} ore).` : 'Ai avut momente bune departe de ecran azi.'} Apasă un buton ca să-mi spui ce făceai și primești +20 XP:”`
+    };
+
+    return {moments: [m0, m1, m2, m3], peakH, todayKey};
+  },
+  render(d, info) {
+    const {moments, peakH, todayKey} = OpPlan.momentsOf(d);
+    if (OpPlan.momentIdx < 0 || OpPlan.momentIdx > 3) OpPlan.momentIdx = 2;
+    const realSleepMin = d.night?.minutes || 0;
+    const effectiveSleepMin = OpPlan.simTired ? 270 : realSleepMin;
+    const isLowSleep = effectiveSleepMin > 0 && effectiveSleepMin < 330;
+
+    const storyMascotSlot = h('div', {style: {width: '54px', height: '54px', flex: 'none'}});
+    const storyTextEl = h('p', {class: 'story-text'});
+    const offlineBtnsWrap = h('div', {class: 'offline-tags'});
+    const nodeButtons = moments.map((m, idx) =>
+      h('button', {
+        type: 'button',
+        class: 'story-node ' + m.tone + (idx === OpPlan.momentIdx ? ' active' : ''),
+        onclick: ev => selectStory(idx, ev)
+      },
+        h('span', {class: 'story-kicker', text: m.kicker}),
+        h('span', {class: 'story-main', text: m.main}),
+        h('span', {class: 'story-sub', text: m.sub})));
+
+    const markOffline = async (label, ev) => {
+      Sfx.spark();
+      const rect = ev?.currentTarget?.getBoundingClientRect?.();
+      Sparks.burst(rect ? rect.left + rect.width / 2 : undefined, rect ? rect.top + rect.height / 2 : undefined, '#2FBE71', 16);
+      try {
+        const res = await api('/v2/op-order/offline-tag', {method: 'POST', body: {date: todayKey, label}});
+        if (res) OpPlan.remote = res;
+        const cid = 'offline:' + todayKey;
+        if (!Viu.state.claims[cid]) {
+          Viu.state.claims[cid] = Date.now();
+          Viu.state.bonusXp = (Viu.state.bonusXp || 0) + 20;
+          Viu.save();
+          toast('+20 XP pentru timpul fără telefon.', true);
+        }
+      } catch {
+        toast('Nu am putut salva eticheta acum.');
+      }
+      OpPlan.momentIdx = 3;
+      if (Site.current === 'azi' && Azi.data) Azi.render(Azi.data);
+    };
+
+    const selectStory = (idx, ev) => {
+      OpPlan.momentIdx = idx;
+      const m = moments[idx];
+      if (ev) Sfx.tap();
+      nodeButtons.forEach((btn, i) => btn.classList.toggle('active', i === idx));
+      fill(storyMascotSlot, mascotPosture(m.mode, 54));
+      storyTextEl.textContent = m.text;
+      offlineBtnsWrap.replaceChildren();
+      if (m.offline && !m.savedTag) {
+        offlineBtnsWrap.hidden = false;
+        offlineBtnsWrap.append(
+          h('button', {type: 'button', class: 'offline-tag-btn', onclick: e => markOffline('🏃 Mișcare', e), text: '🏃 Mișcare (+20 XP)'}),
+          h('button', {type: 'button', class: 'offline-tag-btn', onclick: e => markOffline('📚 Învățam', e), text: '📚 Învățam (+20 XP)'}),
+          h('button', {type: 'button', class: 'offline-tag-btn', onclick: e => markOffline('☕ În oraș', e), text: '☕ În oraș (+20 XP)'}));
+      } else {
+        offlineBtnsWrap.hidden = true;
+      }
+      if (ev?.currentTarget?.getBoundingClientRect) {
+        const r = ev.currentTarget.getBoundingClientRect();
+        Sparks.burst(r.left + r.width / 2, r.top + r.height / 2, m.color, 10);
+      }
+    };
+
+    const playStory = () => {
+      Sfx.tap();
+      clearInterval(OpPlan.storyTimer);
+      let idx = 0;
+      selectStory(0);
+      OpPlan.storyTimer = setInterval(() => {
+        idx++;
+        if (idx >= 4) { clearInterval(OpPlan.storyTimer); OpPlan.storyTimer = null; return; }
+        selectStory(idx);
+      }, 1050);
+    };
+
+    selectStory(OpPlan.momentIdx);
+
+    const step1Card = h('section', {class: 'card flow-card', 'data-op-step': '1'},
+      h('div', {class: 'flow-head'},
+        h('div', {class: 'flow-title-row'},
+          h('span', {class: 'flow-step-num', text: '1'}),
+          h('h2', {class: 'flow-title', text: 'Filmul zilei tale de azi'})),
+        h('button', {type: 'button', class: 'chip-btn', 'data-play-story': '1', onclick: playStory},
+          h('span', {text: '▶ Povestea (4s)'}))),
+      h('div', {class: 'story-grid'}, nodeButtons),
+      h('div', {class: 'story-bubble'},
+        storyMascotSlot,
+        h('div', {class: 'story-bubble-body'}, storyTextEl, offlineBtnsWrap)));
+
+    // ── Pasul 2: Alegerea zilei de mâine + Previzualizarea telefonului ──
+    const phoneHost = h('div', {class: 'phone-shell'});
+    const burnoutBox = h('div', {class: 'flow-burnout', hidden: !OpPlan.burnoutBlocked});
+    const eventInput = h('input', {
+      type: 'text',
+      class: 'flow-input',
+      style: {maxWidth: '220px', padding: '7px 10px'},
+      value: OpPlan.eventText,
+      oninput: e => { OpPlan.eventText = e.target.value; drawPhone(); }
+    });
+    const eventBox = h('div', {class: 'flow-extra-box', hidden: OpPlan.choice !== 'LEAVE_DIPLOMATIC'},
+      h('span', {style: {fontWeight: '700', fontSize: '12.5px', color: '#F3B952'}, text: '✨ La ce oră ai ieșirea?'}),
+      eventInput);
+    const noteInput = h('input', {
+      type: 'text',
+      class: 'flow-input',
+      placeholder: 'Opțional: scrie un gând scurt (ex. mâine termin proiectul și rezolv 2 subiecte)…',
+      value: OpPlan.note,
+      oninput: e => { OpPlan.note = e.target.value; drawPhone(); }
+    });
+    const rewardBanner = h('div', {class: 'flow-reward-banner', hidden: !OpPlan.bannerMsg, text: OpPlan.bannerMsg});
+
+    const choiceButtons = {};
+    const updateChoiceClasses = () => {
+      for (const k of Object.keys(OP_POSTURE_META)) {
+        choiceButtons[k].className = 'posture-choice' + (OpPlan.choice === k ? ' sel-' + k : '');
+      }
+      eventBox.hidden = OpPlan.choice !== 'LEAVE_DIPLOMATIC';
+      burnoutBox.hidden = !OpPlan.burnoutBlocked;
+      if (OpPlan.burnoutBlocked) {
+        const sp = fmt.durParts(effectiveSleepMin || 270);
+        fill(burnoutBox,
+          h('span', {style: {fontSize: '18px'}, text: '🛡️'}),
+          h('div', null,
+            h('b', {style: {color: '#FF8A75'}, text: 'Casca te protejează de epuizare: '}),
+            `Ai dormit doar ${sp.h}h ${String(sp.m).padStart(2, '0')}m. Ca să nu clachezi la prânz, am setat `,
+            h('b', {text: 'dimineață ușoară cu 1 minut de respirație'}),
+            ' și doar ',
+            h('b', {text: '2 obiective scurte'}),
+            '. ',
+            h('button', {
+              type: 'button',
+              class: 'flow-override-btn',
+              onclick: () => {
+                OpPlan.forceOverride = true;
+                OpPlan.burnoutBlocked = false;
+                OpPlan.choice = 'ASSAULT_FOCUS';
+                updateChoiceClasses();
+                drawPhone();
+              },
+              text: 'Am examen, păstrează Zi de tras tare'
+            })));
+      }
+    };
+
+    const pickPosture = (mode, ev) => {
+      const low = (OpPlan.simTired ? 270 : realSleepMin) > 0 && (OpPlan.simTired ? 270 : realSleepMin) < 330;
+      if (mode === 'ASSAULT_FOCUS' && low && !OpPlan.forceOverride) {
+        OpPlan.choice = 'BIVOUAC_RECOVERY';
+        OpPlan.burnoutBlocked = true;
+        Sfx.tone(250, 140, 0.18, 'triangle', 0.06);
+      } else {
+        OpPlan.choice = mode;
+        OpPlan.burnoutBlocked = false;
+        if (mode !== 'ASSAULT_FOCUS') OpPlan.forceOverride = false;
+        Sfx.tap();
+        if (ev?.currentTarget?.getBoundingClientRect) {
+          const r = ev.currentTarget.getBoundingClientRect();
+          Sparks.burst(r.left + r.width / 2, r.top + r.height / 2, '#F3B952', 12);
+        }
+      }
+      updateChoiceClasses();
+      drawPhone();
+    };
+
+    for (const [k, meta] of Object.entries(OP_POSTURE_META)) {
+      const descText = k === 'GARRISON_STEADY'
+        ? `Ritm constant, puțină mișcare și pază la ${String(peakH).padStart(2, '0')}:00`
+        : meta.desc;
+      choiceButtons[k] = h('button', {
+        type: 'button',
+        class: 'posture-choice' + (OpPlan.choice === k ? ' sel-' + k : ''),
+        'data-posture': k,
+        onclick: ev => pickPosture(k, ev)
+      },
+        mascotPosture(k, 52),
+        h('div', {class: 'posture-meta'},
+          h('span', {class: 'posture-name', text: meta.title}),
+          h('span', {class: 'posture-tag', style: {color: meta.tagColor}, text: meta.tag}),
+          h('span', {class: 'posture-desc', text: descText})));
+    }
+
+    const drawPhone = () => {
+      const meta = OP_POSTURE_META[OpPlan.choice] || OP_POSTURE_META.GARRISON_STEADY;
+      const objs = OpPlan.localObjectives(OpPlan.choice, OpPlan.burnoutBlocked, OpPlan.note);
+      const actDone = !!(OpPlan.remote?.order?.actionDone && OpPlan.remote?.order?.mode === OpPlan.choice);
+      const padH = String(peakH).padStart(2, '0') + ':00';
+
+      const planBox = h('div', {
+        class: 'phone-plan-box',
+        style: {background: meta.phoneBg, borderColor: meta.phoneBorder}
+      },
+        h('div', {class: 'flow-head'},
+          h('span', {class: 'mono', style: {color: meta.phoneColor, fontWeight: '800'}, text: meta.phoneTitle}),
+          h('span', {class: 'mono dim', text: OpPlan.choice === 'LEAVE_DIPLOMATIC' ? 'FĂRĂ ALERTE' : OpPlan.choice === 'BIVOUAC_RECOVERY' ? 'FĂRĂ PRESIUNE' : 'PE S23'})));
+
+      if (OpPlan.choice === 'LEAVE_DIPLOMATIC') {
+        planBox.append(
+          h('div', {class: 'phone-obj-row'},
+            h('b', {text: OpPlan.eventText || '19:00 · Întâlnire în oraș'}),
+            h('span', {class: 'mono', style: {color: '#F3B952'}, text: 'Diseară'})),
+          h('p', {class: 'muted', style: {fontSize: '12px', margin: '0'}, text: '„Cu 90 min înainte opresc alertele de sarcini ca să te bucuri liniștită de seară.”'}));
+      } else if (OpPlan.choice === 'BIVOUAC_RECOVERY') {
+        planBox.append(
+          h('p', {class: 'muted', style: {fontSize: '12px', margin: '0'}, text: '„Azi ne încărcăm bateriile. Cronometrele de presiune stau ascunse.”'}));
+      }
+
+      objs.forEach(o => {
+        planBox.append(
+          h('label', {class: 'phone-obj-row'},
+            h('span', {style: {display: 'flex', alignItems: 'center', gap: '7px'}},
+              h('input', {
+                type: 'checkbox',
+                checked: !!o.done,
+                onchange: async e => {
+                  o.done = e.target.checked;
+                  Sfx.tap();
+                  try {
+                    const r = await api('/v2/op-order/progress', {method: 'PATCH', body: {objectiveId: o.id, done: o.done}});
+                    if (r) {
+                      OpPlan.remote = r;
+                      if (r.bonusPts > 0) {
+                        Viu.state.bonusXp = (Viu.state.bonusXp || 0) + r.bonusPts;
+                        Viu.save();
+                        toast('+' + r.bonusPts + ' XP pentru obiectiv bifat.', true);
+                      }
+                    }
+                  } catch { /* sincronizat la salvare */ }
+                }
+              }),
+              h('span', {text: o.text})),
+            h('b', {style: {color: '#F3B952', fontSize: '11.5px'}, text: '+15 pct'})));
+      });
+
+      const btnLabel = OpPlan.choice === 'ASSAULT_FOCUS'
+        ? (actDone ? '✓ Scutul Focus este activ pe telefon' : '🛡️ Pe telefon: 1 tap blochează distragerile')
+        : OpPlan.choice === 'BIVOUAC_RECOVERY'
+          ? (actDone ? '✓ Respirație finalizată (+25 pct)' : '🌬️ Pe telefon: 1 minut respirație calmă')
+          : OpPlan.choice === 'LEAVE_DIPLOMATIC'
+            ? (actDone ? '✓ Seara este protejată (0 alerte)' : '✨ Pe telefon: 1 tap oprește alertele diseară')
+            : (actDone ? `✓ Paza de la ${padH} e pregătită` : `🛡️ Pe telefon: pază la ora ${padH}`);
+
+      planBox.append(
+        h('div', {
+          class: 'phone-act-btn',
+          style: {background: actDone ? '#1F3322' : meta.btnBg, color: actDone ? '#2FBE71' : meta.btnText},
+          text: btnLabel
+        }));
+
+      fill(phoneHost,
+        h('div', {class: 'flow-head', style: {fontSize: '11.5px'}},
+          h('span', {class: 'mono dim', text: 'PANOU „AZI” · S23'}),
+          h('span', {style: {color: '#2FBE71', fontWeight: '700'}, text: '● Sincronizat cu contul tău'})),
+        h('div', {class: 'phone-casca-bar'},
+          mascotPosture(OpPlan.choice, 58),
+          h('div', {style: {minWidth: '0', flex: '1'}},
+            h('div', {class: 'mono', style: {color: '#8AA373', fontSize: '10.5px'}, text: 'CASCA · ' + info.rank.name.toUpperCase()}),
+            h('div', {style: {color: '#F3B952', fontWeight: '700', fontSize: '12px', marginTop: '2px'}, text: meta.outfit}),
+            h('div', {style: {marginTop: '6px'}}, bar(info.pct, 'amber')))),
+        planBox);
+    };
+
+    const saveBtnLabel = h('span', {
+      text: OpPlan.remote?.lastReward && OpPlan.remote?.claims?.['plan:' + todayKey]
+        ? '✓ Actualizează planul pe telefon (bonusul de azi e încasat)'
+        : 'Trimite planul pe telefon & deschide cufărul zilei (+50..+90 pct)'
+    });
+
+    const savePlan = async ev => {
+      const requested = OpPlan.burnoutBlocked && !OpPlan.forceOverride ? 'ASSAULT_FOCUS' : OpPlan.choice;
+      try {
+        const res = await api('/v2/op-order', {
+          method: 'PUT',
+          body: {
+            mode: requested,
+            sleepMinutes: OpPlan.simTired ? 270 : realSleepMin,
+            readiness: info.readiness.score,
+            forceOverride: OpPlan.forceOverride,
+            eventText: OpPlan.eventText,
+            note: OpPlan.note,
+            vulnerableHour: peakH
+          }
+        });
+        if (!res) return;
+        OpPlan.remote = res;
+        OpPlan.choice = res.order?.mode || OpPlan.choice;
+        OpPlan.burnoutBlocked = !!res.order?.burnoutProtected;
+        updateChoiceClasses();
+        drawPhone();
+
+        const rw = res.lastReward;
+        if (res.rewardGranted && rw) {
+          if (!Viu.state.claims[rw.id]) {
+            Viu.state.claims[rw.id] = rw.at || Date.now();
+            Viu.state.bonusXp = (Viu.state.bonusXp || 0) + (rw.pts || 50);
+            if (rw.shieldBonus) Viu.state.shields = Math.min(10, (Viu.state.shields || 0) + rw.shieldBonus);
+            Viu.save();
+          }
+          OpPlan.bannerMsg = rw.tier === 'EPIC'
+            ? `🔥 Cufăr EPIC: +${rw.pts} puncte pentru Casca și 1 Scut. Planul a plecat pe telefon.`
+            : rw.tier === 'RAR'
+              ? `🌟 Cufăr RAR: +${rw.pts} puncte în Cazarmă. Planul e sincronizat pe telefon.`
+              : `🎁 +${rw.pts} puncte adăugate pentru Casca. Planul e pregătit pe telefon.`;
+          Sfx.spark();
+        } else {
+          OpPlan.bannerMsg = '✓ Planul a fost actualizat și trimis pe telefon.';
+          Sfx.stamp();
+        }
+        rewardBanner.textContent = OpPlan.bannerMsg;
+        rewardBanner.hidden = false;
+        saveBtnLabel.textContent = '✓ Actualizează planul pe telefon (bonusul de azi e încasat)';
+        if (ev?.currentTarget?.getBoundingClientRect) {
+          const r = ev.currentTarget.getBoundingClientRect();
+          Sparks.burst(r.left + r.width / 2, r.top + r.height / 2, '#F3B952', 18);
+        }
+      } catch {
+        toast('Planul nu a putut fi trimis acum. Reîncearcă.');
+      }
+    };
+
+    const tiredToggle = realSleepMin > 0 && realSleepMin < 330 ? null : h('label', {
+      style: {display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', color: 'var(--dim)', cursor: 'pointer'}
+    },
+      h('input', {
+        type: 'checkbox',
+        checked: OpPlan.simTired,
+        onchange: e => {
+          OpPlan.simTired = e.target.checked;
+          if (OpPlan.simTired && OpPlan.choice === 'ASSAULT_FOCUS' && !OpPlan.forceOverride) {
+            pickPosture('ASSAULT_FOCUS');
+          } else if (!OpPlan.simTired && OpPlan.burnoutBlocked) {
+            OpPlan.burnoutBlocked = false;
+            OpPlan.choice = 'ASSAULT_FOCUS';
+            updateChoiceClasses();
+            drawPhone();
+          }
+        }
+      }),
+      h('span', {text: 'Test somn 4h 30m'}));
+
+    updateChoiceClasses();
+    drawPhone();
+
+    const step2Card = h('section', {class: 'card flow-card', 'data-op-step': '2'},
+      h('div', {class: 'flow-head'},
+        h('div', {class: 'flow-title-row'},
+          h('span', {class: 'flow-step-num amber', text: '2'}),
+          h('h2', {class: 'flow-title', text: 'Cum vrei să-ți configureze Casca telefonul?'})),
+        tiredToggle),
+      h('div', {class: 'posture-grid'}, Object.values(choiceButtons)),
+      eventBox,
+      burnoutBox,
+      noteInput,
+      h('button', {type: 'button', class: 'flow-save-btn', 'data-save-op': '1', onclick: savePlan},
+        h('span', {text: '🎁'}),
+        saveBtnLabel),
+      rewardBanner);
+
+    const previewCard = h('aside', {class: 'card phone-preview-card'},
+      h('div', {class: 'block-head tight'},
+        h('h2', {class: 'block-title', text: 'Cum apare pe telefon'}),
+        monoLabel('LIVE PE S23', 'accent')),
+      h('p', {class: 'muted', style: {fontSize: '12.5px', margin: '0'}, text: 'Apare ca un singur card curat sub Casca, pe ecranul „Azi”. Tot restul aplicației rămâne neschimbat.'}),
+      phoneHost);
+
+    return h('div', {class: 'day-flow-wrap'},
+      h('div', {class: 'day-flow-col'}, step1Card, step2Card),
+      previewCard);
+  }
 };
 function macro(letter, grams) { return h('span', {class: 'macro'}, h('i', {text: letter}), h('b', {text: fmt.int(grams || 0)}), 'g'); }
 function linkTile(l) {

@@ -175,6 +175,10 @@ fun DashboardScreen(
             com.forja.app.feature.soldier.SoldierCard(Modifier.padding(horizontal = 20.dp), onOpen = onOpenSoldier)
             Spacer(Modifier.height(12.dp))
 
+            // Planul zilei cu Casca (5.7): ținuta operațională a zilei, obiectivele scurte și acțiunea cu 1 atingere.
+            OpOrderCard(Modifier.padding(horizontal = 20.dp), onOpenModule = onOpenModule)
+            Spacer(Modifier.height(12.dp))
+
             // Motivația zilei — imagine + citat, cu ghidul care „dansează"
             MotivationCard()
             Spacer(Modifier.height(12.dp))

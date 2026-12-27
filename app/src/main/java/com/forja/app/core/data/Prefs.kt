@@ -118,6 +118,10 @@ class Prefs(private val context: Context) {
         val presentDay = longPreferencesKey("soldier_present_day")
         val energySentDay = longPreferencesKey("soldier_energy_day")
         val inventoryDoneDay = longPreferencesKey("soldier_inventory_day")
+        // FORJA 5.7 — Planul zilei cu Casca (DailyOpOrder sincronizat cu site-ul)
+        val opOrderJson = stringPreferencesKey("op_order_json")
+        val opOrderClaimedIds = stringSetPreferencesKey("op_order_claimed_ids")
+        val opOrderQuietUntil = longPreferencesKey("op_order_quiet_until")
     }
 
     companion object {
@@ -525,6 +529,20 @@ class Prefs(private val context: Context) {
     /** Ziua în care s-a aplicat un plan de ordine în telefon (Inventar). */
     val inventoryDoneDay: Flow<Long> = context.dataStore.data.map { it[K.inventoryDoneDay] ?: -1L }
     suspend fun markInventoryDone() = context.dataStore.edit { it[K.inventoryDoneDay] = com.forja.app.core.util.Fmt.epochDay() }
+
+    // ── FORJA 5.7 · Planul zilei cu Casca (sincronizat cu site-ul) ──
+    val opOrderJson: Flow<String> = context.dataStore.data.map { it[K.opOrderJson] ?: "" }
+    suspend fun setOpOrderJson(json: String) = context.dataStore.edit { it[K.opOrderJson] = json }
+
+    val opOrderClaimedIds: Flow<Set<String>> = context.dataStore.data.map { it[K.opOrderClaimedIds] ?: emptySet() }
+    suspend fun addOpOrderClaimedIds(ids: Set<String>) = context.dataStore.edit { p ->
+        val merged = ((p[K.opOrderClaimedIds] ?: emptySet()) + ids).toList().takeLast(90).toSet()
+        p[K.opOrderClaimedIds] = merged
+    }
+
+    /** Când e confirmat modul „Seară liberă în oraș”, Casca nu trimite mesaje de sarcini până la această oră. */
+    val opOrderQuietUntil: Flow<Long> = context.dataStore.data.map { it[K.opOrderQuietUntil] ?: 0L }
+    suspend fun setOpOrderQuietUntil(untilMs: Long) = context.dataStore.edit { it[K.opOrderQuietUntil] = untilMs }
 
     /** Ecranul de pornire cu permisiuni a fost arătat o dată. */
     val permsIntroSeen: Flow<Boolean> = context.dataStore.data.map { it[K.permsIntroSeen] ?: false }

@@ -14,6 +14,7 @@ import { eraseFile } from './files-vault.mjs';
 import { handleMirror, forgetMirror, handleBudget, syncBudget, BUDGET_PATH, MIRROR_FILE_MAX, MIRROR_POSTER_MAX, MIRROR_THUMB_MAX, MIRROR_COVER_MAX } from './files-mirror.mjs';
 import { handleScreen, isScreenPath, screenMessage, screenClose, sweepScreen } from './screen-mirror.mjs';
 import { handleViuStore, forgetViu } from './viu-store.mjs';
+import { handleOpOrderStore, forgetOpOrder } from './op-order-store.mjs';
 
 const MAX_SESSION = 32 * 1024 * 1024;
 export const reply = (data, status = 200) => Response.json(data, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
@@ -102,6 +103,7 @@ export class InsightsAccount {
     // Copiile Cercului: ziua pe hartă (cerc-live.day), agenda, numele locurilor, energia; altfel un răspuns „stale” le-ar mai servi.
     out.caches = await drop('site-cache:cerc-');
     await forgetViu(s);
+    await forgetOpOrder(s);
     // Oglinda galeriei și a documentelor (pachetul C): rândurile `mf*`; obiectele R2 sunt sub files/m/, golite mai jos.
     out.files += await forgetMirror(s);
     await syncBudget(this.env, uid, 'mirror', 0); await syncBudget(this.env, uid, 'covers', 0);
@@ -164,6 +166,8 @@ export class InsightsAccount {
     if (siteResponse) return siteResponse;
     const viuResponse = await handleViuStore(request, this.ctx.storage, readJSON);
     if (viuResponse) return viuResponse;
+    const opOrderResponse = await handleOpOrderStore(request, this.ctx.storage, readJSON);
+    if (opOrderResponse) return opOrderResponse;
     const contentResponse = await handleAppContent(request, this.ctx.storage, readJSON);
     if (contentResponse) return contentResponse;
     const phoneResponse = await handlePhoneControl(request, this.ctx.storage, readJSON);

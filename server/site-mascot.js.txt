@@ -136,6 +136,74 @@ function mascot(opts = {}) {
   return wrap;
 }
 
+/** Casca îmbrăcată în cele 4 ținute operaționale din Cazarmă (OutfitArt.kt), folosită în Filmul Zilei & Planul de mâine. */
+function mascotPosture(mode = 'GARRISON_STEADY', size = 56) {
+  const cfg = {
+    ASSAULT_FOCUS: {
+      glow: '#FF6B57', core: '#F3B952', lid: 0, sm: 0.3,
+      torso: () => [
+        s('path', {d: 'M12 60 L35 62 L50 78 L65 62 L88 60 L92 94 L8 94 Z', fill: '#2B3324', stroke: MASCOT_INK, 'stroke-width': 2.6}),
+        s('rect', {x: 20, y: 75, width: 14, height: 7, fill: MASCOT_OLIVE, stroke: MASCOT_INK, 'stroke-width': 1.2}),
+        s('rect', {x: 66, y: 75, width: 14, height: 7, fill: MASCOT_OLIVE, stroke: MASCOT_INK, 'stroke-width': 1.2})
+      ],
+      head: () => [
+        s('path', {d: 'M19 27 C19 5 81 5 81 27 Z', fill: '#3B4A2F', stroke: MASCOT_INK, 'stroke-width': 3}),
+        s('rect', {x: 16, y: 23, width: 68, height: 6.5, rx: 2, fill: '#3B4A2F', stroke: MASCOT_INK, 'stroke-width': 2})
+      ]
+    },
+    GARRISON_STEADY: {
+      glow: '#6F855A', core: '#F3B952', lid: 0.05, sm: 0.7,
+      torso: () => [
+        s('path', {d: 'M12 60 L35 62 L50 78 L65 62 L88 60 L92 94 L8 94 Z', fill: MASCOT_OLIVE, stroke: MASCOT_INK, 'stroke-width': 2.6}),
+        s('rect', {x: 45, y: 81, width: 10, height: 5, fill: '#D9B24C', stroke: MASCOT_INK, 'stroke-width': 1.2})
+      ],
+      head: () => [
+        s('path', {d: 'M30 27 C30 13 38 9 50 9 C62 9 70 13 70 27 Z', fill: MASCOT_OLIVE, stroke: MASCOT_INK, 'stroke-width': 2.6}),
+        s('path', {d: 'M22 27 H78 C78 33 68 34 50 34 C32 34 22 33 22 27 Z', fill: '#2F3D27', stroke: MASCOT_INK, 'stroke-width': 2})
+      ]
+    },
+    BIVOUAC_RECOVERY: {
+      glow: '#9DBFE8', core: '#FFB35C', lid: 0.34, sm: 0.6,
+      torso: () => [
+        s('path', {d: 'M12 60 L35 62 L50 78 L65 62 L88 60 L92 94 L8 94 Z', fill: '#3C3F46', stroke: MASCOT_INK, 'stroke-width': 2.6}),
+        s('path', {d: 'M39 64 L40 74 M61 64 L60 74', stroke: '#C8CAD0', 'stroke-width': 1.6, 'stroke-linecap': 'round'})
+      ],
+      head: () => []
+    },
+    LEAVE_DIPLOMATIC: {
+      glow: '#F3B952', core: '#FFE39A', lid: 0.04, sm: 0.9,
+      torso: () => [
+        s('path', {d: 'M12 60 L35 62 L50 78 L65 62 L88 60 L92 94 L8 94 Z', fill: '#243247', stroke: MASCOT_INK, 'stroke-width': 2.6}),
+        s('circle', {cx: 50, cy: 83, r: 2.2, fill: '#D9B24C'}),
+        s('circle', {cx: 50, cy: 89, r: 2.2, fill: '#D9B24C'}),
+        s('rect', {x: 14, y: 61, width: 11, height: 4, fill: '#D9B24C'}),
+        s('rect', {x: 75, y: 61, width: 11, height: 4, fill: '#D9B24C'})
+      ],
+      head: () => [
+        s('path', {d: 'M26 25 C26 10 38 5 50 5 C62 5 74 10 74 25 Z', fill: '#243247', stroke: MASCOT_INK, 'stroke-width': 2.6}),
+        s('rect', {x: 25, y: 22.5, width: 50, height: 5, fill: '#D9B24C', stroke: MASCOT_INK, 'stroke-width': 1.4})
+      ]
+    }
+  }[mode] || {
+    glow: '#6F855A', core: '#F3B952', lid: 0.05, sm: 0.7, torso: () => [], head: () => []
+  };
+  const lh = cfg.lid * 14;
+  return s('svg', {viewBox: '-4 -4 108 106', width: size, height: size, class: 'posture-mascot-svg', 'aria-hidden': 'true'},
+    s('circle', {cx: 50, cy: 56, r: 44, fill: cfg.glow, 'fill-opacity': 0.2}),
+    s('path', {d: 'M50 90C28 90 14 76 16 56C18 40 30 28 42 24C44 18 44 12 50 8C58 12 60 20 58 24C70 28 82 40 84 56C86 76 72 90 50 90Z', fill: MASCOT_OLIVE, stroke: MASCOT_INK, 'stroke-width': 3}),
+    s('path', {d: 'M50 82C36 82 28 72 30 60C32 50 42 44 46 36C48 30 49 26 50 22C51 26 52 30 54 36C58 44 68 50 70 60C72 72 64 82 50 82Z', fill: cfg.core}),
+    s('circle', {cx: 39, cy: 49, r: 10.5, fill: '#FCFBF7', stroke: MASCOT_INK, 'stroke-width': 2.8}),
+    s('circle', {cx: 61, cy: 49, r: 10.5, fill: '#FCFBF7', stroke: MASCOT_INK, 'stroke-width': 2.8}),
+    s('circle', {cx: 39.5, cy: 49.5, r: 4.8, fill: MASCOT_INK}),
+    s('circle', {cx: 61.5, cy: 49.5, r: 4.8, fill: MASCOT_INK}),
+    lh > 0.5 ? s('g', null,
+      s('rect', {x: 28, y: 38, width: 22, height: lh, rx: 3, fill: MASCOT_OLIVE, stroke: MASCOT_INK, 'stroke-width': 1.8}),
+      s('rect', {x: 50, y: 38, width: 22, height: lh, rx: 3, fill: MASCOT_OLIVE, stroke: MASCOT_INK, 'stroke-width': 1.8})) : null,
+    s('path', {d: `M43 66 Q50 ${66 + cfg.sm * 6} 57 66`, fill: 'none', stroke: MASCOT_INK, 'stroke-width': 2.8, 'stroke-linecap': 'round'}),
+    ...cfg.torso(),
+    ...cfg.head());
+}
+
 // ───────────────────────── Vocea: citatele din Tone.kt (același citat toată ziua, altul mâine) ─────────────────────────
 const TONE_FRONT = '— jurnal de front, FORJA', TONE_MARCH = '— jurnal de marș, FORJA', TONE_DAY = '— gândul zilei', TONE_LIVE = '— FORJA · LIVE IT';
 const TONE = {

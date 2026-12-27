@@ -73,6 +73,14 @@ object SoldierStore {
     /** Avansarea a fost sărbătorită. */
     suspend fun promotionSeen(app: ForjaApp) = update(app) { s -> s.copy(promoSeen = s.rank.index) }
 
+    /** Puncte câștigate din Planul Zilei (cufărul de seară, timpul offline, obiectivele bifate): cresc soldul și gradul din Cazarmă. */
+    suspend fun grantBonus(app: ForjaApp, points: Int): SoldierState {
+        if (points <= 0) return load(app)
+        return update(app) { s ->
+            grantGifts(s.copy(earned = s.earned + points, balance = s.balance + points))
+        }
+    }
+
     /** Darurile gradelor noi (cost 0), puse direct pe mascotă. */
     internal fun grantGifts(s: SoldierState): SoldierState {
         val rank = s.rank.index

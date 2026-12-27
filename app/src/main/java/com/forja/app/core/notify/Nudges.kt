@@ -81,6 +81,7 @@ object Nudges {
             // Casca în uniformă: „prezent la apel” și punctele misiunilor deja făcute (înainte de pictograme, ca ținuta să fie la zi).
             try { app.prefs.markPresent() } catch (_: Exception) { }
             try { com.forja.app.core.soldier.Missions.sync(app, foreground = true) } catch (_: Exception) { }
+            try { com.forja.app.core.soldier.OpOrderSync.sync(app) } catch (_: Exception) { }
             try { MascotIcons.ensure(app) } catch (_: Throwable) { }
             try { SyncNotice.refresh(app) } catch (_: Exception) { }
             try { Bedtime.sync(app) } catch (_: Exception) { }
@@ -98,6 +99,8 @@ object Nudges {
             if (r.lastOpen == 0L) r.copy(lastOpen = now) else r
         }
         if (NudgeRules.isQuiet(clock.hour, clock.minute)) return
+        val opQuietUntil = try { app.prefs.opOrderQuietUntil.first() } catch (_: Exception) { 0L }
+        if (now < opQuietUntil) return
         deliverHeld(app, now, post = notifOn(app))
         if (!togglesOn(app) || appInForeground(app)) return
         if (now - state.lastOpen < NudgeRules.OPEN_QUIET_MS) return
@@ -346,6 +349,8 @@ object Nudges {
     suspend fun bedtime(app: ForjaApp, minutesToBedtime: Int) {
         if (!notifOn(app) || !Notifier.canPost(app, Channels.COACH)) return
         val now = System.currentTimeMillis()
+        val opQuietUntil = try { app.prefs.opOrderQuietUntil.first() } catch (_: Exception) { 0L }
+        if (now < opQuietUntil) return
         val state = NudgeStore.read(app)
         val data = NudgeSnapshot.read(app, now).copy(minutesToBedtime = minutesToBedtime)
         val r = Nudge.pick(NudgeContext.Bedtime, data, NudgeRules.recent(state, Channels.COACH)) ?: return
@@ -381,6 +386,7 @@ class NudgeWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         if (app.auth.currentUid == null) return Result.success()
         // Casca: punctele misiunilor se adună și când FORJA nu e deschisă (somnul, tura, focusul de peste zi).
         try { com.forja.app.core.soldier.Missions.sync(app) } catch (_: Exception) { }
+        try { com.forja.app.core.soldier.OpOrderSync.sync(app) } catch (_: Exception) { }
         try { Bedtime.sync(app) } catch (_: Exception) { }
         try { SyncNotice.refresh(app) } catch (_: Exception) { }
         try { Nudges.tick(app) } catch (_: Exception) { }

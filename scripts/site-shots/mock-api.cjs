@@ -166,6 +166,70 @@ function createApi(fixture, assets, {fail = []} = {}) {
       return json(f.viu);
     }
 
+    // ——— FORJA 5.7 Filmul zilei & Planul de mâine (/v2/op-order) ———
+    if (path === '/v2/op-order' || path === '/v2/op-order/offline-tag' || path === '/v2/op-order/progress') {
+      const todayKey = (f.azi && f.azi.today && f.azi.today.date) || '2026-09-28';
+      const pazaDay = (f.paza && Array.isArray(f.paza.days) && f.paza.days[0]) || null;
+      const dayUsage = pazaDay ? {
+        date: pazaDay.date,
+        totalMin: pazaDay.totalMin || 0,
+        forjaMin: pazaDay.forjaMin || 0,
+        topApp: (pazaDay.apps || []).find(a => !a.self) || null,
+        peakHour: 14,
+        peakMin: 38,
+        offlineWindow: {fromHour: 17, toHour: 19, hours: 2},
+      } : null;
+      f.opOrder = f.opOrder || {
+        v: 1,
+        order: {
+          v: 1, opDate: todayKey, mode: 'GARRISON_STEADY', requestedMode: 'GARRISON_STEADY',
+          burnoutProtected: false, sleepMinutes: 0, eventText: '19:00 · Întâlnire în oraș',
+          note: '', vulnerableHour: 14,
+          objectives: [{id: 'o1', text: 'Blocul principal de dimineață', done: false}, {id: 'o2', text: '20 min mișcare sau plimbare', done: false}],
+          actionDone: false, updatedAt: 0,
+        },
+        offlineTags: {}, claims: {}, rewards: [], lastReward: null, updatedAt: 0,
+      };
+      if (path === '/v2/op-order' && method === 'GET') return json({...f.opOrder, dayUsage});
+      if (path === '/v2/op-order' && method === 'PUT') {
+        const reqMode = data.mode || 'GARRISON_STEADY';
+        const tired = Number(data.sleepMinutes) > 0 && Number(data.sleepMinutes) < 330 && !data.forceOverride;
+        const eff = reqMode === 'ASSAULT_FOCUS' && tired ? 'BIVOUAC_RECOVERY' : reqMode;
+        const cid = 'plan:' + todayKey;
+        const granted = !f.opOrder.claims[cid];
+        if (granted) {
+          f.opOrder.claims[cid] = pageNow();
+          f.opOrder.lastReward = {id: cid, kind: 'plan', pts: 50, tier: 'STANDARD', shieldBonus: 0, at: pageNow()};
+          f.opOrder.rewards.push(f.opOrder.lastReward);
+        }
+        f.opOrder.order = {
+          ...f.opOrder.order, ...data, mode: eff, requestedMode: reqMode, burnoutProtected: reqMode === 'ASSAULT_FOCUS' && tired,
+          objectives: Array.isArray(data.objectives) && data.objectives.length ? data.objectives : f.opOrder.order.objectives,
+          updatedAt: pageNow(),
+        };
+        f.opOrder.updatedAt = pageNow();
+        return json({...f.opOrder, rewardGranted: granted, dayUsage});
+      }
+      if (path === '/v2/op-order/offline-tag' && method === 'POST') {
+        const dKey = data.date || todayKey, cid = 'offline:' + dKey;
+        const granted = !f.opOrder.claims[cid];
+        if (granted) {
+          f.opOrder.claims[cid] = pageNow();
+          f.opOrder.rewards.push({id: cid, kind: 'offline', pts: 20, tier: 'STANDARD', shieldBonus: 0, at: pageNow()});
+        }
+        f.opOrder.offlineTags[dKey] = {id: cid, label: String(data.label || ''), pts: 20, at: pageNow()};
+        f.opOrder.updatedAt = pageNow();
+        return json({...f.opOrder, rewardGranted: granted, bonusPts: granted ? 20 : 0, dayUsage});
+      }
+      if (path === '/v2/op-order/progress' && method === 'PATCH') {
+        if (data.mode) f.opOrder.order.mode = data.mode;
+        if (data.objectiveId) f.opOrder.order.objectives = f.opOrder.order.objectives.map(o => o.id === data.objectiveId ? {...o, done: data.done !== false} : o);
+        if (typeof data.actionDone === 'boolean') f.opOrder.order.actionDone = data.actionDone;
+        f.opOrder.updatedAt = pageNow();
+        return json({...f.opOrder, bonusPts: 15, dayUsage});
+      }
+    }
+
     unmocked.push(method + ' ' + path);
     return json({error: 'UNMOCKED ' + method + ' ' + path}, 404);
   }

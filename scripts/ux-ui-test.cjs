@@ -652,6 +652,33 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     clean(p);
   });
 
+  await check('FORJA 5.7 Filmul zilei & Planul de mâine: 4 story moments, +20 XP offline tag, 4 Casca outfits, anti-burnout & chest sync', async () => {
+    const p = page();
+    await tick(20); await login(p);
+    await until(() => p.$('body-azi').querySelector('[data-op-step="1"]'), 'day story mounted');
+    const step1 = p.$('body-azi').querySelector('[data-op-step="1"]');
+    const step2 = p.$('body-azi').querySelector('[data-op-step="2"]');
+    assert.equal(step1.querySelectorAll('.story-node').length, 4, '4 story moments');
+    assert.equal(step2.querySelectorAll('.posture-choice').length, 4, '4 operational postures');
+
+    // Click 4th moment (Offline) and claim +20 XP tag
+    const xp0 = p.ux.Viu.xpInfo().xp;
+    step1.querySelectorAll('.story-node')[3].click(); await tick(20);
+    const tagBtn = step1.querySelector('.offline-tag-btn');
+    assert(tagBtn, 'offline tag button visible');
+    tagBtn.click(); await tick(40);
+    assert(p.call('/v2/op-order/offline-tag', 'POST'), 'offline tag synced');
+    assert(p.ux.Viu.xpInfo().xp >= xp0 + 20, '+20 XP awarded for offline tag');
+
+    // Choose LEAVE_DIPLOMATIC and save daily plan (+50 XP chest)
+    const xp1 = p.ux.Viu.xpInfo().xp;
+    p.$('body-azi').querySelector('[data-posture="LEAVE_DIPLOMATIC"]').click(); await tick(20);
+    p.$('body-azi').querySelector('[data-save-op="1"]').click(); await tick(40);
+    assert(p.call('/v2/op-order', 'PUT'), 'op-order saved to DO');
+    assert(p.ux.Viu.xpInfo().xp >= xp1 + 50, 'daily chest XP awarded');
+    clean(p);
+  });
+
   await check('copy: Romanian comma-below diacritics, no “!” in visible text, buttons ≤ 18 characters', async () => {
     const p = page();
     await tick(20); await login(p);

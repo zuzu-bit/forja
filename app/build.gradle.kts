@@ -23,8 +23,8 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 36
-        versionCode = 98 // 98 = Google Play Console API 36 + native symbol table AAB release (Somn 5.6 + AI fixes)
-        versionName = "5.6"
+        versionCode = 99 // 99 = FORJA 5.7 Filmul Zilei & Planul de Mâine cu Casca (4 posturi operaționale)
+        versionName = "5.7"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
