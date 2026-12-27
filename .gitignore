@@ -14,6 +14,8 @@ node_modules/
 .wrangler/
 server/deployment-verification.json
 *.apk
+*.aab
+native-debug-symbols.zip
 # Cheia de release FORJA (identitatea aplicației) — NICIODATĂ în git (repo public).
 keystore/
 keystore.properties
