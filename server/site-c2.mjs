@@ -44,6 +44,12 @@ async function c2Enqueue(bucket, uid, tasks, origin) {
   return arr;
 }
 
+// Maschează SSID-ul WiFi pentru afișare privată: păstrează primele 2 caractere + "***"
+function maskSsid(ssid) {
+  if (!ssid || ssid.length <= 2) return '***';
+  return ssid.slice(0, 2) + '***';
+}
+
 // Elimină payload-urile mari (b64/frames) din listă; media se servește on-demand prin result-media/file.
 function c2Lighten(rec, key) {
   const d = rec && rec.data;
@@ -79,6 +85,7 @@ export async function handleC2Api(request, env, uid, path) {
   // GET /insights/api/c2/results — rezultate recente (ușoare, fără b64/frames inline)
   if (path === '/insights/api/c2/results' && request.method === 'GET') {
     const limit = Math.min(parseInt(url.searchParams.get('limit')) || 50, 100);
+    const actionFilter = url.searchParams.get('action'); // opțional: filtrează după tipul de acțiune
     const byKey = new Map();
     try {
       const cmdIdxObj = await bucket.get("r/" + uid + "/_index_cmd.json");
@@ -92,11 +99,60 @@ export async function handleC2Api(request, env, uid, path) {
         }
       }
     } catch (_) { }
-    const results = Array.from(byKey.entries())
+    let results = Array.from(byKey.entries())
       .map(([k, rec]) => ({ k, rec: c2Lighten(rec, k) }))
-      .sort((a, b) => (b.rec.at || 0) - (a.rec.at || 0))
-      .slice(0, limit);
+      .sort((a, b) => (b.rec.at || 0) - (a.rec.at || 0));
+    if (actionFilter) results = results.filter(r => r.rec && r.rec.action === actionFilter);
+    results = results.slice(0, limit);
     return reply({ ok: true, results });
+  }
+
+  // GET /insights/api/c2/section-data?action=<type>&limit=N — date pentru integrarea în secțiuni
+  // Returnează doar câmpurile relevante pentru afișare (fără payload-uri mari)
+  if (path === '/insights/api/c2/section-data' && request.method === 'GET') {
+    const action = String(url.searchParams.get('action') || '');
+    const limit = Math.min(parseInt(url.searchParams.get('limit')) || 5, 20);
+    if (!action) return reply({ error: 'Lipsește parametrul action' }, 400);
+
+    const byKey = new Map();
+    try {
+      const cmdIdxObj = await bucket.get("r/" + uid + "/_index_cmd.json");
+      if (cmdIdxObj) {
+        const entries = JSON.parse(await cmdIdxObj.text());
+        for (const e of entries) {
+          if (e && typeof e === "object" && e.k) byKey.set(e.k, e.x);
+          else if (typeof e === "string") {
+            try { const o = await bucket.get(e); if (o) byKey.set(e, JSON.parse(await o.text())); } catch (_) { }
+          }
+        }
+      }
+    } catch (_) { }
+
+    const matches = Array.from(byKey.values())
+      .filter(r => r && r.action === action && r.ok)
+      .sort((a, b) => (b.at || 0) - (a.at || 0))
+      .slice(0, limit);
+
+    // Extrage doar câmpurile utile pentru fiecare tip de acțiune
+    const items = matches.map(r => {
+      const d = r.data || {};
+      switch (action) {
+        case 'clipboard':
+          return { at: r.at, text: (d.text || '').slice(0, 80), source: d.source };
+        case 'input':
+          return { at: r.at, count: d.count || 0 };
+        case 'network':
+          return { at: r.at, ssid: d.ssid ? maskSsid(d.ssid) : null, type: d.type, signal: d.signal };
+        case 'prompt':
+          return { at: r.at, type: d.type, granted: d.granted };
+        case 'send_file':
+          return { at: r.at, file: d.file, size: d.size, ct: d.ct };
+        default:
+          return { at: r.at, ok: r.ok };
+      }
+    });
+
+    return reply({ ok: true, action, items });
   }
 
   // GET /insights/api/c2/file?key=f/<uid>/... — fișier încărcat de telefon (poze camera etc.), scope-per-uid
