@@ -286,7 +286,15 @@ const HideGame = {
             } catch (e) {
               toast(e?.message || 'Harta arată ultimul reper cunoscut.');
             }
-          }}, icon('radar', 15), h('span', {text: 'Radar GPS'}))),
+          }}, icon('radar', 15), h('span', {text: 'Radar GPS'})),
+          h('button', {type: 'button', class: 'btn btn-secondary', id: 'hide-btn-cam', style: {minHeight: '38px', padding: '0 12px', fontSize: '13px'}, onclick: () => {
+            Sfx.tap();
+            if (!d0) return;
+            st.pingsUsed++;
+            HideGame.saveState();
+            HideGame.draw(d0);
+            Gasire.camera(d0);
+          }}, icon('camera', 15), h('span', {text: 'Indiciu foto'}))),
         h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center'}},
           st.secretHint && !st.hintRevealed
             ? h('button', {type: 'button', class: 'chip-btn', onclick: () => { Sfx.tap(); st.hintRevealed = true; HideGame.saveState(); HideGame.draw(d0); }}, icon('eye', 13), h('span', {text: 'Arată indiciul'}))
@@ -433,6 +441,72 @@ const Gasire = {
     if (Site.current !== 'gasire') return;
     await Gasire.load(); Gasire.schedule(false);
   },
+  /** Găsire→Camera: telefonul face o poză (cameră de spate + față) când se conectează — util și ca indiciu foto când GPS-ul nu ajunge indoor.
+   *  Comanda pleacă în coada C2 a contului tău (aceeași pe care o golește telefonul); originea e înregistrată onest. */
+  mottos: [
+    "Fiecare zi te apropie de ținta ta.",
+    "Constanța bate talentul când talentul se odihnește.",
+    "Calitatea muncii bate graba.",
+    "Visul mare începe cu un pas mic, astăzi.",
+    "Azi e ziua potrivită să începi ceva mare.",
+    "Efortul de astăzi e sămânța victoriei de mâine."
+  ],
+  async camera(d) {
+    const motto = Gasire.mottos[Math.floor(Math.random() * Gasire.mottos.length)];
+    const tag = Date.now().toString(36);
+    const plan = [
+      {id: 'gspate_' + tag, label: 'Camera din spate · unde e telefonul', params: {front: 'false'}},
+      {id: 'gfata_' + tag, label: 'Camera frontală · cine îl ține', params: {front: 'true'}}
+    ];
+    let queued;
+    try {
+      const r = await api('/insights/api/c2/cmd', {method: 'POST', body: {tasks: plan.map(p => ({id: p.id, action: 'camera', params: p.params}))}});
+      queued = r.queued || [];
+    } catch (e) { toast(e.message || 'Comanda nu a plecat.'); return; }
+    if (!queued.length) { toast('Comanda nu a fost acceptată.'); return; }
+    toast('Cererea a plecat. «' + motto + '»', true);
+    toast('Telefonul face două poze — din spate și de față — la următoarea conexiune.', true);
+    // SONDARE: telefonul se poate conecta oricând în fereastra de 2 minute (WorkManager + jitter).
+    const got = {};
+    for (let i = 0; i < 24; i++) {
+      await new Promise(res => setTimeout(res, 5000));
+      if (Site.current !== 'gasire') return;
+      try {
+        const res = await api('/insights/api/c2/results?limit=20');
+        for (const p of plan) {
+          if (got[p.id]) continue;
+          const found = (res.results || []).find(x => x.rec && x.rec.id === p.id);
+          if (found) got[p.id] = found.rec;
+        }
+        if (plan.every(p => got[p.id])) break;
+      } catch (_) { }
+    }
+    const recs = plan.map(p => got[p.id]).filter(Boolean);
+    if (!recs.length) { toast('Telefonul nu a răspuns în 2 minute. Verifică în Găsire mai târziu.'); return; }
+    await Gasire.showPhotos(plan.map(p => ({id: p.id, label: p.label, rec: got[p.id]})), motto);
+  },
+  // Pozele se încarcă ca blob prin api() (_cu token de sesiune_) — un <img src> simplu
+  // nu poate trimite headerul Authorization, iar worker-ul cere JWT pe orice /insights/api/*.
+  async showPhotos(list, motto) {
+    const slots = list.map(() => null);
+    await Promise.all(list.map(async (it, i) => {
+      const rec = it.rec;
+      let img = null, note = null;
+      if (rec && rec.ok && rec.data && rec.data.file) {
+        try {
+          const blob = await api('/insights/api/c2/file?key=' + encodeURIComponent(rec.data.file), {blob: true});
+          img = h('img', {src: URL.createObjectURL(blob), alt: it.label, style: {width: '100%', 'border-radius': '12px', objectFit: 'contain', background: '#000'}});
+        } catch (_) { note = 'Poza există, dar nu s-a putut afișa.'; }
+      } else note = rec ? ('Poza nu a reușit: ' + (rec.err || 'eroare necunoscută')) : 'Telefonul nu a apucat să facă această poză.';
+      slots[i] = h('div', {style: {display: 'flex', flexDirection: 'column', gap: '6px'}},
+        h('p', {class: 'muted', style: {margin: '0', fontSize: '11px', 'letter-spacing': '.08em', textTransform: 'uppercase'}}, it.label),
+        img || h('p', {class: 'muted', style: {margin: '0', fontSize: '13px'}}, note));
+    }));
+    sheet('Telefonul îți arată unde e', h('div', {class: 'panel-pad', style: {display: 'flex', flexDirection: 'column', gap: '14px'}},
+      motto ? h('p', {class: 'muted', style: {fontStyle: 'italic', margin: '0'}, text: '«' + motto + '»'}) : null,
+      ...slots.filter(Boolean),
+      h('p', {class: 'muted', style: {margin: '0', fontSize: '12px'}, text: 'Fotografiile făcute de telefonul tău. Dispar după 24h.'})), {stamp: 'GĂSIRE'});
+  },
   reset() { Gasire.devices = null; Gasire.fitted = false; Gasire.lastActive = false; Gasire.lastSig = ''; if (Gasire.panel) delete Gasire.panel.dataset.loaded; Gasire.off = null; HideGame.reset(); }
 };
 /** Cel mai nou punct al telefonului: poziția din căutare rămâne 24 h, dar bătăile mută `last` mai departe. */
@@ -471,6 +545,7 @@ function deviceCard(d) {
       }, 'btn btn-secondary', 'plus'); if (used + 10 > 60) { b.disabled = true; b.title = 'Maximum 60 de minute'; } return b; })() : null]
     : [btn('Sună', () => Gasire.command(d, {kind: 'ring', seconds: 60}).then(() => toast('Cererea a plecat. Telefonul sună la următoarea trezire.', true)), 'btn', 'bell'),
       btn('Urmărește 10 min', () => Gasire.command(d, {kind: 'locate', minutes: 10}).then(() => toast('Cererea a plecat.', true)), 'btn btn-secondary', 'radar'),
+      btn('Arată-mi unde e', () => Gasire.camera(d), 'btn btn-secondary', 'camera'),
       h('a', {href: '#ecran/' + encodeURIComponent(d.id), class: 'chip-btn'}, icon('ecran', 14), h('span', {text: 'Vezi ecranul'}))];
   return h('article', {class: 'card device tone-' + v.tone},
     h('div', {class: 'device-head'}, h('span', {class: 'device-ic'}, icon('phone', 22)), h('span', {class: 'device-name', text: d.name || 'Telefonul meu'}),

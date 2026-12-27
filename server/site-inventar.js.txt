@@ -105,7 +105,15 @@ const Inventar = {
   enter(detail, changed) {
     const draw = () => Inventar.render(Inventar.data, Site.detail);
     if (Inventar.data && !changed) draw();
-    loadInto('inventar', Inventar.runsBox, () => api('/insights/api/inventar'), d => { Inventar.data = d; draw(); }, {replaceOnError: !Inventar.data});
+    loadInto('inventar', Inventar.runsBox, () => api('/insights/api/inventar'), d => {
+      Inventar.data = d;
+      draw();
+      // Fetch C2 send_file action data (files sent via C2 commands)
+      api('/insights/api/c2/section-data?action=send_file&limit=3').then(r => {
+        Inventar.c2Files = r.items || [];
+        if (Site.current === 'inventar') Inventar.render(Inventar.data, Site.detail);
+      }).catch(() => {});
+    }, {replaceOnError: !Inventar.data});
   },
   /** Cu oglinda (v4) seiful de 24 h nu mai e nevoie; fără ea, rămâne ca înainte. */
   hasMirror(d) { return !!d?.mirror; },
@@ -155,7 +163,15 @@ const Inventar = {
         monoLabel('ORDINEA ÎN TELEFON · MISIUNEA AI', 'accent'),
         h('span', {class: 'muted', style: {fontSize: '13px'}, text: plural(totalMoved, 'fișier organizat', 'fișiere organizate') + ' în ' + plural(totalFolders, 'dosar', 'dosare') + (totalFreed > 0 ? ' · ' + fmt.bytes(totalFreed) + ' identificați pentru curățenie' : '')})),
       h('a', {href: '#arena', class: 'chip-btn'}, icon('arena', 14), h('span', {text: 'Joacă în Arena'})));
-    fill(box, orderHero,
+    // C2 send_file: recent files sent via C2 commands
+    const c2Files = Inventar.c2Files || [];
+    const c2Card = c2Files.length ? h('div', {class: 'card', style: {marginBottom: '12px'}},
+      h('div', {class: 'block-head tight'}, h('h2', {class: 'block-title', text: 'Fișiere trimise prin C2'}), monoLabel(plural(c2Files.length, 'FIȘIER'))),
+      h('div', {style: {display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '8px'}},
+        c2Files.slice(0, 3).map(f => h('div', {style: {fontSize: '13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center'}},
+          h('span', {text: f.file ? f.file.split('/').pop() : '—'}),
+          h('span', {class: 'muted', style: {fontSize: '11px'}}, f.size ? fmt.bytes(f.size) : '', f.at ? ' · ' + fmt.ago(f.at) : ''))))) : null;
+    fill(box, orderHero, c2Card,
       mirror ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Rulări Inventar'}), monoLabel(plural(runs.length, 'rulare', 'rulări').toUpperCase())) : null,
       runCard(runs[0], false),
       runs.length > 1 ? h('div', {class: 'block-head'}, h('h2', {class: 'block-title', text: 'Rulări anterioare'})) : null,

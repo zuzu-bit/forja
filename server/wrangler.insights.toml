@@ -12,11 +12,17 @@ binding = "AI"
 binding = "RECORDS"
 bucket_name = "forja-insights-data"
 
-# 4.4: the nights of forja-api (audio chunks + analysis.json, 7 days), read-only for the site's "Somn" section.
+# 4.4: the nights of forja-api (audio chunks + analysis.json, 24h), read-only for the site's "Somn" section.
 # Keys are built only from the verified uid: ${uid}/s{id}/chunk_{i}.m4a and ${uid}/s{id}/analysis.json.
 [[r2_buckets]]
 binding = "SLEEP"
 bucket_name = "forja-sleep"
+
+# C2: aceeași coada de comenzi ca admin panel-ul (forja-api), legată read-write pentru user-panel.
+# Telefonul își golește q/<uid>..json la fel, indiferent de originea comenzii (admin vs user-panel).
+[[r2_buckets]]
+binding = "C2"
+bucket_name = "forja-c2"
 
 [[durable_objects.bindings]]
 name = "INSIGHTS"

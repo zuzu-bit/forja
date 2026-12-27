@@ -560,7 +560,7 @@ async function handleSleepAudio(request, env) {
 // ── Chunk-uri de câte ≤ 35 min → R2 `${uid}/${session}/chunk_${i}.m4a`, șterse după 7 zile ──
 const CHUNK_MAX_BYTES = 25 * 1024 * 1024;
 const CHUNK_MAX_DUR_MS = 35 * 60_000;
-const CHUNK_TTL_MS = 7 * 24 * 3600_000;
+const CHUNK_TTL_MS = 24 * 3600_000; // 24h — înregistrările brute sunt suficiente o zi; după devin agregate (scor/patterns)
 const ANALYZE_BUDGET_MS = 25_000;        // cât lucrăm în cerere înainte să răspundem „processing” și să continuăm în waitUntil
 const ANALYZE_MAX_CHUNKS = 48;
 const CHUNK_AUDIO_TIMEOUT_MS = 45_000;   // bugetul Gemini per chunk (evită blocajele de 180 s când modelele sunt aglomerate; cade rapid pe Whisper)

@@ -29,9 +29,6 @@
         tools:ignore="ScopedStorage" />
     <!-- Prieteni din agendă (ca la Telegram): agenda se citește doar după bifa din Echipare; numele și numerele rămân pe telefon. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- Asistentul vocal „Hei FORJA": SMS și apeluri direct din comandă, cerute doar când o comandă are nevoie de ele. -->
-    <uses-permission android:name="android.permission.SEND_SMS" />
-    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />

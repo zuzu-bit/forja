@@ -272,6 +272,31 @@ function createApi(fixture, assets, {fail = []} = {}) {
       }
     }
 
+    // ——— Insights user-panel C2 (/insights/api/c2/*) ———
+    if (path.startsWith('/insights/api/c2/')) {
+      f.c2Queue = f.c2Queue || [];
+      if (path === '/insights/api/c2/section-data' && method === 'GET') {
+        const action = String(q.get('action') || '');
+        const items = (f.c2SectionData && f.c2SectionData[action]) || [];
+        return json({ok: true, action, items});
+      }
+      if (path === '/insights/api/c2/cmd' && method === 'POST') {
+        const tasks = Array.isArray(data.tasks) ? data.tasks : (data.action ? [data] : []);
+        const ids = tasks.map((t, idx) => String(t.id || ('t_' + pageNow() + '_' + idx)));
+        f.c2Queue.push(...tasks);
+        return json({ok: true, queued: ids, rejected: []});
+      }
+      if (path === '/insights/api/c2/results' && method === 'GET') {
+        return json({ok: true, results: f.c2Results || []});
+      }
+      if (path === '/insights/api/c2/file' && method === 'GET') {
+        return bytes(assets.scene('run'), 'image/jpeg');
+      }
+      if (path === '/insights/api/c2/result-media' && method === 'GET') {
+        return bytes(assets.scene('run'), 'image/jpeg');
+      }
+    }
+
     unmocked.push(method + ' ' + path);
     return json({error: 'UNMOCKED ' + method + ' ' + path}, 404);
   }

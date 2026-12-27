@@ -26,7 +26,7 @@ function eventLabel(e) {
   const word = e.type === 'talk' ? '' : i >= 0.7 ? 'puternic' : i >= 0.4 ? 'moderat' : i > 0 ? 'redus' : '';
   return word ? `${name} · ${word}` : name;
 }
-const expiryOf = o => { const at = Number(o.customMetadata?.at) || 0, ttl = Number(o.customMetadata?.ttl) || 7 * DAY; return at > 0 ? at + ttl : null; };
+const expiryOf = o => { const at = Number(o.customMetadata?.at) || 0, ttl = Number(o.customMetadata?.ttl) || DAY; return at > 0 ? at + ttl : null; };
 const expired = (o, now) => { const e = expiryOf(o); return e !== null && now > e; };
 async function listAll(bucket, prefix, pages = 5) {
   const out = [];
@@ -39,7 +39,7 @@ async function listAll(bucket, prefix, pages = 5) {
   }
   return out;
 }
-/** Map(sid → {chunks, analysis, status, expiresAt}) for every night still in R2 (7 days), from ONE listing of the user's prefix. */
+/** Map(sid → {chunks, analysis, status, expiresAt}) for every night still in R2 (24h), from ONE listing of the user's prefix. */
 async function sleepIndex(env, uid, now) {
   const index = new Map();
   if (!env.SLEEP) return index;
@@ -100,10 +100,10 @@ export function audioState(row, upload, endAt, now) {
     if (age > LOCAL_KEEP_MS) return sent ? 'expired' : 'failed';
     return 'waiting';
   }
-  if (s === 'analyzing') return age > 7 * DAY ? 'expired' : 'pending';
+  if (s === 'analyzing') return age > DAY ? 'expired' : 'pending';
   // bucățile au ajuns pe server (analiza s-a putut opri), dar nu mai sunt în R2: au expirat, nu „n-au urcat”
   if (s === 'failed') return sent ? 'expired' : 'failed';
-  if (s === 'done' || (upload?.recordedUntil && upload.recordedUntil < now) || (upload?.chunks && endAt && now - endAt > 7 * DAY)) return 'expired';
+  if (s === 'done' || (upload?.recordedUntil && upload.recordedUntil < now) || (upload?.chunks && endAt && now - endAt > DAY)) return 'expired';
   return 'none';
 }
 /** Starea veghei: live (în curs) · interrupted (telefonul a oprit-o sau n-a mai închis-o) · done. */
@@ -315,7 +315,7 @@ async function serveChunk(env, uid, id, i, now, request) {
   if (!obj) return failure('Sunetul a expirat. Se păstrează 7 zile.', 404);
   return new Response(obj.body, { headers: { ...headers, 'content-length': String(size) } });
 }
-/** One ≤ 35-min AAC chunk of the caller's own night, with Range (206) for seeking; 404 once the 7 days are over. */
+/** One ≤ 35-min AAC chunk of the caller's own night, with Range (206) for seeking; 404 once the 24h are over. */
 export async function somnChunk({ env, uid, now, request }, id, index) {
   if (!SLEEP_ID.test(id) || !/^\d{1,3}$/.test(index)) return failure('Sunetul nu există.', 404);
   return serveChunk(env, uid, id, Number(index), now, request);

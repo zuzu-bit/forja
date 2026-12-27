@@ -183,7 +183,7 @@ test('somn, clip 5 s: cu Gemini → verdict mapat (talk doar cu cuvinte reale), 
   assert.equal(cleanTranscript('da da da da da da').speech, false);
 });
 
-test('chunk-uri: PUT validează index/from/dur/dimensiune, salvează sub uid/ cu TTL 7 zile; GET cu Range; purge după 7 zile', async () => {
+test('chunk-uri: PUT validează index/from/dur/dimensiune, salvează sub uid/ cu TTL 24h; GET cu Range; purge după 24h', async () => {
   const bucket = new Bucket();
   const env = { RECORDS: bucket };
   const bytes = new Uint8Array(4000).map((_, i) => i % 251);
@@ -202,7 +202,7 @@ test('chunk-uri: PUT validează index/from/dur/dimensiune, salvează sub uid/ cu
   assert.ok(saved);
   assert.equal(saved.customMetadata.from, '1000');
   assert.equal(saved.customMetadata.dur, '1800000');
-  assert.equal(saved.customMetadata.ttl, String(7 * 24 * 3600_000));
+  assert.equal(saved.customMetadata.ttl, String(24 * 3600_000));
   assert.equal(saved.httpMetadata.contentType, 'audio/mp4');
 
   const full = await call(env, '/v1/sleep-chunk?session=s1&index=0', { method: 'GET' });
@@ -219,13 +219,13 @@ test('chunk-uri: PUT validează index/from/dur/dimensiune, salvează sub uid/ cu
   assert.equal((await call(env, '/v1/sleep-chunk?session=s1&index=7', { method: 'GET' })).status, 404);
   assert.equal((await call(env, '/v1/sleep-chunk?session=s1&index=0', { method: 'GET', auth: async () => 'altcineva' })).status, 404, 'alt utilizator nu vede chunk-ul');
 
-  // purgeExpired: TTL din metadate (7 zile la chunk-uri, 24h la restul)
+  // purgeExpired: TTL din metadate (24h la chunk-uri și la restul)
   await bucket.put('user1/old.m4a', bytes, { customMetadata: { at: String(Date.now() - 25 * 3600_000) } });
   await bucket.put('user1/fresh.m4a', bytes, { customMetadata: { at: String(Date.now() - 23 * 3600_000) } });
-  saved.customMetadata.at = String(Date.now() - 6 * 24 * 3600_000);
+  saved.customMetadata.at = String(Date.now() - 20 * 3600_000);
   assert.equal(await purgeExpired(env), 1);
   assert.ok(bucket.files.has('user1/s1/chunk_0.m4a'));
-  saved.customMetadata.at = String(Date.now() - 8 * 24 * 3600_000);
+  saved.customMetadata.at = String(Date.now() - 26 * 3600_000);
   assert.equal(await purgeExpired(env), 1);
   assert.ok(!bucket.files.has('user1/s1/chunk_0.m4a'));
 });
@@ -262,7 +262,7 @@ test('analiza nopții: Gemini pe fiecare chunk → cronologie unită, salvată �
   assert.equal(a.sources[0], 'gemini/gemini-3.8-flash');
   assert.match(calls[0].body.contents[0].parts.at(-1).text, /transcriere EXACTĂ/);
   assert.ok(bucket.files.has('user1/n1/analysis.json'));
-  assert.equal(bucket.files.get('user1/n1/analysis.json').customMetadata.ttl, String(7 * 24 * 3600_000));
+  assert.equal(bucket.files.get('user1/n1/analysis.json').customMetadata.ttl, String(24 * 3600_000));
   assert.equal(bucket.files.get('user1/n1/analysis.json').customMetadata.status, 'complete', 'the site reads readiness from one R2 listing');
   const g = await (await call(env, '/v1/sleep-analysis?session=n1', { method: 'GET' })).json();
   assert.equal(g.status, 'complete');

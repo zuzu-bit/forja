@@ -1,25 +1,19 @@
 package com.forja.app.core.voice
 
 import android.Manifest
-import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
 import android.provider.Telephony
-import android.telecom.TelecomManager
 import android.telephony.PhoneNumberUtils
-import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -333,7 +327,7 @@ class CommandExecutor(private val app: ForjaApp) {
         return deliver(draft, contact)
     }
 
-    /** Trimite efectiv: SMS direct (dacă avem voie) sau aplicația de mesaje / WhatsApp deschisă cu textul gata scris. */
+    /** Deschide WhatsApp / aplicația de mesaje cu textul gata scris — utilizatorul apasă „Trimite”. Fără trimitere silențioasă. */
     private fun deliver(draft: VoiceCommand.SendMessage, contact: Contact): Outcome {
         val number = contact.number
         val body = draft.body
@@ -347,27 +341,6 @@ class CommandExecutor(private val app: ForjaApp) {
             else if (isInstalled("com.whatsapp.w4b")) i.setPackage("com.whatsapp.w4b")
             else return Outcome.Done("Nu am găsit WhatsApp pe telefon.")
             return launch(i, "Am deschis WhatsApp cu mesajul pentru ${contact.name}. Apasă „Trimite”.", "WhatsApp: mesaj pentru ${contact.name}")
-        }
-        if (granted(Manifest.permission.SEND_SMS)) {
-            return try {
-                val sms = (if (Build.VERSION.SDK_INT >= 31) app.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault())
-                    ?: throw IllegalStateException("SmsManager indisponibil")
-                val sent = sentIntent(contact.name)
-                val parts = sms.divideMessage(body)
-                if (parts.size > 1) sms.sendMultipartTextMessage(number, null, parts, ArrayList(List(parts.size) { sent }), null)
-                else sms.sendTextMessage(number, null, body, sent, null)
-                // Rezultatul real („a plecat” / „fără semnal”) vine prin sentIntent și e spus după.
-                Outcome.Done("Trimit mesajul lui ${contact.name}: „$body”.")
-            } catch (e: Exception) {
-                openSmsApp(number, body, contact)
-            }
-        }
-        if (Manifest.permission.SEND_SMS !in denied) {
-            return Outcome.NeedPermission(
-                listOf(Manifest.permission.SEND_SMS),
-                "Ca să trimit mesajul fără să atingi ecranul, am nevoie de permisiunea pentru SMS.",
-                draft.copy(confirmed = true)
-            )
         }
         return openSmsApp(number, body, contact)
     }
@@ -392,39 +365,6 @@ class CommandExecutor(private val app: ForjaApp) {
         return if (digits.startsWith("+") || digits.startsWith("00")) "+" + digits.removePrefix("+").removePrefix("00") else null
     }
 
-    /** sentIntent pentru SMS: receptorul (înregistrat o singură dată) spune cu voce dacă mesajul a plecat sau nu. */
-    private fun sentIntent(name: String): PendingIntent {
-        registerSmsReceiver()
-        return PendingIntent.getBroadcast(
-            app, (System.currentTimeMillis() and 0x7fffffff).toInt(),
-            Intent(SMS_SENT_ACTION).setPackage(app.packageName).putExtra("name", name),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-    }
-
-    @Volatile private var smsReceiverRegistered = false
-    private fun registerSmsReceiver() {
-        if (smsReceiverRegistered) return
-        smsReceiverRegistered = true
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                val name = intent.getStringExtra("name") ?: ""
-                val msg = when (resultCode) {
-                    Activity.RESULT_OK -> "Mesajul pentru $name a plecat."
-                    SmsManager.RESULT_ERROR_RADIO_OFF -> "Mesajul pentru $name nu a plecat: telefonul e în modul avion."
-                    SmsManager.RESULT_ERROR_NO_SERVICE -> "Mesajul pentru $name nu a plecat: nu e semnal."
-                    else -> "Mesajul pentru $name nu a plecat. Încearcă din aplicația de mesaje."
-                }
-                try { app.voice.speakAfter(msg) } catch (_: Exception) { }
-            }
-        }
-        try {
-            val filter = IntentFilter(SMS_SENT_ACTION)
-            if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            else app.registerReceiver(receiver, filter)
-        } catch (_: Exception) { smsReceiverRegistered = false }
-    }
-
     // ── Apeluri ─────────────────────────────────────────────────────────────────────
 
     private fun call(cmd: VoiceCommand.Call): Outcome {
@@ -442,17 +382,7 @@ class CommandExecutor(private val app: ForjaApp) {
             number = c.number; label = c.name
         }
         val uri = Uri.parse("tel:" + Uri.encode(number))
-        val emergency = number.length <= 4
-        if (!emergency && granted(Manifest.permission.CALL_PHONE)) {
-            // TelecomManager pornește apelul și cu ecranul stins (nu are nevoie de o activitate vizibilă).
-            try {
-                app.getSystemService(TelecomManager::class.java)?.placeCall(uri, null)
-                return Outcome.Done("Sun pe $label.")
-            } catch (_: Exception) { }
-            if (start(Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return Outcome.Done("Sun pe $label.")
-        } else if (!emergency && Manifest.permission.CALL_PHONE !in denied) {
-            return Outcome.NeedPermission(listOf(Manifest.permission.CALL_PHONE), "Ca să sun direct, am nevoie de permisiunea pentru apeluri.", cmd)
-        }
+        // Fără CALL_PHONE: deschidem aparatul de marcat cu numărul format; utilizatorul apasă „Apel”.
         val dial = Intent(Intent.ACTION_DIAL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (dial.resolveActivity(app.packageManager) == null) return Outcome.Done("Nu am găsit aplicația de telefon.")
         return launch(dial, "Am format numărul lui $label. Apasă butonul de apel.", "Apel: $label")
@@ -1171,7 +1101,6 @@ class CommandExecutor(private val app: ForjaApp) {
     }
 
     private companion object {
-        const val SMS_SENT_ACTION = "com.forja.app.voice.SMS_SENT"
         const val LAUNCH_NOTIF_ID = 74
     }
 }

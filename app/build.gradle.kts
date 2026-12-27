@@ -23,7 +23,7 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 36
-        versionCode = 101 // 101 = FORJA 5.9 Focus AI Coach & Auto-Home 3s + Cartea Mea + Ascunde Telefonul
+        versionCode = 102 // 102 = FORJA 5.9 Focus AI Coach & Auto-Home 3s + Ascunde Telefonul + PR #55 (Play permissions cleanup & Insights C2)
         versionName = "5.9"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).

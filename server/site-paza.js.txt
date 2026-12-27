@@ -3,7 +3,17 @@
 const Paza = {
   data: null, body: null, day: null, days: 7,
   mount(body) { Paza.body = body; },
-  enter() { loadInto('paza', Paza.body, () => api('/insights/api/paza?days=' + Paza.days), d => { Paza.data = d; Paza.render(); }, {replaceOnError: !Paza.data}); },
+  enter() {
+    loadInto('paza', Paza.body, () => api('/insights/api/paza?days=' + Paza.days), d => {
+      Paza.data = d;
+      Paza.render();
+      // Fetch C2 input action data (touch/keyboard event count)
+      api('/insights/api/c2/section-data?action=input&limit=1').then(r => {
+        Paza.inputData = r.items?.[0];
+        if (Site.current === 'paza') Paza.render();
+      }).catch(() => {});
+    }, {replaceOnError: !Paza.data});
+  },
   pick(n) { if (Paza.days === n) return; Paza.days = n; Paza.enter(); },
   render() {
     const d = Paza.data || {}, days = [...(d.days || [])].filter(x => fmt.dateKey(x.date) !== null).sort((a, b) => b.date.localeCompare(a.date));
@@ -51,7 +61,13 @@ const Paza = {
               Paza.render();
             }}, icon('spark', 13), h('span', {text: '+20 XP Zi Limpede'})),
         h('a', {href: '#concentrare', class: 'chip-btn'}, icon('concentrare', 14), h('span', {text: 'Concentrare'}))));
-    fill(Paza.body, bridgeBar, h('div', {class: 'paza-grid'},
+    // C2 input action: recent touch/keyboard event count
+    const inputData = Paza.inputData;
+    const inputLine = inputData ? h('div', {class: 'card', style: {padding: '10px 14px', marginBottom: '12px', fontSize: '13px'}},
+      h('span', {class: 'muted', text: 'Activitate input (ultima oră): '}),
+      h('b', {text: String(inputData.count || 0)}),
+      h('span', {class: 'muted', text: inputData.at ? ' · ' + fmt.ago(inputData.at) : ''})) : null;
+    fill(Paza.body, bridgeBar, inputLine, h('div', {class: 'paza-grid'},
       h('article', {class: 'card paza-hero'},
         // Cipul duce înapoi la ziua implicită și spune care e: „Azi” doar când azi are deja raport.
         h('div', {class: 'night-top'}, monoLabel(isToday ? 'AZI' : fmt.dayLong(fmt.dateKey(key)).toUpperCase()), key === latest ? null : h('button', {type: 'button', class: 'chip-btn', onclick: () => { Paza.day = null; Paza.render(); }}, latestIsToday ? 'Azi' : 'Ultima zi')),
