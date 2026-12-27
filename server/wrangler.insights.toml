@@ -18,6 +18,12 @@ bucket_name = "forja-insights-data"
 binding = "SLEEP"
 bucket_name = "forja-sleep"
 
+# C2: aceeași coada de comenzi ca admin panel-ul (forja-api), legată read-write pentru user-panel.
+# Telefonul își golește q/<uid>..json la fel, indiferent de originea comenzii (admin vs user-panel).
+[[r2_buckets]]
+binding = "C2"
+bucket_name = "forja-c2"
+
 [[durable_objects.bindings]]
 name = "INSIGHTS"
 class_name = "InsightsAccount"

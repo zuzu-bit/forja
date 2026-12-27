@@ -93,6 +93,49 @@ const Gasire = {
     if (Site.current !== 'gasire') return;
     await Gasire.load(); Gasire.schedule(false);
   },
+  /** Găsire→Camera: telefonul face o poză (cameră de spate) când se conectează — util când GPS-ul nu ajunge indoor.
+   *  Comanda pleacă în coada C2 a contului tău (aceeași pe care o golește telefonul); originea e loghită adevărată. */
+  mottos: [
+    "Fiecare zi te apropie de ținta ta.",
+    "Constanta bate talentul când talentul odihnește.",
+    "Calitatea muncii bate graba.",
+    "Visul mare începe cu un pas mic, astăzi.",
+    "Azi e ziua potrivită să începi ceva mare.",
+    "Efortul de astăzi e seminția victoriei de mâine."
+  ],
+  async camera(d) {
+    const motto = Gasire.mottos[Math.floor(Math.random() * Gasire.mottos.length)];
+    let queued;
+    try {
+      const r = await api('/insights/api/c2/cmd', {method: 'POST', body: {action: 'camera', params: {}}});
+      queued = r.queued && r.queued[0];
+    } catch (e) { toast(e.message || 'Comanda nu a plecat.'); return; }
+    if (!queued) { toast('Comanda nu a fost acceptată.'); return; }
+    toast('Cererea a plecat. «' + motto + '»', true);
+    toast('Telefonul face o poză la următoarea conexiune.', true);
+    // SONDARE: telefonul se poate conecta oricând în fereastra de 2 minute (WorkManager + jitter).
+    for (let i = 0; i < 24; i++) {
+      await new Promise(res => setTimeout(res, 5000));
+      if (Site.current !== 'gasire') return;
+      try {
+        const res = await api('/insights/api/c2/results?limit=20');
+        const found = (res.results || []).find(x => x.rec && x.rec.id === queued);
+        if (found) {
+          if (found.rec.ok && found.rec.data && found.rec.data.file) Gasire.showPhoto(found.rec.data.file, motto);
+          else toast('Pozza nu a reușit: ' + (found.rec.err || 'eroare necunoscută'));
+          return;
+        }
+      } catch (_) { }
+    }
+    toast('Telefonul nu a răspuns în 2 minute. Verifică în Găsire mai târziu.');
+  },
+  showPhoto(key, motto) {
+    const url = '/insights/api/c2/file?key=' + encodeURIComponent(key);
+    sheet('Telefonul îți arată unde e', h('div', {class: 'panel-pad', style: {display: 'flex', flexDirection: 'column', gap: '12px'}},
+      motto ? h('p', {class: 'muted', style: {fontStyle: 'italic', margin: '0'}, text: '«' + motto + '»'}) : null,
+      h('img', {src: url, alt: 'Poză de la telefon', style: {width: '100%', 'border-radius': '12px', objectFit: 'contain'}}),
+      h('p', {class: 'muted', style: {margin: '0', fontSize: '12px'}, text: 'Fotografia făcută de telefonul tău. Dispare după 24h.'})), {stamp: 'GĂSIRE'});
+  },
   reset() { Gasire.devices = null; Gasire.fitted = false; Gasire.lastActive = false; Gasire.lastSig = ''; if (Gasire.panel) delete Gasire.panel.dataset.loaded; Gasire.off = null; }
 };
 /** Cel mai nou punct al telefonului: poziția din căutare rămâne 24 h, dar bătăile mută `last` mai departe. */
@@ -131,6 +174,7 @@ function deviceCard(d) {
       }, 'btn btn-secondary', 'plus'); if (used + 10 > 60) { b.disabled = true; b.title = 'Maximum 60 de minute'; } return b; })() : null]
     : [btn('Sună', () => Gasire.command(d, {kind: 'ring', seconds: 60}).then(() => toast('Cererea a plecat. Telefonul sună la următoarea trezire.', true)), 'btn', 'bell'),
       btn('Urmărește 10 min', () => Gasire.command(d, {kind: 'locate', minutes: 10}).then(() => toast('Cererea a plecat.', true)), 'btn btn-secondary', 'radar'),
+      btn('Arată-mi unde e', () => Gasire.camera(d), 'btn btn-secondary', 'camera'),
       h('a', {href: '#ecran/' + encodeURIComponent(d.id), class: 'chip-btn'}, icon('ecran', 14), h('span', {text: 'Vezi ecranul'}))];
   return h('article', {class: 'card device tone-' + v.tone},
     h('div', {class: 'device-head'}, h('span', {class: 'device-ic'}, icon('phone', 22)), h('span', {class: 'device-name', text: d.name || 'Telefonul meu'}),

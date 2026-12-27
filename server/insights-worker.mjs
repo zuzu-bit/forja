@@ -3,6 +3,7 @@ import {organizeJobAI} from './organizer-job-ai.mjs';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { handleInsights, accountStub } from './insights-ai.mjs';
 import { handleSiteApi, isSiteApi } from './site-api.mjs';
+import { handleC2Api } from './site-c2.mjs';
 import { somnSigned, isSignedAudio } from './site/sec-somn.mjs';
 import { reply } from './insights-store.mjs';
 import { siteStatic } from './site-static.mjs';
@@ -38,6 +39,8 @@ export default {
       if (path.startsWith('/v2/social/')) {const headers=new Headers(request.headers);headers.set('x-forja-owner',uid);headers.set('x-forja-phone',verifiedPhone);headers.set('x-forja-phone-declared',declaredPhone(request));headers.set('x-forja-token-issued',String(tokenIssued));return await env.SOCIAL.get(env.SOCIAL.idFromName('friends-v1')).fetch(new Request(request,{headers}));}
       if(path.startsWith('/v2/sleep/'))return await handleSleepAPI(request,env,uid);
       if(path==='/insights/api/organizer-analysis'&&request.method==='POST')return await organizeJobAI(request,env,uid,accountStub(env,uid));
+      // C2 din panoul de utilizator: comenzi proprei conturi, auth JWT real, origine "user-panel" loghită adevărat.
+      if (path.startsWith('/insights/api/c2/')) return await handleC2Api(request, env, uid, path);
       if (isSiteApi(path)) return await handleSiteApi(request, env, uid);
       if (path.startsWith('/insights/api/')) return await handleInsights(request, env, uid);
       if (path.startsWith('/v2/recovery/')) {const headers=new Headers(request.headers);headers.set('x-forja-owner',uid);return await accountStub(env,uid).fetch(new Request(request,{headers}));}
