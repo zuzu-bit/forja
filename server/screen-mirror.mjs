@@ -320,9 +320,19 @@ export async function handleScreen(request, account) {
   await bindOwner(account, request);
   if (path === '/v2/screen/devices') {
     if (method !== 'GET') bad('Method not allowed', 405);
-    const devices = [];
-    for (const d of (await account.ctx.storage.list({ prefix: 'recovery:device:' })).values()) {
-      if (d.expires_at <= now) continue;
+    const raw = [];
+    for (const [key, d] of await account.ctx.storage.list({ prefix: 'recovery:device:' })) {
+      if (d && d.expires_at > now) raw.push([key, d]);
+    }
+    raw.sort(([, a], [, b]) => (Number(deviceOnline(b, now)) - Number(deviceOnline(a, now))) || ((b.seen_at || 0) - (a.seen_at || 0)) || ((b.created_at || 0) - (a.created_at || 0)));
+    const byName = new Map(), devices = [];
+    for (const [key, d] of raw) {
+      const norm = String(d.name || '').trim().toLowerCase();
+      if (norm && byName.has(norm) && d.basis === 'contract' && !deviceOnline(d, now) && !d.command) {
+        await account.ctx.storage.delete(key);
+        continue;
+      }
+      if (norm && !byName.has(norm)) byName.set(norm, d);
       const s = stateFor(account, d.id, d, await currentRequest(account.ctx.storage, d.id, now), now);
       devices.push({ id: d.id, name: d.name, online: deviceOnline(d, now), seen_at: d.seen_at || 0, status: d.status,
         capability: d.screen_cap ? { supported: d.screen_cap.supported ?? null, enabled: d.screen_cap.enabled ?? null, android: d.screen_cap.android ?? null } : null,

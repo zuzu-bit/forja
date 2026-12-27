@@ -113,3 +113,28 @@ test('a v3 enrollment keeps only the single search point; a v3 re-grant drops a 
  assert.equal((await f.call(`devices/${v.id}/grant`,'POST',{name:'Galaxy S23',secret:v.secret,basis:'contract',contract_version:3})).status,200);
  assert.equal((await f.call('devices')).devices.find(x=>x.id===v.id).trail,null,'back to a v3 signature: no trail');
  const old=await enroll(f),co=await start(f,old);await ack(f,old,co);await f.call(route(old,'position'),'POST',fix(old,co));assert.equal((await f.call('devices')).devices.find(x=>x.id===old.id).trail,null,'a 4.3 consent phone never keeps a trail');});
+
+test('reinstalling a contract phone with the same name automatically prunes stale offline and never-connected duplicate ghosts',async t=>{
+ const f=fixture();let clock=Date.now();t.mock.method(Date,'now',()=>clock);
+ const secret=()=>randomBytes(32).toString('hex');
+ // 1. Ghost enrollment that never beat ("ÎNCĂ NU S-A CONECTAT")
+ const ghost0=randomUUID();
+ assert.equal((await f.call(`devices/${ghost0}/grant`,'POST',{name:"Emilia's S23",secret:secret(),basis:'contract',contract_version:4})).status,200);
+ // 2. Old install from yesterday that went offline ("TĂCUT DIN 22:01")
+ clock+=60000;
+ const oldId=randomUUID(),oldSec=secret();
+ assert.equal((await f.call(`devices/${oldId}/grant`,'POST',{name:"Emilia's S23",secret:oldSec,basis:'contract',contract_version:4})).status,200);
+ assert.equal((await beat(f,{id:oldId,secret:oldSec},{fix:{lat:45.061,lon:24.299,accuracy:14,at:clock}})).status,200);
+ // 3. Reinstall 2 hours later on the same phone + a second distinct device ("Tableta")
+ clock+=2*3600000;
+ const liveId=randomUUID(),liveSec=secret();
+ assert.equal((await f.call(`devices/${liveId}/grant`,'POST',{name:"Emilia's S23",secret:liveSec,basis:'contract',contract_version:4})).status,200);
+ assert.equal((await beat(f,{id:liveId,secret:liveSec},{battery:97,fix:{lat:45.06101,lon:24.29906,accuracy:11,at:clock}})).status,200);
+ const tabId=randomUUID(),tabSec=secret();
+ assert.equal((await f.call(`devices/${tabId}/grant`,'POST',{name:'Galaxy Tab',secret:tabSec,basis:'contract',contract_version:4})).status,200);
+
+ const list=(await f.call('devices')).devices;
+ assert.deepEqual(list.map(d=>[d.id,d.name,d.online]),[[liveId,"Emilia's S23",true],[tabId,'Galaxy Tab',false]]);
+ assert.equal(await f.storage.get('recovery:device:'+ghost0),undefined,'never-connected ghost deleted from DO');
+ assert.equal(await f.storage.get('recovery:device:'+oldId),undefined,'offline reinstall ghost deleted from DO');
+});

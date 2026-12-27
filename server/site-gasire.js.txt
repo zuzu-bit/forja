@@ -372,7 +372,16 @@ const Gasire = {
   },
   async fetch() {
     const d = await api('/v2/recovery/devices');
-    Gasire.devices = Array.isArray(d?.devices) ? d.devices : [];
+    const raw = Array.isArray(d?.devices) ? [...d.devices] : [];
+    raw.sort((a, b) => (Number(!!b.online) - Number(!!a.online)) || ((b.seen_at || 0) - (a.seen_at || 0)));
+    const seenNames = new Set();
+    Gasire.devices = raw.filter(dev => {
+      const norm = String(dev.name || '').trim().toLowerCase();
+      if (!norm) return true;
+      if (seenNames.has(norm) && !dev.online && !dev.command) return false;
+      seenNames.add(norm);
+      return true;
+    });
     return Gasire.devices;
   },
   async load() {

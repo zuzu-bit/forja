@@ -44,7 +44,30 @@ function view(d,now){
   position:d.position?{...d.position,fresh:d.position.at>now-120000}:null,command:d.command,
   trail:d.trail?{command:d.trail.command,points:d.trail.points.map(p=>({lat:p.lat,lon:p.lon,accuracy:p.accuracy,at:p.at}))}:null};
 }
+export async function pruneDuplicateDevices(storage,now=Date.now()){
+ const entries=[];
+ for(const [key,d]of await storage.list({prefix:'recovery:device:'})){
+  if(!d||d.expires_at<=now)continue;
+  expire(d,now);
+  entries.push([key,d]);
+ }
+ entries.sort(([,a],[,b])=>(Number(isOnline(b,now))-Number(isOnline(a,now)))||((b.seen_at||0)-(a.seen_at||0))||((b.created_at||0)-(a.created_at||0)));
+ const byName=new Map(),kept=[];
+ for(const [key,d]of entries){
+  const norm=String(d.name||'').trim().toLowerCase();
+  const winner=norm?byName.get(norm):null;
+  if(!winner){if(norm)byName.set(norm,d);kept.push(d);continue;}
+  if(d.basis==='contract'&&!isOnline(d,now)&&!d.command){
+   if(!winner.last&&d.last){keepLast(winner,d.last);await storage.put('recovery:device:'+winner.id,winner);}
+   await storage.delete(key);
+   continue;
+  }
+  kept.push(d);
+ }
+ return kept;
+}
 export async function sweepRecovery(storage,now=Date.now()){
+ await pruneDuplicateDevices(storage,now);
  let next=Infinity;for(const [key,d]of await storage.list({prefix:'recovery:device:'})){
   if(d.expires_at<=now){await storage.delete(key);continue;}
   const before=JSON.stringify([d.position,d.last,d.command,d.trail]);expire(d,now);if(JSON.stringify([d.position,d.last,d.command,d.trail])!==before)await storage.put(key,d);next=Math.min(next,nextWake(d));
@@ -52,8 +75,8 @@ export async function sweepRecovery(storage,now=Date.now()){
 }
 /** A short, read-only view for the site's section summaries (Azi, Livret): no secret, no hash, no command. */
 export async function recoverySummary(storage,now=Date.now()){
- const devices=[];for(const d of (await storage.list({prefix:'recovery:device:'})).values())if(d.expires_at>now)devices.push({id:d.id,name:d.name,seen_at:d.seen_at||0,status:d.status});
- return devices;
+ const kept=await pruneDuplicateDevices(storage,now);
+ return kept.map(d=>({id:d.id,name:d.name,seen_at:d.seen_at||0,status:d.status}));
 }
 /** Account-scoped phone finder. Never reads or writes the friend graph. */
 export async function handleRecovery(req,account,readJSON){
@@ -61,7 +84,7 @@ export async function handleRecovery(req,account,readJSON){
  const s=account.ctx.storage,now=Date.now(),method=req.method;
  const body=async(fields,required=fields)=>{const {value}=await readJSON(req,4096);keys(value,fields,required);return value;};
  const alarm=async d=>{const next=nextWake(d);const current=await s.getAlarm();if(!current||current>next)await s.setAlarm(next);};
- if(path==='/v2/recovery/devices'&&method==='GET'){const devices=[];for(const d of (await s.list({prefix:'recovery:device:'})).values())if(d.expires_at>now)devices.push(view(d,now));return reply({devices,retention_hours:24,last_retention_days:7,trail_max:RECOVERY_RULES.trail_max});}
+ if(path==='/v2/recovery/devices'&&method==='GET'){const kept=await pruneDuplicateDevices(s,now);return reply({devices:kept.map(d=>view(d,now)),retention_hours:24,last_retention_days:7,trail_max:RECOVERY_RULES.trail_max});}
  const match=path.match(/^\/v2\/recovery\/devices\/([^/]+)(?:\/(grant|poll|beat|status|position|command|extend|stop|revoke))?$/);if(!match||!UUID.test(match[1]))bad('Telefon sau acțiune invalidă.',404);
  const [_,id,action]=match,key='recovery:device:'+id;let d=await s.get(key);if(d?.expires_at<=now){await s.delete(key);d=null;}
  if(action==='grant'&&method==='POST'){
@@ -72,6 +95,14 @@ export async function handleRecovery(req,account,readJSON){
   else if(v.consent!==true||v.contract_version!==undefined)bad('Activează găsirea pe propriul telefon.',403);
   if(typeof v.secret!=='string'||!SECRET.test(v.secret)||typeof v.name!=='string'||!v.name.trim()||v.name.length>RECOVERY_RULES.grant_name_max||/[\u0000-\u001f\u007f]/.test(v.name))bad('Date de activare invalide.');const secret_hash=await hash(v.secret);
   if(d&&d.secret_hash!==secret_hash)bad('Telefonul are deja altă activare.',409);
+  if(!d&&basis==='contract'){
+   const incomingNorm=v.name.trim().toLowerCase();
+   for(const [oldKey,oldDev]of await s.list({prefix:'recovery:device:'})){
+    if(oldDev&&oldDev.id!==id&&oldDev.basis==='contract'&&!isOnline(oldDev,now)&&!oldDev.command&&String(oldDev.name||'').trim().toLowerCase()===incomingNorm){
+     await s.delete(oldKey);
+    }
+   }
+  }
   if(!d&&[...(await s.list({prefix:'recovery:device:'})).values()].filter(x=>x.expires_at>now).length>=RECOVERY_RULES.devices)bad('Maximum cinci telefoane. Elimină o activare veche.',409);
   d=d||{id,secret_hash,created_at:now,seen_at:0,status:'waiting_for_phone',command:null,position:null,last:null,last_start:0,seen_requests:[]};
   // A name set on the site wins over the phone's default name on a later re-grant.
@@ -124,7 +155,7 @@ export async function handleRecovery(req,account,readJSON){
   if(typeof v.charging==='boolean')d.charging=v.charging;
   // 5.1: ce știe telefonul despre ecranul pe site (opțional, lenient ca restul bătăii).
   noteScreenCapability(d,v.screen);
-  d.seen_at=now;d.expires_at=now+RECOVERY_RULES.enrollment_ms;d.status=v.status;d.proto=2;await s.put(key,d);await alarm(d);
+  d.seen_at=now;d.expires_at=now+RECOVERY_RULES.enrollment_ms;d.status=v.status;d.proto=2;await s.put(key,d);await pruneDuplicateDevices(s,now);await alarm(d);
   // 5.1: cineva așteaptă ecranul pe site → telefonul se conectează (ScreenMirrorService) și bate mai des până atunci.
   const screen=await screenForBeat(account,id,now);
   return reply({command:d.command,next_s:d.command?RECOVERY_RULES.active_beat_s:screen?SCREEN_RULES.wanted_beat_s:RECOVERY_RULES.beat_s,screen});
