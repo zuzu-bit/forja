@@ -100,4 +100,30 @@ class MindDocsTest {
         assertEquals(MindDocs.DAYS_BACK, days.size); assertEquals(MindDocs.dayKey(now, zone), days.first())
         assertTrue(days.first() > days.last())
     }
+
+    @Test fun focusDocIncludesEffectiveMinutesPulsesAndWhitelistedContextsOnly() {
+        val s = MindDocs.Session(
+            startAt = now - 1_800_000,
+            endAt = now,
+            kind = "focus",
+            plannedMin = 30,
+            rules = listOf("com.instagram.android"),
+            grown = true,
+            withered = false,
+            hits = mapOf("com.instagram.android" to 2),
+            endedBy = "timer",
+            captures = 2,
+            effectiveMin = 28,
+            pulses = 5,
+            contexts = mapOf("com.instagram.android" to "reels", "com.whatsapp" to "text_interzis")
+        )
+        val doc = MindDocs.focusDoc("2026-12-27", listOf(s), 1 to 0, mapOf("com.instagram.android" to "Instagram"), now)
+        assertEquals(28, doc["effectiveMin"])
+        assertEquals(5, doc["pulsesTotal"])
+        @Suppress("UNCHECKED_CAST")
+        val sessions = doc["sessions"] as List<Map<String, Any?>>
+        assertEquals(28, sessions[0]["effectiveMin"])
+        assertEquals(5, sessions[0]["pulses"])
+        assertEquals(mapOf("com.instagram.android" to "reels"), sessions[0]["contexts"])
+    }
 }

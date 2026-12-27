@@ -151,8 +151,32 @@ object FocusMirror {
             val prefix = "${k.uid}:${k.signedAt}"
             for (date in days) {
                 val epoch = LocalDate.parse(date).toEpochDay()
-                val daySessions = sessions.filter { MindDocs.dayKey(it.startAt, zone) == date }.map {
-                    MindDocs.Session(it.startAt, it.endAt, it.kind, it.plannedMin, MindDocs.parseRules(it.rules), it.grown, it.withered, MindDocs.parseHits(it.blockHits), it.endedBy, captureCounts[it.id] ?: 0)
+                val daySessions = sessions.filter { MindDocs.dayKey(it.startAt, zone) == date }.map { s ->
+                    val hitsMap = MindDocs.parseHits(s.blockHits)
+                    val meta = com.forja.app.core.focus.FocusJournal.sessionMeta(app, s.id)
+                    val endMs = s.endAt ?: now
+                    val durSec = (((endMs - s.startAt).coerceAtLeast(0L)) / 1000L).toInt()
+                    val effSec = com.forja.app.core.focus.FocusCoach.computeEffectiveFocusSec(
+                        durationSec = durSec,
+                        distractedSec = meta.distractedSec,
+                        interruptions = hitsMap.values.sum()
+                    )
+                    val effMin = if (s.endAt != null || durSec >= 60) effSec / 60 else null
+                    MindDocs.Session(
+                        startAt = s.startAt,
+                        endAt = s.endAt,
+                        kind = s.kind,
+                        plannedMin = s.plannedMin,
+                        rules = MindDocs.parseRules(s.rules),
+                        grown = s.grown,
+                        withered = s.withered,
+                        hits = hitsMap,
+                        endedBy = s.endedBy,
+                        captures = captureCounts[s.id] ?: 0,
+                        effectiveMin = effMin,
+                        pulses = meta.aggregatePulses,
+                        contexts = meta.contextsByPkg
+                    )
                 }
                 val tree = forest[epoch]
                 if (daySessions.isNotEmpty() || (tree != null && (tree.first > 0 || tree.second > 0)))

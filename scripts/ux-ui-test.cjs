@@ -785,6 +785,62 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     clean(p);
   });
 
+  await check('Consilier AI Focus & Jocul Ascunde Telefonul: AI tips in Concentrare bridge to Găsire tactical hide-and-seek hunt', async () => {
+    const p = page();
+    await tick(20); await login(p);
+
+    // 1. Concentrare renders AI Focus Coach with effective focus, distraction sources & bridge button
+    await open(p, 'concentrare');
+    await until(() => p.$('body-concentrare').querySelector('#conc-ai-coach'), 'AI Focus Coach card mounted');
+    const coachCard = p.$('conc-ai-coach');
+    assert.match(coachCard.textContent, /CONSILIER AI FOCUS/);
+    assert.match(coachCard.textContent, /FOCUS EFECTIV/);
+    assert.match(coachCard.textContent, /AUTO-HOME 3S/);
+    const hideBridgeBtn = [...coachCard.querySelectorAll('button')].find(b => /Ascunde telefonul/.test(b.textContent));
+    assert(hideBridgeBtn, 'bridge button to Hide Phone game');
+    hideBridgeBtn.click();
+
+    // 2. Jumps to Găsire & mounts De-a V-ați Ascunselea cu Telefonul
+    await until(() => p.w.location.hash === '#gasire' && p.w.document.getElementById('gasire-hide-game'), 'Hide game mounted in Găsire');
+    const game = p.$('gasire-hide-game');
+    assert.match(game.textContent, /De-a V-ați Ascunselea cu Telefonul/);
+
+    // Enter secret hint -> start stealth phase
+    const hintIn = p.$('hide-game-hint');
+    hintIn.value = 'Sub perna verde din sufragerie';
+    hintIn.dispatchEvent(new p.w.Event('input', {bubbles: true}));
+    p.$('hide-game-start').click(); await tick(30);
+    assert.match(game.textContent, /TELEFON SUB ACOPERIRE/);
+    assert(!/Sub perna verde/.test(game.textContent), 'secret hint hidden while working');
+
+    // Start hunt -> reveal hint, send real Ping sonor, claim victory & earn XP
+    p.$('hide-game-hunt-now').click(); await tick(30);
+    assert.match(game.textContent, /VÂNĂTOAREA TELEFONULUI/);
+    const revealBtn = [...game.querySelectorAll('button')].find(b => /Arată indiciul/.test(b.textContent));
+    assert(revealBtn, 'secret hint reveal button available');
+    revealBtn.click(); await tick(20);
+    assert.match(game.textContent, /Sub perna verde din sufragerie/);
+
+    p.$('hide-btn-ping').click(); await tick(60);
+    const ringCmd = JSON.parse(p.call('/v2/recovery/devices/' + p.fixture.data.devices[0].id + '/command', 'POST').body);
+    assert.equal(ringCmd.kind, 'ring');
+    assert.equal(ringCmd.seconds, 30);
+
+    const xpBefore = p.ux.Viu.xpInfo().xp;
+    p.$('hide-btn-found').click(); await tick(40);
+    assert.match(game.textContent, /MISIUNE ÎNCHEIATĂ/);
+    assert(p.ux.Viu.xpInfo().xp > xpBefore, 'Cazarmă XP awarded for finding hidden phone');
+
+    // Check copy rules across victory state too
+    const bangs = [...game.querySelectorAll('*')].filter(n => n.children.length === 0 && /!/.test(n.textContent));
+    assert.equal(bangs.length, 0, 'no exclamation marks in game');
+    const longBtns = [...game.querySelectorAll('.btn, .chip-btn, .seg-btn')].map(b => b.textContent.trim()).filter(t => t.length > 18);
+    assert.deepEqual(longBtns, [], 'all game buttons <= 18 chars');
+
+    p.$('hide-game-replay').click(); await tick(20);
+    clean(p);
+  });
+
   await check('copy: Romanian comma-below diacritics, no “!” in visible text, buttons ≤ 18 characters', async () => {
     const p = page();
     await tick(20); await login(p);

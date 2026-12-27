@@ -80,7 +80,8 @@ object MindDocs {
     data class Session(
         val startAt: Long, val endAt: Long?, val kind: String, val plannedMin: Int, val rules: List<String>,
         val grown: Boolean, val withered: Boolean, val hits: Map<String, Int>, val endedBy: String?,
-        val captures: Int = 0
+        val captures: Int = 0, val effectiveMin: Int? = null, val pulses: Int = 0,
+        val contexts: Map<String, String> = emptyMap()
     )
 
     /**
@@ -107,15 +108,23 @@ object MindDocs {
             "hits" to hits.toMap(),
             "labels" to pkgs.associateWith { (labels[it] ?: it).take(80) },
             "sessions" to list.map {
+                val safeContexts = it.contexts.filter { (k, v) -> PKG.matches(k) && v in FocusCoach.ALL_CONTEXT_CODES }
                 val sm = linkedMapOf<String, Any?>(
                     "startAt" to it.startAt, "endAt" to it.endAt, "kind" to it.kind, "plannedMin" to it.plannedMin, "rules" to it.rules.take(30),
                     "grown" to it.grown, "withered" to it.withered, "hits" to it.hits, "endedBy" to it.endedBy
                 )
                 if (it.captures > 0) sm["captures"] = it.captures
+                if (it.effectiveMin != null && it.effectiveMin >= 0) sm["effectiveMin"] = it.effectiveMin
+                if (it.pulses > 0) sm["pulses"] = it.pulses
+                if (safeContexts.isNotEmpty()) sm["contexts"] = safeContexts
                 sm.toMap()
             },
         )
         if (capturesTotal > 0) base["capturesTotal"] = capturesTotal
+        val effList = list.mapNotNull { it.effectiveMin?.takeIf { m -> m >= 0 } }
+        if (effList.isNotEmpty()) base["effectiveMin"] = effList.sum()
+        val pulsesTotal = list.sumOf { it.pulses.coerceAtLeast(0) }
+        if (pulsesTotal > 0) base["pulsesTotal"] = pulsesTotal
         return base.toMap()
     }
 

@@ -23,8 +23,8 @@ android {
         applicationId = "com.forja.app.research"
         minSdk = 26
         targetSdk = 36
-        versionCode = 100 // 100 = FORJA 5.8 Unificare Telefon-Site (toate cele 14 secțiuni + Casca Cazarmă + Filmul Alergării + Scut VIP)
-        versionName = "5.8"
+        versionCode = 101 // 101 = FORJA 5.9 Focus AI Coach & Auto-Home 3s + Cartea Mea + Ascunde Telefonul
+        versionName = "5.9"
         vectorDrawables { useSupportLibrary = true }
         // MapLibre aduce libmaplibre.so (~10-13 MB per ABI): doar ARM, fără x86 (emulatoarele x86 nu sunt ținta noastră).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

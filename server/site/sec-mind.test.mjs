@@ -272,5 +272,52 @@ test('muzica: the listening log per day with v4 — minutes, skips, what FORJA s
   const reads = f.fs.reads;
   await f.call('/insights/api/muzica');
   assert.equal(f.fs.reads - reads, 2, 'the log is not read again within 5 minutes');
+  assert.equal((await f.call('/insights/api/concentrare/x')).status, 404);
   assert.equal((await f.call('/insights/api/muzica?days=1', { now: NOW + 10 * MIN })).body.listens.days.length, 1);
+});
+
+test('concentrare: AI Focus Coach aggregates effective focus, whitelisted screen contexts, and personalized tips without leaking raw text', async t => {
+  t.mock.method(Date, 'now', () => NOW);
+  const f = fixture(), today = localDate(NOW);
+  f.fs.set('users/alice', { name: 'Lana', contract: SIGNED4 });
+  f.fs.set(`users/alice/focus/${today}`, {
+    date: today,
+    updatedAt: NOW - MIN,
+    grown: 2,
+    withered: 0,
+    focusMin: 60,
+    detoxMin: 0,
+    effectiveMin: 54,
+    pulsesTotal: 8,
+    hits: { 'com.instagram.android': 4, 'com.whatsapp': 1 },
+    labels: { 'com.instagram.android': 'Instagram', 'com.whatsapp': 'WhatsApp' },
+    sessions: [
+      {
+        startAt: NOW - 2 * HOUR,
+        endAt: NOW - HOUR,
+        kind: 'focus',
+        plannedMin: 60,
+        effectiveMin: 54,
+        pulses: 8,
+        contexts: { 'com.instagram.android': 'reels', 'com.whatsapp': 'SECRET_MESSAGE_TEXT' },
+        rules: ['com.instagram.android'],
+        grown: true,
+        withered: false,
+        hits: { 'com.instagram.android': 4, 'com.whatsapp': 1 },
+        endedBy: 'timer',
+      },
+    ],
+  });
+  const b = (await f.call('/insights/api/concentrare')).body;
+  assert.ok(b.coach, 'coach object returned under contract v4');
+  assert.equal(b.coach.totalMin, 60);
+  assert.equal(b.coach.effectiveMin, 54);
+  assert.equal(b.coach.efficiencyPct, 90);
+  assert.equal(b.coach.interruptions, 5);
+  assert.equal(b.coach.autoHomeSec, 3);
+  assert.equal(b.coach.sources[0].label, 'Instagram');
+  assert.equal(b.coach.sources[0].context, 'reels');
+  assert.equal(b.coach.sources[1].context, 'chat', 'invalid free text context was dropped and safely inferred from pkg');
+  assert.ok(!JSON.stringify(b).includes('SECRET_MESSAGE_TEXT'));
+  assert.ok(b.coach.tips.some(tip => tip.includes('Ascunde Telefonul')));
 });

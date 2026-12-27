@@ -13,7 +13,40 @@ import { localDate, localMidnight, DAY } from '../site-time.mjs';
 export const MIND_RULES = Object.freeze({
   paza_days: [1, 14, 7], concentrare_days: [1, 30, 7], muzica_days: [1, 30, 7], listens_ms: 5 * MIN,
   sessions_per_day: 50, casca_max: 60, words_max: 200, letter_max: 4000, listens_per_day: 300, packs: ['01', '02', '03', '04', '18', 'own'],
+  contexts: ['reels', 'chat', 'feed', 'video', 'shop', 'news', 'games', 'app'],
 });
+
+const CONTEXT_LABELS = Object.freeze({
+  reels: 'Video scurt (Reels / Shorts)',
+  chat: 'Mesaje și chat',
+  feed: 'Feed social',
+  video: 'Clipuri și streaming',
+  shop: 'Cumpărături',
+  news: 'Știri și navigare',
+  games: 'Jocuri',
+  app: 'Deschidere reflexă',
+});
+
+function inferContextCode(pkg) {
+  const low = String(pkg || '').toLowerCase();
+  if (/musically|tiktok|trill/.test(low)) return 'reels';
+  if (/whatsapp|telegram|messenger|orca|discord|viber|signal/.test(low)) return 'chat';
+  if (/youtube|netflix|twitch|disney/.test(low)) return 'video';
+  if (/emag|temu|shein|amazon|olx|vinted|glovo|tazz/.test(low)) return 'shop';
+  if (/game|supercell|roblox|minecraft/.test(low)) return 'games';
+  if (/instagram|facebook|twitter|reddit|threads|snapchat|linkedin|pinterest/.test(low)) return 'feed';
+  if (/chrome|browser|sbrowser|firefox|googlequicksearchbox/.test(low)) return 'news';
+  return 'app';
+}
+
+function cleanContexts(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (pkgOk(k) && typeof v === 'string' && MIND_RULES.contexts.includes(v)) out[k] = v;
+  }
+  return out;
+}
 
 /** Ultimele `n` zile locale, azi prima. */
 function lastDates(now, n) {
@@ -99,6 +132,9 @@ function session(s, labels) {
   const hits = counts(s.hits);
   const apps = (Array.isArray(s.rules) ? s.rules : []).filter(pkgOk).slice(0, 30);
   const captures = int(s.captures);
+  const effectiveMin = num(s.effectiveMin) !== null ? Math.max(0, int(s.effectiveMin)) : null;
+  const pulses = int(s.pulses);
+  const contexts = cleanContexts(s.contexts);
   return {
     startAt, endAt, kind: s.kind === 'detox' ? 'detox' : 'focus', plannedMin: Math.max(0, int(s.plannedMin) ?? 0),
     minutes: endAt ? Math.round((endAt - startAt) / 60000) : null, grown: s.grown === true, withered: s.withered === true,
@@ -106,6 +142,9 @@ function session(s, labels) {
     hits: Object.entries(hits).sort((a, b) => b[1] - a[1]).map(([pkg, n]) => ({ pkg, label: str(labels[pkg], 80) || pkg, n })),
     endedBy: ['timer', 'user', 'system'].includes(s.endedBy) ? s.endedBy : null,
     ...(captures !== null && captures > 0 ? { captures } : {}),
+    ...(effectiveMin !== null ? { effectiveMin } : {}),
+    ...(pulses !== null && pulses > 0 ? { pulses } : {}),
+    ...(Object.keys(contexts).length ? { contexts } : {}),
   };
 }
 const CASCA_OUTCOMES = ['posted', 'opened', 'tapped', 'dismissed'];
@@ -162,11 +201,15 @@ export async function concentrare(ctx) {
     if (!f && !d && !b) continue;
     const minutesOf = kind => (num(f?.[kind + 'Min']) !== null ? Math.max(0, int(f[kind + 'Min'])) : sessions.filter(s => s.kind === kind).reduce((a, s) => a + (s.minutes || 0), 0));
     const capturesTotal = int(f?.capturesTotal) ?? sessions.reduce((a, s) => a + (s.captures || 0), 0);
+    const effDay = num(f?.effectiveMin) !== null ? Math.max(0, int(f.effectiveMin)) : null;
+    const pulsesDay = int(f?.pulsesTotal) ?? sessions.reduce((a, s) => a + (s.pulses || 0), 0);
     out.days.push({
       date, focusMin: minutesOf('focus'), detoxMin: minutesOf('detox'),
       grown: Math.max(0, int(f?.grown) ?? 0), withered: Math.max(0, int(f?.withered) ?? 0), hits: total(hits),
       breathMin: bMin, interceptions, screenMin: u ? u.totalMin : null, sessions, breath,
       ...(capturesTotal > 0 ? { capturesTotal } : {}),
+      ...(effDay !== null ? { effectiveMin: effDay } : {}),
+      ...(pulsesDay > 0 ? { pulsesTotal: pulsesDay } : {}),
     });
   }
   // Timpul pe ecran în aplicațiile consemnate, în aceeași fereastră (cât există în DO: cel mult 14 zile).
@@ -200,6 +243,98 @@ export async function concentrare(ctx) {
   }
   out.casca = dates.flatMap(x => (Array.isArray(N.get(x)?.items) ? N.get(x).items : [])).map(cascaItem).filter(Boolean)
     .sort((a, b) => b.at - a.at).slice(0, MIND_RULES.casca_max);
+  out.coach = buildFocusCoach(out, n);
   out.updatedAt = latestOf([...(focusRows || []), ...(detoxRows || []), ...(breathRows || []), ...(nudgeRows || [])]);
   return out;
+}
+
+function buildFocusCoach(out, windowDays) {
+  const days = out.days || [];
+  let totalMin = 0, effectiveMin = 0, interruptions = 0, pulses = 0, completed = 0, withered = 0;
+  const srcMap = new Map();
+  for (const d of days) {
+    const dayTotal = (d.focusMin || 0) + (d.detoxMin || 0);
+    const dayHits = d.hits || 0;
+    totalMin += dayTotal;
+    interruptions += dayHits;
+    pulses += d.pulsesTotal || 0;
+    completed += d.grown || 0;
+    withered += d.withered || 0;
+    if (typeof d.effectiveMin === 'number') {
+      effectiveMin += Math.min(dayTotal, Math.max(0, d.effectiveMin));
+    } else {
+      const penaltyMin = dayHits > 0 ? Math.min(dayTotal, Math.max(1, Math.round((dayHits * 20) / 60))) : 0;
+      effectiveMin += Math.max(0, dayTotal - penaltyMin);
+    }
+    for (const s of d.sessions || []) {
+      const ctxMap = s.contexts || {};
+      for (const h of s.hits || []) {
+        const cur = srcMap.get(h.pkg) || { pkg: h.pkg, label: h.label || h.pkg, hits: 0, context: null };
+        cur.hits += h.n || 0;
+        if (h.label && cur.label === cur.pkg) cur.label = h.label;
+        const c = ctxMap[h.pkg];
+        if (c && (c !== 'app' || !cur.context)) cur.context = c;
+        srcMap.set(h.pkg, cur);
+      }
+    }
+  }
+  const efficiencyPct = totalMin > 0 ? Math.max(0, Math.min(100, Math.round((effectiveMin / totalMin) * 100))) : 100;
+  const blockedByPkg = new Map((out.blocked || []).map(b => [b.pkg, b]));
+  const sources = [...srcMap.values()]
+    .filter(x => x.hits > 0)
+    .sort((a, b) => b.hits - a.hits)
+    .slice(0, 5)
+    .map(x => {
+      const code = x.context || inferContextCode(x.pkg);
+      return {
+        pkg: x.pkg,
+        label: x.label,
+        hits: x.hits,
+        sharePct: interruptions > 0 ? Math.max(1, Math.min(100, Math.round((x.hits * 100) / interruptions))) : 0,
+        screenMin: blockedByPkg.get(x.pkg)?.screenMin || 0,
+        context: code,
+        contextLabel: CONTEXT_LABELS[code] || CONTEXT_LABELS.app,
+      };
+    });
+
+  const top = sources[0] || null;
+  const shieldOn = out.detox?.shield?.on === true;
+  const tips = [];
+  let headline = 'Nicio sesiune înregistrată încă în fereastra aleasă.';
+  if (totalMin > 0 && interruptions === 0) {
+    headline = `Concentrare curată (${efficiencyPct}% timp efectiv în ${windowDays} zile). Nicio aplicație nu ți-a spart ritmul.`;
+    tips.push('Crește treptat fereastra de Focus cu +10 minute la sesiunea de dimineață, când energia mentală este maximă.');
+    tips.push('Salvează ideile importante ale sesiunii direct în Cartea Mea din Biroul Live de mai sus.');
+  } else if (top) {
+    headline = `${top.label} a generat ${top.sharePct}% din întreruperi (${top.contextLabel}), iar Auto-Home în 3s a păstrat ${efficiencyPct}% focus efectiv.`;
+    if (top.context === 'reels' || top.context === 'feed' || top.context === 'video') {
+      tips.push(`Pentru ${top.label} (${top.contextLabel}), distanța fizică bate voința: pornește jocul „Ascunde Telefonul” în Găsire cât lucrezi la laptop.`);
+    } else if (top.context === 'chat') {
+      tips.push(shieldOn
+        ? `Mesajele din ${top.label} rămân principala tentație — păstrează doar 1–2 persoane esențiale în Scutul Contacte VIP.`
+        : `Activează Scutul Contacte VIP pe telefon ca doar contactele alese să treacă, iar restul mesajelor din ${top.label} să aștepte finalul sesiunii.`);
+    } else {
+      tips.push(`Consemnează ${top.label} înainte de blocul principal de studiu și lasă telefonul cu ecranul în jos în primele 15 minute.`);
+    }
+    if (interruptions >= 4) {
+      tips.push('La sesiunile cu multe întreruperi, pornește Brown Noise pe laptop sau în FORJA în primele 10 minute de acomodare.');
+    }
+    if (withered > 0) {
+      tips.push('Ai sesiuni oprite mai devreme — alege blocuri de 25 de minute duse sigur la capăt în loc de sesiuni prea lungi.');
+    }
+  }
+
+  return {
+    totalMin,
+    effectiveMin,
+    efficiencyPct,
+    interruptions,
+    pulses,
+    completed,
+    withered,
+    autoHomeSec: 3,
+    headline,
+    sources,
+    tips: tips.slice(0, 3),
+  };
 }

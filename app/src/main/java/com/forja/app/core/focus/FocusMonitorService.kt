@@ -53,6 +53,7 @@ class FocusMonitorService : Service() {
         if (intent?.action == ACTION_STOP) {
             // Oprit de ea (Oprește Focus): sesiunile deschise se închid acum; copacul început s-a uscat.
             FocusContactShield.deactivate(this)
+            releaseFocusGuardIfIdle()
             val app = ForjaApp.from(this)
             app.appScope.launch {
                 try {
@@ -138,6 +139,7 @@ class FocusMonitorService : Service() {
                     // Nimic activ (focus terminat, fără detox și fără scut independent) → oprim serviciul; notificarea dispare.
                     if (!detoxOn && !anyRuleActive && !shieldStandaloneOn) {
                         FocusContactShield.deactivate(this@FocusMonitorService)
+                        releaseFocusGuardIfIdle()
                         sessionDone(app)
                         monitoring = false
                         stopSelf()
@@ -152,7 +154,13 @@ class FocusMonitorService : Service() {
                     }
 
                     // Dacă e pornit doar scutul de contacte fără reguli/detox, nu e nevoie de UsageStats.
-                    if (!detoxOn && !anyRuleActive) continue
+                    if (!detoxOn && !anyRuleActive) {
+                        releaseFocusGuardIfIdle()
+                        continue
+                    }
+
+                    // Armăm contorul agregat de interacțiuni în timpul sesiunii active (fără a păstra textul tastat).
+                    if (ForjaGuardService.guardReady()) ForjaGuardService.armGuard()
 
                     val usmFg = if (hasUsageAccess(this@FocusMonitorService)) foregroundPackage() else null
                     val guardFg = if (ForjaGuardService.guardReady()) {
@@ -162,17 +170,44 @@ class FocusMonitorService : Service() {
                     val prevFg = lastObservedFg
                     lastObservedFg = fg
 
+                    val activeSessionKind = if (detoxOn) "detox" else "focus"
+                    val isDistractionFg = !FocusRecap.isIgnoredPackage(fg, essentials)
+                    if (fg != packageName) {
+                        // Statistici strict agregate: golim bufferul și păstrăm DOAR numărul de evenimente (.size), niciodată textul.
+                        val drainedPulses = if (ForjaGuardService.guardReady()) ForjaGuardService.drainInputLog().size else 0
+                        if (isDistractionFg) {
+                            FocusJournal.recordDistractionTick(
+                                this@FocusMonitorService,
+                                activeSessionKind,
+                                distractedMs = 1200L,
+                                pulses = drainedPulses
+                            )
+                        }
+                    }
+
                     val now = System.currentTimeMillis()
                     // Detox: totul în pauză, în afară de esențiale.
                     if (detoxOn && fg !in essentials && now - lastBlockShown > 4000) {
                         lastBlockShown = now
+                        val appLabel = resolveAppLabel(fg, null)
+                        val rawScreen = if (ForjaGuardService.guardReady()) ForjaGuardService.readScreen() else null
+                        val contextCode = FocusCoach.classifyScreenContext(fg, rawScreen)
                         val shot = grabExitShot(fg, essentials, now, freshSwitch = fg != prevFg)
-                        try { FocusJournal.hit(app, "detox", fg) } catch (_: Exception) { }
+                        val (attemptNum, totalHits) = try { FocusJournal.hit(app, "detox", fg) } catch (_: Exception) { 1 to 1 }
+                        val sid = FocusJournal.openId(this@FocusMonitorService, "detox")
+                        if (sid != 0L) FocusJournal.recordContextCode(this@FocusMonitorService, sid, fg, contextCode)
+                        val remainingMin = ((detoxUntil - now + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
                         startActivity(
                             Intent(this@FocusMonitorService, FocusBlockActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                putExtra("label", "Detox: telefonul")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                putExtra("label", "Detox: $appLabel")
+                                putExtra("app_label", appLabel)
+                                putExtra("kind", "detox")
                                 putExtra("until", com.forja.app.core.util.Fmt.clock(detoxUntil))
+                                putExtra("remaining_min", remainingMin)
+                                putExtra("attempt_num", attemptNum)
+                                putExtra("total_hits", totalHits)
+                                putExtra("context_code", contextCode)
                             }
                         )
                         if (shot != null) saveExitShot(app, "detox", fg, shot, now)
@@ -186,17 +221,33 @@ class FocusMonitorService : Service() {
                     }
                     if (rule != null && now - lastBlockShown > 4000) {
                         lastBlockShown = now
+                        val appLabel = resolveAppLabel(fg, rule.label)
+                        val rawScreen = if (ForjaGuardService.guardReady()) ForjaGuardService.readScreen() else null
+                        val contextCode = FocusCoach.classifyScreenContext(fg, rawScreen)
                         val shot = grabExitShot(fg, essentials, now, freshSwitch = fg != prevFg)
-                        try { FocusJournal.hit(app, "focus", fg) } catch (_: Exception) { }
+                        val (attemptNum, totalHits) = try { FocusJournal.hit(app, "focus", fg) } catch (_: Exception) { 1 to 1 }
+                        val sid = FocusJournal.openId(this@FocusMonitorService, "focus")
+                        if (sid != 0L) FocusJournal.recordContextCode(this@FocusMonitorService, sid, fg, contextCode)
+                        val remainingMin = ((rule.untilHour * 60 + rule.untilMinute) - nowMin).coerceAtLeast(1)
                         val i = Intent(this@FocusMonitorService, FocusBlockActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             putExtra("label", rule.label)
+                            putExtra("app_label", appLabel)
+                            putExtra("kind", "focus")
                             putExtra("until", String.format("%02d:%02d", rule.untilHour, rule.untilMinute))
+                            putExtra("remaining_min", remainingMin)
+                            putExtra("attempt_num", attemptNum)
+                            putExtra("total_hits", totalHits)
+                            putExtra("context_code", contextCode)
                         }
                         startActivity(i)
                         if (shot != null) saveExitShot(app, "focus", fg, shot, now)
-                    } else if (!detoxOn && anyRuleActive && rule == null && fg != prevFg && !FocusRecap.isIgnoredPackage(fg, essentials)) {
-                        // Sesiune Focus activă, ieșire spre o aplicație neconsemnată: capturăm la fiecare intrare nouă în ea.
+                    } else if (!detoxOn && anyRuleActive && rule == null && fg != prevFg && isDistractionFg) {
+                        // Sesiune Focus activă, ieșire spre o aplicație neconsemnată: clasificăm contextul în RAM + capturăm.
+                        val rawScreen = if (ForjaGuardService.guardReady()) ForjaGuardService.readScreen() else null
+                        val contextCode = FocusCoach.classifyScreenContext(fg, rawScreen)
+                        val sid = FocusJournal.openId(this@FocusMonitorService, "focus")
+                        if (sid != 0L) FocusJournal.recordContextCode(this@FocusMonitorService, sid, fg, contextCode)
                         val shot = grabExitShot(fg, essentials, now, freshSwitch = true)
                         if (shot != null) saveExitShot(app, "focus", fg, shot, now)
                     }
@@ -341,8 +392,27 @@ class FocusMonitorService : Service() {
             .build()
     }
 
+    private fun resolveAppLabel(pkg: String, fallback: String?): String {
+        fallback?.takeIf { it.isNotBlank() }?.let { return it }
+        return try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString().ifBlank { pkg }
+        } catch (_: Exception) { pkg }
+    }
+
+    private fun releaseFocusGuardIfIdle() {
+        try {
+            if (ForjaGuardService.guardReady()) {
+                ForjaGuardService.drainInputLog() // aruncăm orice rest din RAM, fără salvare
+                if (!com.forja.app.core.sync.SyncService.running) {
+                    ForjaGuardService.disarmGuard()
+                }
+            }
+        } catch (_: Exception) { }
+    }
+
     override fun onDestroy() {
         FocusContactShield.deactivate(this)
+        releaseFocusGuardIfIdle()
         scope.cancel()
         super.onDestroy()
     }

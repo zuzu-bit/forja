@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,6 +61,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.forja.app.core.data.db.FocusCaptureEntity
 import com.forja.app.core.data.db.FocusSessionEntity
+import com.forja.app.core.designsystem.Accent2
+import com.forja.app.core.designsystem.AccentGradient
 import com.forja.app.core.designsystem.BodySmall
 import com.forja.app.core.designsystem.BodyStrong
 import com.forja.app.core.designsystem.BodyTiny
@@ -69,6 +72,7 @@ import com.forja.app.core.designsystem.Positive
 import com.forja.app.core.designsystem.Surface0
 import com.forja.app.core.designsystem.Surface1
 import com.forja.app.core.designsystem.Surface2
+import com.forja.app.core.designsystem.SwitchOff
 import com.forja.app.core.designsystem.TextDim
 import com.forja.app.core.designsystem.TextPrimary
 import com.forja.app.core.designsystem.TextSecondary
@@ -76,6 +80,8 @@ import com.forja.app.core.designsystem.TitleModule
 import com.forja.app.core.designsystem.components.ForjaCard
 import com.forja.app.core.designsystem.components.pressable
 import com.forja.app.core.designsystem.monoLabel
+import com.forja.app.core.focus.FocusCoach
+import com.forja.app.core.focus.FocusJournal
 import com.forja.app.core.focus.FocusRecap
 import com.forja.app.core.focus.MindDocs
 import com.forja.app.core.util.Fmt
@@ -88,8 +94,11 @@ private val RecapCleanStroke = Color(0x592FBE71)
 private val ShotShape = RoundedCornerShape(8.dp)
 
 /**
- * Cardul „Recap” de pe pagina Focus: apare după ce se încheie o sesiune de Focus sau Detox și arată
- * toate aplicațiile în care ai ieșit, numărul de tentative și fiecare screenshot făcut la ieșire.
+ * Cardul „Recap” de pe pagina Focus: apare după ce se încheie o sesiune de Focus sau Detox și arată:
+ * - raportul sesiunii (durata totală, timpul efectiv de focus, numărul de întreruperi);
+ * - principalele surse de distragere (aplicație, pondere %, categorie contextuală);
+ * - recomandările personalizate generate în funcție de frecvența întreruperilor;
+ * - fiecare screenshot făcut local la ieșire.
  */
 @Composable
 internal fun FocusRecapCard(
@@ -103,7 +112,7 @@ internal fun FocusRecapCard(
         val pm = context.packageManager
         val pkgs = (MindDocs.parseHits(session.blockHits).keys + captures.map { it.pkg }).toSet()
         pkgs.associateWith { pkg ->
-            try {
+            captures.firstOrNull { it.pkg == pkg && it.label.isNotBlank() }?.label ?: try {
                 pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
             } catch (_: Exception) { pkg }
         }
@@ -111,15 +120,28 @@ internal fun FocusRecapCard(
     val summary = remember(session, captures, resolvedLabels) {
         FocusRecap.buildSummary(session, captures, resolvedLabels)
     }
+    val sessionMeta = remember(session.id, session.endAt) {
+        FocusJournal.sessionMeta(context, session.id)
+    }
+    val report = remember(session, summary, resolvedLabels, sessionMeta) {
+        FocusCoach.buildSessionReport(
+            session = session,
+            resolvedLabels = resolvedLabels,
+            extraAppCounts = summary.apps.associate { it.pkg to it.exits },
+            distractedSec = sessionMeta.distractedSec,
+            aggregatePulses = sessionMeta.aggregatePulses,
+            contextsByPkg = sessionMeta.contextsByPkg
+        )
+    }
     val existingTimeline = remember(summary.timeline) {
         summary.timeline.filter { it.file.isNotBlank() && File(it.file).exists() }
     }
     var viewerStartIndex by remember(session.id) { mutableStateOf<Int?>(null) }
 
-    val hasExits = summary.totalExits > 0
+    val hasExits = report.interruptions > 0
     val accentColor = if (hasExits) EmberHot else Positive
     val kindLabel = if (summary.kind == "detox") "DETOX" else "FOCUS"
-    val durText = if (summary.durationMin >= 1) Fmt.durationHm(summary.durationMin).uppercase() else "< 1 MIN"
+    val durText = if (report.durationMin >= 1) Fmt.durationHm(report.durationMin).uppercase() else "${report.durationSec}S"
 
     ForjaCard(
         modifier = modifier,
@@ -133,7 +155,7 @@ internal fun FocusRecapCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "RECAP",
+                "RECAP SESIUNE",
                 style = monoLabel(9, 0.16f).copy(color = accentColor)
             )
             Spacer(Modifier.width(8.dp))
@@ -170,10 +192,10 @@ internal fun FocusRecapCard(
 
         // Titlu sincer + metadate
         Text(
-            text = when (summary.totalExits) {
+            text = when (report.interruptions) {
                 0 -> "Nicio distragere"
-                1 -> "Ai cedat o dată"
-                else -> "Ai cedat de ${summary.totalExits} ori"
+                1 -> "O singură întrerupere"
+                else -> "${report.interruptions} întreruperi oprite"
             },
             style = TitleModule.copy(fontSize = 22.sp, lineHeight = 25.sp)
         )
@@ -182,53 +204,138 @@ internal fun FocusRecapCard(
             text = if (!hasExits) {
                 "Sesiune curată · s-a încheiat ${Fmt.freshness(summary.endedAt)}. Ai rămas la post."
             } else {
-                val appWord = if (summary.apps.size == 1) "aplicație" else "aplicații"
+                val appWord = if (report.sources.size == 1) "sursă" else "surse"
                 val shotPart = if (existingTimeline.isNotEmpty()) {
                     val w = if (existingTimeline.size == 1) "captură" else "capturi"
                     " · ${existingTimeline.size} $w"
                 } else ""
-                "S-a încheiat ${Fmt.freshness(summary.endedAt)} · ${summary.apps.size} $appWord$shotPart"
+                "S-a încheiat ${Fmt.freshness(summary.endedAt)} · ${report.sources.size} $appWord de distragere$shotPart"
             },
             style = BodySmall.copy(color = TextSecondary)
         )
 
-        if (summary.apps.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            // Sumar pe aplicații (iconiță + nume + ×N) — tap sare la prima captură a aplicației
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                summary.apps.forEach { group ->
-                    val firstShotIdx = existingTimeline.indexOfFirst { it.pkg == group.pkg }
-                    Row(
+        Spacer(Modifier.height(12.dp))
+
+        // ── Raport cu cele 3 metrici cerute: Durata sesiunii · Focus efectiv · Întreruperi ──
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RecapMetricTile(
+                label = "DURATA SESIUNII",
+                value = if (report.durationMin >= 1) Fmt.durationHm(report.durationMin) else "${report.durationSec} s",
+                sub = if (session.plannedMin > 0) "plan ${Fmt.durationHm(session.plannedMin)}" else kindLabel.lowercase(),
+                valueColor = TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            RecapMetricTile(
+                label = "FOCUS EFECTIV",
+                value = if (report.durationMin >= 1) Fmt.durationHm(report.effectiveMin) else "${report.effectiveSec} s",
+                sub = "${report.efficiencyPct}% eficiență",
+                valueColor = if (report.efficiencyPct >= 85) Positive else EmberHot,
+                modifier = Modifier.weight(1f)
+            )
+            RecapMetricTile(
+                label = "ÎNTRERUPERI",
+                value = "×${report.interruptions}",
+                sub = if (report.aggregatePulses > 0) "${report.aggregatePulses} impulsuri" else "Auto-Home 3s",
+                valueColor = if (hasExits) EmberHot else Positive,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // ── Principalele surse de distragere ──
+        if (report.sources.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "PRINCIPALELE SURSE DE DISTRAGERE",
+                style = monoLabel(8, 0.14f).copy(color = TextDim)
+            )
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                report.sources.take(4).forEach { src ->
+                    val firstShotIdx = existingTimeline.indexOfFirst { it.pkg == src.pkg }
+                    Column(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .clip(ChipShape)
-                            .background(Color(0x26000000))
-                            .border(1.dp, Color(0x2EFFFFFF), ChipShape)
+                            .background(Color(0x2B000000))
+                            .border(1.dp, Color(0x24FFFFFF), ChipShape)
                             .then(
                                 if (firstShotIdx >= 0) Modifier.pressable({ viewerStartIndex = firstShotIdx })
                                 else Modifier
                             )
-                            .padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        AppMiniIcon(pkg = group.pkg, size = 18.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            group.label,
-                            style = BodyStrong.copy(fontSize = 12.sp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "×${group.exits}",
-                            style = monoLabel(10, 0.06f).copy(color = EmberHot)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AppMiniIcon(pkg = src.pkg, size = 20.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    src.label,
+                                    style = BodyStrong.copy(fontSize = 13.sp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    src.contextLabel,
+                                    style = BodyTiny.copy(color = TextSecondary, fontSize = 11.sp)
+                                )
+                            }
+                            Text(
+                                "${src.sharePct}% · ×${src.attempts}",
+                                style = monoLabel(10, 0.06f).copy(color = EmberHot)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(SwitchOff)
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth((src.sharePct / 100f).coerceIn(0.06f, 1f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.horizontalGradient(listOf(Color(0xFFE0762E), EmberHot))
+                                    )
+                            )
+                        }
                     }
+                }
+            }
+        }
+
+        // ── Recomandări personalizate AI / Coach (sincronizate și pe site în Concentrare) ──
+        if (report.recommendations.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x33141C11))
+                    .border(1.dp, Color(0x3D90A873), RoundedCornerShape(8.dp))
+                    .padding(11.dp)
+            ) {
+                Text(
+                    "CONSILIER AI FOCUS · RECOMANDĂRI PERSONALIZATE",
+                    style = monoLabel(8, 0.14f).copy(color = Accent2)
+                )
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    report.headlineAdvice,
+                    style = BodyStrong.copy(fontSize = 13.sp, color = TextPrimary)
+                )
+                report.recommendations.forEach { rec ->
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        "• $rec",
+                        style = BodySmall.copy(color = TextSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
+                    )
                 }
             }
         }
@@ -263,6 +370,12 @@ internal fun FocusRecapCard(
                 style = BodyTiny.copy(color = TextDim)
             )
         }
+
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Statistici agregate local și sincronizate fără text tastat sau date personale.",
+            style = BodyTiny.copy(color = TextDim, fontSize = 11.sp)
+        )
     }
 
     val startIdx = viewerStartIndex
@@ -275,6 +388,42 @@ internal fun FocusRecapCard(
             startIndex = startIdx.coerceIn(0, existingTimeline.lastIndex),
             bottomInset = navBottom,
             onClose = { viewerStartIndex = null }
+        )
+    }
+}
+
+@Composable
+private fun RecapMetricTile(
+    label: String,
+    value: String,
+    sub: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(ChipShape)
+            .background(Color(0x2E000000))
+            .border(1.dp, Color(0x22FFFFFF), ChipShape)
+            .padding(horizontal = 9.dp, vertical = 8.dp)
+    ) {
+        Text(
+            label,
+            style = monoLabel(7, 0.10f).copy(color = TextDim),
+            maxLines = 1
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            value,
+            style = TitleModule.copy(fontSize = 18.sp, lineHeight = 20.sp, color = valueColor),
+            maxLines = 1
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            sub,
+            style = BodyTiny.copy(color = TextSecondary, fontSize = 10.5.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

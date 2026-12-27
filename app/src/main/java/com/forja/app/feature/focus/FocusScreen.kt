@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.forja.app.ForjaApp
 import com.forja.app.core.data.db.FocusRuleEntity
+import com.forja.app.core.data.db.FocusSessionEntity
 import com.forja.app.core.designsystem.*
 import com.forja.app.core.designsystem.components.*
+import com.forja.app.core.focus.FocusCoach
 import com.forja.app.core.focus.FocusJournal
 import com.forja.app.core.focus.FocusMonitorService
 import com.forja.app.core.focus.FocusRecap
@@ -86,11 +88,24 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
         val sid = lastEndedSession?.id
         if (sid != null) app.db.focusCaptureDao().observeForSession(sid) else flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+    val recentFocusSessions by remember {
+        app.db.focusSessionDao().since(System.currentTimeMillis() - 8L * 86_400_000L)
+    }.collectAsState(initial = emptyList())
+    val liveRevision by FocusJournal.liveRevision.collectAsState()
 
     var tick by remember { mutableStateOf(0L) }
+    var liveTick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         focusActive = app.prefs.focusActive.first()
         while (true) { kotlinx.coroutines.delay(30_000); tick++ }
+    }
+    LaunchedEffect(focusActive, detoxUntil) {
+        if (focusActive || detoxUntil > System.currentTimeMillis()) {
+            while (true) {
+                kotlinx.coroutines.delay(2_000)
+                liveTick++
+            }
+        }
     }
     // Pornit / oprit din altă parte („Hei FORJA, pornește focusul"): ecranul se ține după preferință.
     val focusActivePref by app.prefs.focusActive.collectAsState(initial = false)
@@ -274,6 +289,21 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                     FocusForest(grown = forest.first, withered = forest.second, partialSecs = forest.third)
                 }
 
+                // Contor LIVE în timpul sesiunii active (încercări blocate, focus efectiv, Auto-Home 3s)
+                val liveStats = remember(focusActive, detoxOn, liveRevision, liveTick) {
+                    if (focusActive || detoxOn) FocusJournal.liveStats(context) else null
+                }
+                if (focusActive || detoxOn) {
+                    Spacer(Modifier.height(16.dp))
+                    FocusLiveSessionCard(
+                        live = liveStats,
+                        detoxOn = detoxOn,
+                        detoxUntil = detoxUntil,
+                        activeRules = rules.filter { it.enabled },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 Spacer(Modifier.height(22.dp))
                 val activeRule = rules.firstOrNull { it.enabled }
                 if (activeRule != null) {
@@ -362,6 +392,20 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                 )
 
                 Spacer(Modifier.height(20.dp))
+
+                // Istoric zilnic și săptămânal (7 zile) pentru urmărirea progresului Focus
+                val progressHistory = remember(recentFocusSessions, liveRevision, tick) {
+                    val distMap = FocusJournal.distractedMapFor(context, recentFocusSessions.map { it.id })
+                    FocusCoach.buildProgressHistory(
+                        sessions = recentFocusSessions,
+                        distractedSecBySession = distMap,
+                        nowMs = System.currentTimeMillis()
+                    )
+                }
+                FocusProgressHistoryCard(
+                    history = progressHistory,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)
+                )
 
                 // Raportul de azi — pe aplicații
                 if (hasUsage && topApps.isNotEmpty()) {
@@ -525,7 +569,7 @@ fun FocusScreen(onOpenCleanup: () -> Unit = {}) {
                     Spacer(Modifier.width(8.dp))
                     InfoDot(
                         title = "Confidențialitate",
-                        text = "FORJA vede ce aplicație deschizi în timpul sesiunii și salvează capturile de recap strict local pe telefon — niciodată pe server."
+                        text = "FORJA vede ce aplicație deschizi în timpul sesiunii, numără strict agregat întreruperile (fără colectarea textului tastat sau a datelor personale) și salvează capturile de recap exclusiv local pe telefon."
                     )
                 }
 
@@ -1363,6 +1407,258 @@ private fun AppPickerSheet(onClose: () -> Unit, onPick: (pkg: String, label: Str
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Cardul LIVE afișat cât o sesiune de Focus sau Detox rulează:
+ * contor live al încercărilor de a deschide aplicațiile blocate, timp efectiv de focus,
+ * durata sesiunii și confirmarea că Auto-Home 3s e activ.
+ */
+@Composable
+private fun FocusLiveSessionCard(
+    live: FocusJournal.LiveStats?,
+    detoxOn: Boolean,
+    detoxUntil: Long,
+    activeRules: List<FocusRuleEntity>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val now = System.currentTimeMillis()
+    val elapsedSec = live?.elapsedSec ?: 0
+    val effectiveSec = live?.effectiveSec ?: elapsedSec
+    val effPct = live?.efficiencyPct ?: 100
+    val blocked = live?.blockedAttempts ?: 0
+    val remainingMin = remember(detoxOn, detoxUntil, activeRules, elapsedSec) {
+        if (detoxOn) {
+            ((detoxUntil - now + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+        } else {
+            val cal = java.util.Calendar.getInstance()
+            val nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            val maxUntil = activeRules.maxOfOrNull { it.untilHour * 60 + it.untilMinute } ?: (nowMin + 25)
+            (maxUntil - nowMin).coerceAtLeast(1)
+        }
+    }
+    val lastBlockedLabel = remember(live?.lastBlockedPkg) {
+        val pkg = live?.lastBlockedPkg.orEmpty()
+        if (pkg.isBlank()) "" else try {
+            context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { pkg }
+    }
+
+    fun fmtClockSec(sec: Int): String {
+        val m = sec / 60
+        val s = sec % 60
+        return if (m >= 60) Fmt.durationHm(m) else "%02d:%02d".format(m, s)
+    }
+
+    ForjaCard(
+        modifier = modifier,
+        fill = Color(0xEC10180D),
+        stroke = if (blocked > 0) Color(0x52E0762E) else Color(0x522FBE71),
+        padding = 14.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (blocked > 0) EmberHot else Positive)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (detoxOn) "DETOX LIVE · AUTO-HOME 3S" else "FOCUS LIVE · AUTO-HOME 3S",
+                style = monoLabel(9, 0.14f).copy(color = if (blocked > 0) EmberHot else Positive)
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                "MAI AI ${FocusCoach.formatRemainingMinutes(remainingMin).uppercase()}",
+                style = monoLabel(8, 0.10f).copy(color = Accent2)
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LiveStatPill(
+                label = "ÎNCERCĂRI BLOCATE",
+                value = "×$blocked",
+                sub = if (blocked == 0) "perimetru curat" else "oprite automat",
+                color = if (blocked == 0) Positive else EmberHot,
+                modifier = Modifier.weight(1f)
+            )
+            LiveStatPill(
+                label = "FOCUS EFECTIV",
+                value = fmtClockSec(effectiveSec),
+                sub = "$effPct% puritate",
+                color = if (effPct >= 85) Positive else TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            LiveStatPill(
+                label = "DURATA SCURSĂ",
+                value = fmtClockSec(elapsedSec),
+                sub = if ((live?.aggregatePulses ?: 0) > 0) "${live?.aggregatePulses} impulsuri" else "0 text salvat",
+                color = TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = when {
+                blocked == 0 ->
+                    "Orice aplicație blocată deschisă acum te avertizează contextual și te întoarce pe Home după 3 secunde."
+                lastBlockedLabel.isNotBlank() && blocked >= 3 ->
+                    "Ai încercat de $blocked ori (ultima dată: $lastBlockedLabel). Sfat: pornește jocul „Ascunde Telefonul” din Găsire pe laptop."
+                lastBlockedLabel.isNotBlank() ->
+                    "Ultima întrerupere oprită: $lastBlockedLabel (${FocusCoach.contextLabel(live?.lastContextCode.orEmpty())}). Rămâi în ritm."
+                else ->
+                    "Scutul a oprit $blocked întreruperi în această sesiune. Statistici agregate, fără colectarea textului tastat."
+            },
+            style = BodyTiny.copy(color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
+        )
+    }
+}
+
+@Composable
+private fun LiveStatPill(
+    label: String,
+    value: String,
+    sub: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(ChipShape)
+            .background(Color(0x2E000000))
+            .border(1.dp, Color(0x22FFFFFF), ChipShape)
+            .padding(horizontal = 9.dp, vertical = 8.dp)
+    ) {
+        Text(label, style = monoLabel(7, 0.08f).copy(color = TextDim), maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Text(value, style = TitleModule.copy(fontSize = 19.sp, lineHeight = 21.sp, color = color), maxLines = 1)
+        Spacer(Modifier.height(2.dp))
+        Text(sub, style = BodyTiny.copy(color = TextSecondary, fontSize = 10.5.sp), maxLines = 1)
+    }
+}
+
+/**
+ * Istoric zilnic și săptămânal (7 zile) al sesiunilor de Focus / Detox:
+ * timp efectiv de focus, număr de întreruperi oprite și evoluția pe săptămână.
+ */
+@Composable
+private fun FocusProgressHistoryCard(
+    history: FocusCoach.ProgressHistory,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        NatureSectionHeader("Progres Focus · Azi și 7 zile")
+        Spacer(Modifier.height(8.dp))
+        ForjaCard(Modifier.fillMaxWidth(), fill = FocusCardFill, stroke = FocusCardStroke) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "AZI · ${Fmt.durationHm(history.todayEffectiveMin).uppercase()} EFECTIV",
+                    style = monoLabel(9, 0.12f).copy(color = Accent2)
+                )
+                Text(
+                    "${history.weekEfficiencyPct}% EFICIENȚĂ 7Z",
+                    style = monoLabel(8, 0.10f).copy(color = if (history.weekEfficiencyPct >= 85) Positive else TextSecondary)
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LiveStatPill(
+                    label = "FOCUS AZI",
+                    value = Fmt.durationHm(history.todayEffectiveMin),
+                    sub = "${history.todaySessions} sesiuni",
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                LiveStatPill(
+                    label = "OPRIRI AZI",
+                    value = "×${history.todayInterruptions}",
+                    sub = if (history.todayInterruptions == 0) "fără abateri" else "blocate",
+                    color = if (history.todayInterruptions == 0) Positive else EmberHot,
+                    modifier = Modifier.weight(1f)
+                )
+                LiveStatPill(
+                    label = "FOCUS 7 ZILE",
+                    value = Fmt.durationHm(history.weekEffectiveMin),
+                    sub = "×${history.weekInterruptions} opriri",
+                    color = Accent2,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (history.days.size == 7) {
+                Spacer(Modifier.height(14.dp))
+                val maxMin = (history.days.maxOfOrNull { it.effectiveMin } ?: 0).coerceAtLeast(30)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(74.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    history.days.forEachIndexed { idx, bucket ->
+                        val isToday = idx == history.days.lastIndex
+                        val dayIdx = ((java.time.LocalDate.ofEpochDay(bucket.epochDay).dayOfWeek.value - 1) + 7) % 7
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (bucket.interruptions > 0) {
+                                Text(
+                                    "×${bucket.interruptions}",
+                                    style = monoLabel(7, 0.04f).copy(color = EmberHot)
+                                )
+                                Spacer(Modifier.height(2.dp))
+                            }
+                            Box(
+                                Modifier
+                                    .width(20.dp)
+                                    .weight(1f, fill = false)
+                                    .height(((bucket.effectiveMin.toFloat() / maxMin) * 44f).coerceIn(4f, 44f).dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isToday) AccentGradient
+                                        else if (bucket.effectiveMin > 0) androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(Color(0xFF536942), Color(0xFF344229))
+                                        )
+                                        else androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(Color(0xFF2E2E36), Color(0xFF202026))
+                                        )
+                                    )
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                if (isToday) "azi" else Fmt.dayLetters[dayIdx],
+                                style = monoLabel(8, 0.08f).copy(color = if (isToday) Accent2 else TextDim)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                history.trendNote,
+                style = BodySmall.copy(color = TextSecondary, fontSize = 12.5.sp, lineHeight = 17.sp)
+            )
         }
     }
 }

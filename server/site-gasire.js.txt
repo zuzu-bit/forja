@@ -1,6 +1,334 @@
 // GĂSIRE · Telefonul tău — telefonul e ținta, site-ul caută (DESIGN-4.4 §1.7, §3.4): harta cu ultima poziție (7 zile),
 // „Sună” (60 s), „Urmărește 10 min” (+10, maximum 60), „Oprește” (păstrează ultima poziție), redenumire, scoatere.
-// Mirror (pachetul A): traseul unei căutări (până la 360 de puncte, 24 h), desenat pe hartă, cu contractul v4.
+// Plus jocul anti-distragere „Ascunde Telefonul” (De-a V-ați Ascunselea Tactic): cineva îți ascunde telefonul cât lucrezi
+// pe laptop, iar la final (sau la urgență) îl vânezi cu Ping sonor și Radar GPS pentru XP în Cazarmă.
+const HIDE_GAME_KEY = 'forja.hidegame.v1';
+const HIDE_XP_BY_MIN = {15: 40, 30: 65, 45: 85, 60: 110};
+
+function defaultHideGame() {
+  return {
+    phase: 'setup', // 'setup' | 'hidden' | 'hunt' | 'won'
+    presetMin: 30,
+    secretHint: '',
+    hintRevealed: false,
+    startedAt: 0,
+    endsAt: 0,
+    huntStartedAt: 0,
+    pingsUsed: 0,
+    radarUsed: 0,
+    completedStealth: false,
+    lastResult: null,
+    gamesWon: 0,
+    bestFocusMin: 0,
+    totalHiddenMin: 0
+  };
+}
+
+const HideGame = {
+  state: defaultHideGame(),
+  host: null,
+  timer: null,
+  loaded: false,
+  loadState() {
+    if (HideGame.loaded) return;
+    HideGame.loaded = true;
+    try {
+      const raw = localStorage.getItem(HIDE_GAME_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          HideGame.state = {...defaultHideGame(), ...parsed};
+        }
+      }
+    } catch { /* fără stocare locală */ }
+  },
+  saveState() {
+    try { localStorage.setItem(HIDE_GAME_KEY, JSON.stringify(HideGame.state)); } catch { /* fără stocare locală */ }
+  },
+  ensureTicker() {
+    const st = HideGame.state;
+    const needsTick = (st.phase === 'hidden' || st.phase === 'hunt') && Site.current === 'gasire';
+    if (!needsTick) {
+      if (HideGame.timer) { clearInterval(HideGame.timer); HideGame.timer = null; }
+      return;
+    }
+    if (HideGame.timer) return;
+    HideGame.timer = setInterval(() => {
+      if (Site.current !== 'gasire') { clearInterval(HideGame.timer); HideGame.timer = null; return; }
+      const cur = HideGame.state;
+      if (cur.phase === 'hidden') {
+        const leftSec = Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000));
+        const clock = $('hide-game-clock');
+        if (clock) clock.textContent = HideGame.fmtClock(leftSec);
+        if (leftSec <= 0) HideGame.enterHunt(true);
+      } else if (cur.phase === 'hunt') {
+        const huntSec = Math.max(0, Math.floor((Date.now() - cur.huntStartedAt) / 1000));
+        const clock = $('hide-hunt-clock');
+        if (clock) clock.textContent = HideGame.fmtClock(huntSec);
+      }
+    }, 1000);
+  },
+  stopTicker() {
+    if (HideGame.timer) { clearInterval(HideGame.timer); HideGame.timer = null; }
+  },
+  fmtClock(sec) {
+    const m = Math.floor(sec / 60), s2 = sec % 60;
+    return String(m).padStart(2, '0') + ':' + String(s2).padStart(2, '0');
+  },
+  startStealth() {
+    const st = HideGame.state;
+    const now = Date.now();
+    st.phase = 'hidden';
+    st.startedAt = now;
+    st.endsAt = now + st.presetMin * 60000;
+    st.huntStartedAt = 0;
+    st.pingsUsed = 0;
+    st.radarUsed = 0;
+    st.hintRevealed = false;
+    st.completedStealth = false;
+    HideGame.saveState();
+    Sfx.shield();
+    toast('Telefon sub acoperire · spor la treabă pe laptop.', true);
+    HideGame.draw();
+  },
+  enterHunt(completedFull) {
+    const st = HideGame.state;
+    st.phase = 'hunt';
+    st.completedStealth = !!completedFull;
+    st.huntStartedAt = Date.now();
+    HideGame.saveState();
+    Sfx.stamp();
+    toast(completedFull ? 'Timpul a expirat · începe căutarea cu radarul și soneria.' : 'Căutare de urgență pornită · folosește Ping sonor sau Radar GPS.', true);
+    HideGame.draw();
+  },
+  claimVictory(anchor, fromPhoneSignal = false) {
+    const st = HideGame.state;
+    if (st.phase !== 'hunt' && st.phase !== 'hidden') return;
+    const now = Date.now();
+    const hiddenEnd = st.huntStartedAt || now;
+    const actualHiddenMin = Math.max(1, Math.min(st.presetMin, Math.round((hiddenEnd - st.startedAt) / 60000) || 1));
+    const huntSec = st.huntStartedAt ? Math.max(1, Math.round((now - st.huntStartedAt) / 1000)) : 5;
+    const baseXp = HIDE_XP_BY_MIN[st.presetMin] || 50;
+    const ratio = st.completedStealth ? 1 : Math.max(0.35, actualHiddenMin / Math.max(1, st.presetMin));
+    const reconBonus = st.pingsUsed <= 1 ? 15 : st.pingsUsed === 2 ? 8 : 0;
+    const earnedXp = Math.round(baseXp * ratio) + (st.completedStealth ? reconBonus : 0);
+    const stars = st.pingsUsed <= 1 && huntSec <= 90 ? 3 : st.pingsUsed <= 2 ? 2 : 1;
+    const title = stars === 3 ? 'Vânător Recon' : stars === 2 ? 'Cercetaș Tactic' : 'Misiune Încheiată';
+
+    st.phase = 'won';
+    st.gamesWon = (st.gamesWon || 0) + 1;
+    st.bestFocusMin = Math.max(st.bestFocusMin || 0, actualHiddenMin);
+    st.totalHiddenMin = (st.totalHiddenMin || 0) + actualHiddenMin;
+    st.secretHint = '';
+    st.lastResult = {earnedXp, stars, title, focusMin: actualHiddenMin, huntSec, pingsUsed: st.pingsUsed, fromPhoneSignal, at: now};
+    HideGame.saveState();
+
+    Viu.state.bonusXp = (Viu.state.bonusXp || 0) + earnedXp;
+    Viu.bumpSoldier(earnedXp);
+    Viu.save();
+    Sfx.spark();
+    MotionFX.confetti(anchor || HideGame.host);
+    toast( (fromPhoneSignal ? 'Telefon găsit și confirmat · +' : 'Telefon găsit · +') + earnedXp + ' XP', true);
+    HideGame.draw();
+  },
+  syncDevice(d0) {
+    HideGame.loadState();
+    const st = HideGame.state;
+    // Dacă utilizatorul a găsit telefonul în casă și a apăsat „Am găsit telefonul” direct pe ecranul lui, închidem automat victoria.
+    if (st.phase === 'hunt' && d0 && (d0.status === 'found' || (Number.isFinite(d0.found_at) && d0.found_at >= st.huntStartedAt - 5000))) {
+      HideGame.claimVictory(HideGame.host, true);
+      return;
+    }
+    // Dacă utilizatorul scrie acum în câmpul de indiciu secret, nu reconstruim DOM-ul la poll-ul de 30 s.
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (st.phase === 'setup' && activeEl && activeEl.id === 'hide-game-hint') return;
+    HideGame.draw(d0);
+  },
+  radarVisual(mode) {
+    const color = mode === 'hunt' ? '#F3B952' : '#6F855A';
+    return s('svg', {class: 'hide-radar-svg', width: 64, height: 64, viewBox: '0 0 80 80', 'aria-hidden': 'true'},
+      s('circle', {cx: 40, cy: 40, r: 34, fill: 'rgba(255,255,255,.02)', stroke: color, 'stroke-opacity': 0.35, 'stroke-width': 1.5}),
+      s('circle', {cx: 40, cy: 40, r: 22, fill: 'none', stroke: color, 'stroke-opacity': 0.28, 'stroke-width': 1.2, 'stroke-dasharray': '4 3'}),
+      s('circle', {cx: 40, cy: 40, r: 10, fill: 'none', stroke: color, 'stroke-opacity': 0.25, 'stroke-width': 1}),
+      s('g', {class: 'hide-radar-beam'},
+        s('path', {d: 'M40 40 L40 6 A34 34 0 0 1 68 21 Z', fill: color, 'fill-opacity': 0.22}),
+        s('line', {x1: 40, y1: 40, x2: 40, y2: 6, stroke: color, 'stroke-width': 2, 'stroke-linecap': 'round'})),
+      s('circle', {cx: 40, cy: 40, r: 3.5, fill: color}),
+      mode === 'hunt' ? s('circle', {cx: 56, cy: 25, r: 4, fill: '#FF6B57', class: 'hide-radar-target'}) : null);
+  },
+  mountCard(d0) {
+    HideGame.loadState();
+    if (!HideGame.host) {
+      HideGame.host = h('section', {class: 'card active-tool-card hide-game-card', id: 'gasire-hide-game'});
+    }
+    HideGame.syncDevice(d0);
+    return HideGame.host;
+  },
+  draw(d0 = Gasire.devices?.[0] || null) {
+    const host = HideGame.host;
+    if (!host) return;
+    const st = HideGame.state;
+    const now = Date.now();
+    if (st.phase === 'hidden' && now >= st.endsAt) {
+      st.phase = 'hunt';
+      st.completedStealth = true;
+      st.huntStartedAt = st.endsAt;
+      HideGame.saveState();
+    }
+
+    if (st.phase === 'setup') {
+      const xpPreview = HIDE_XP_BY_MIN[st.presetMin] || 65;
+      const hintInput = h('input', {
+        class: 'field',
+        id: 'hide-game-hint',
+        type: 'password',
+        maxlength: 90,
+        autocomplete: 'off',
+        value: st.secretHint || '',
+        placeholder: 'Indiciu secret de la cel care îl ascunde (opțional)',
+        'aria-label': 'Indiciu secret opțional pentru locul telefonului',
+        style: {minHeight: '38px', padding: '8px 12px', fontSize: '13px'},
+        oninput: e => { st.secretHint = e.target.value; HideGame.saveState(); }
+      });
+      fill(host,
+        h('div', {class: 'block-head tight'},
+          monoLabel('JOC ANTI-DISTRAGERE · ASCUNDE TELEFONUL', 'accent'),
+          monoLabel(st.gamesWon ? plural(st.gamesWon, 'VICTORIE', 'VICTORII') + ' · +' + xpPreview + ' XP' : '+' + xpPreview + ' XP CAZARMĂ', 'accent')),
+        h('p', {class: 'hide-game-title', text: 'De-a V-ați Ascunselea cu Telefonul'}),
+        h('p', {class: 'muted', style: {fontSize: '12.5px', lineHeight: '1.45'}, text: 'Roagă pe cineva să-ți ascundă telefonul prin casă (sau pune-l tu în altă cameră) cât te concentrezi. Când timpul expiră ori ai nevoie de el, îl găsești cu Ping sonor și Radar GPS.'}),
+        h('div', {class: 'seg', role: 'group', 'aria-label': 'Durata fără telefon', style: {width: '100%'}},
+          ...[15, 30, 45, 60].map(m => h('button', {
+            type: 'button',
+            class: 'seg-btn' + (st.presetMin === m ? ' active' : ''),
+            style: {flex: '1'},
+            onclick: () => { Sfx.tap(); st.presetMin = m; HideGame.saveState(); HideGame.draw(d0); }
+          }, m + ' min'))),
+        hintInput,
+        h('div', {style: {display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap'}},
+          h('span', {class: 'mono dim', text: st.bestFocusMin ? 'Record: ' + st.bestFocusMin + ' min fără telefon' : '0 tentații pe birou'}),
+          h('button', {type: 'button', class: 'btn', id: 'hide-game-start', style: {minHeight: '38px', padding: '0 14px', fontSize: '14px'}, onclick: () => HideGame.startStealth()},
+            icon('paza', 15), h('span', {text: 'Telefon ascuns'}))));
+    } else if (st.phase === 'hidden') {
+      const leftSec = Math.max(0, Math.ceil((st.endsAt - now) / 1000));
+      const xpTarget = (HIDE_XP_BY_MIN[st.presetMin] || 65) + 15;
+      const bat = d0 ? (d0.battery ?? newest(d0)?.battery ?? null) : null;
+      fill(host,
+        h('div', {class: 'block-head tight'},
+          monoLabel('FAZA 1 · TELEFON SUB ACOPERIRE', 'accent'),
+          monoLabel('PÂNĂ LA +' + xpTarget + ' XP', 'accent')),
+        h('div', {class: 'hide-radar-row'},
+          HideGame.radarVisual('hidden'),
+          h('div', {style: {display: 'flex', flexDirection: 'column', gap: '4px', flex: '1', minWidth: '0'}},
+            h('b', {id: 'hide-game-clock', class: 'hide-clock', text: HideGame.fmtClock(leftSec)}),
+            h('span', {class: 'muted', style: {fontSize: '12.5px'}, text: 'Lucrează liniștit — telefonul stă ascuns și păzit.'}),
+            h('span', {class: 'mono dim', text: [d0?.online ? 'În gardă' : 'În repaus', bat !== null ? 'Baterie ' + fmt.int(bat) + '%' : null].filter(Boolean).join(' · ')}))),
+        h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center'}},
+          h('button', {type: 'button', class: 'chip-btn', onclick: () => {
+            Sfx.tap();
+            st.phase = 'setup'; st.secretHint = '';
+            HideGame.saveState();
+            HideGame.draw(d0);
+          }}, h('span', {text: 'Anulează jocul'})),
+          h('button', {type: 'button', class: 'btn', id: 'hide-game-hunt-now', style: {minHeight: '38px', padding: '0 14px', fontSize: '14px'}, onclick: () => HideGame.enterHunt(false)},
+            icon('radar', 15), h('span', {text: 'Caută-l acum'}))));
+    } else if (st.phase === 'hunt') {
+      const huntSec = Math.max(0, Math.floor((now - st.huntStartedAt) / 1000));
+      const p = d0 && newest(d0);
+      const isRinging = d0?.command?.kind === 'ring';
+      const isLocating = d0?.command && d0.command.kind !== 'ring';
+      const signalLabel = isRinging
+        ? 'FIERBINTE · TELEFONUL SUNĂ ACUM'
+        : isLocating && p
+          ? 'CALD · RADAR GPS ACTIV (±' + fmt.int(p.accuracy) + ' M)'
+          : p
+            ? 'SEMNAL PREGĂTIT · PRECIZIE ±' + fmt.int(p.accuracy) + ' M'
+            : 'APASĂ PING SONOR CA SĂ-L AUZI';
+      const starsPreview = st.pingsUsed <= 1 ? '★★★ Vânător Recon' : st.pingsUsed === 2 ? '★★☆ Cercetaș' : '★☆☆ Găsitor';
+      fill(host,
+        h('div', {class: 'block-head tight'},
+          monoLabel('FAZA 2 · VÂNĂTOAREA TELEFONULUI', 'accent'),
+          monoLabel(starsPreview, 'accent')),
+        h('div', {class: 'hide-radar-row'},
+          HideGame.radarVisual('hunt'),
+          h('div', {style: {display: 'flex', flexDirection: 'column', gap: '4px', flex: '1', minWidth: '0'}},
+            h('div', {style: {display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap'}},
+              h('b', {id: 'hide-hunt-clock', class: 'hide-clock amber', text: HideGame.fmtClock(huntSec)}),
+              h('span', {class: 'mono', text: 'PING-URI: ' + st.pingsUsed})),
+            h('span', {class: 'hide-thermo' + (isRinging ? ' hot' : isLocating ? ' warm' : ''), text: signalLabel}))),
+        st.secretHint && st.hintRevealed ? h('div', {class: 'hide-hint-box'},
+          monoLabel('INDICIUL SECRET', 'accent'),
+          h('p', {style: {margin: '4px 0 0', fontSize: '13px'}, text: st.secretHint})) : null,
+        h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap'}},
+          h('button', {type: 'button', class: 'btn', id: 'hide-btn-ping', style: {flex: '1', minHeight: '38px', padding: '0 12px', fontSize: '14px'}, onclick: async () => {
+            Sfx.beep(true);
+            if (!d0) return;
+            if (d0.command?.kind === 'ring') { toast('Telefonul sună deja — ascultă de unde se aude.', true); return; }
+            st.pingsUsed++;
+            HideGame.saveState();
+            HideGame.draw(d0);
+            try {
+              await Gasire.command(d0, {kind: 'ring', seconds: 30});
+              toast('Semnal sonor trimis · ascultă unde sună telefonul.', true);
+            } catch (e) {
+              toast(e?.message || 'Așteaptă câteva secunde înainte de următorul ping.');
+            }
+          }}, icon('bell', 15), h('span', {text: 'Ping sonor'})),
+          h('button', {type: 'button', class: 'btn btn-secondary', id: 'hide-btn-radar', style: {flex: '1', minHeight: '38px', padding: '0 12px', fontSize: '13px'}, onclick: async () => {
+            Sfx.tap();
+            if (!d0) return;
+            st.radarUsed++;
+            HideGame.saveState();
+            if (p && MapHost.renderer?.ready) MapHost.renderer.fitDevices(Gasire.padding());
+            if (d0.command) { toast('Harta a fost centrată pe semnalul telefonului.', true); return; }
+            try {
+              await Gasire.command(d0, {kind: 'locate', minutes: 5});
+              toast('Radar GPS pornit pentru 5 minute.', true);
+            } catch (e) {
+              toast(e?.message || 'Harta arată ultimul reper cunoscut.');
+            }
+          }}, icon('radar', 15), h('span', {text: 'Radar GPS'}))),
+        h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center'}},
+          st.secretHint && !st.hintRevealed
+            ? h('button', {type: 'button', class: 'chip-btn', onclick: () => { Sfx.tap(); st.hintRevealed = true; HideGame.saveState(); HideGame.draw(d0); }}, icon('eye', 13), h('span', {text: 'Arată indiciul'}))
+            : h('span', {class: 'mono dim', text: 'Sau apasă „Am găsit telefonul” pe ecranul lui'}),
+          h('button', {type: 'button', class: 'chip-btn', id: 'hide-btn-found', style: {borderColor: 'var(--pos)', color: 'var(--pos)'}, onclick: ev => HideGame.claimVictory(ev.currentTarget, false)},
+            icon('check', 13), h('span', {text: 'L-am găsit'}))));
+    } else {
+      const res = st.lastResult || {earnedXp: 65, stars: 3, title: 'Vânător Recon', focusMin: st.presetMin, huntSec: 20, pingsUsed: 1};
+      const starStr = '★'.repeat(res.stars) + '☆'.repeat(Math.max(0, 3 - res.stars));
+      fill(host,
+        h('div', {class: 'block-head tight'},
+          monoLabel('MISIUNE ÎNCHEIATĂ · ' + starStr + ' ' + res.title.toUpperCase(), 'accent'),
+          monoLabel('+' + res.earnedXp + ' XP CÂȘTIGAȚI', 'accent')),
+        h('p', {class: 'hide-game-title', text: res.focusMin + ' min fără telefon · găsit în ' + res.huntSec + ' s'}),
+        h('p', {class: 'muted', style: {fontSize: '12.5px'}, text: 'Ping-uri folosite: ' + res.pingsUsed + ' · Total acumulat: ' + fmt.dur(st.totalHiddenMin || res.focusMin) + ' departe de distrageri.'}),
+        h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'space-between'}},
+          h('button', {type: 'button', class: 'btn', id: 'hide-game-replay', style: {minHeight: '38px', padding: '0 14px', fontSize: '14px'}, onclick: () => {
+            Sfx.tap();
+            st.phase = 'setup';
+            HideGame.saveState();
+            HideGame.draw(d0);
+          }}, icon('play', 14), h('span', {text: 'Joacă din nou'})),
+          h('button', {type: 'button', class: 'chip-btn', onclick: ev => BookStudio.createFromSection({
+            tpl: 'adventure',
+            paper: 'kraft',
+            tag: 'MISIUNE RECON · ' + starStr,
+            title: 'De-a V-ați Ascunselea cu Telefonul (' + res.focusMin + ' min)',
+            story: 'Am stat ' + res.focusMin + ' de minute fără telefon pe birou, apoi l-am găsit în ' + res.huntSec + ' secunde folosind ' + plural(res.pingsUsed, 'ping sonor', 'ping-uri sonore') + ' în FORJA Găsire (+' + res.earnedXp + ' XP).',
+            stickers: [{uid: 'st_hide', kind: 'svg', svgId: 'compass', scale: 1.1, x: 80, y: 6, rot: -5}],
+            sourceKind: 'gasire'
+          }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ În Cartea Mea'}))));
+    }
+    HideGame.ensureTicker();
+  },
+  reset() {
+    HideGame.stopTicker();
+    HideGame.loaded = false;
+    HideGame.state = defaultHideGame();
+    HideGame.host = null;
+  }
+};
+
 const Gasire = {
   devices: null, body: null, slot: null, panel: null, fitted: false, off: null, lastSig: '',
   mount(body) {
@@ -16,7 +344,18 @@ const Gasire = {
     Teren.fitted = false; // harta e comună: la întoarcere, Teren se potrivește din nou pe datele tale
     Gasire.schedule(true);
   },
-  leave() { Gasire.off?.(); Gasire.off = null; },
+  leave() { Gasire.off?.(); Gasire.off = null; HideGame.stopTicker(); },
+  focusHideGame() {
+    location.hash = '#gasire';
+    setTimeout(() => {
+      const el = $('gasire-hide-game');
+      if (el) {
+        el.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+        el.classList.add('pulse-highlight');
+        setTimeout(() => el.classList.remove('pulse-highlight'), 1400);
+      }
+    }, 120);
+  },
   /** 5 s cât o cerere e activă, 30 s altfel; doar cât secțiunea e vizibilă (o cerere întoarsă după plecare nu o repornește). */
   schedule(immediate = false) {
     if (Site.current !== 'gasire') return;
@@ -84,7 +423,8 @@ const Gasire = {
           await Gasire.load();
           toast(Gasire.devices?.[0]?.online ? 'Telefonul răspunde și este în gardă.' : 'Starea telefonului a fost reîmprospătată.', true);
         }}, icon('refresh', 13), h('span', {text: 'Verifică garda'}))));
-    fill(Gasire.panel, h('div', {class: 'panel-pad'}, travelCard, ...list.map(d => deviceCard(d)),
+    const hideCard = HideGame.mountCard(d0);
+    fill(Gasire.panel, h('div', {class: 'panel-pad'}, hideCard, travelCard, ...list.map(d => deviceCard(d)),
       h('a', {class: 'find-hub', href: 'https://www.google.com/android/find', target: '_blank', rel: 'noopener noreferrer'}, icon('external', 16), h('span', {text: 'Închis sau fără internet? Încearcă și Google Find Hub'}))));
   },
   async command(d, body) {
@@ -93,7 +433,7 @@ const Gasire = {
     if (Site.current !== 'gasire') return;
     await Gasire.load(); Gasire.schedule(false);
   },
-  reset() { Gasire.devices = null; Gasire.fitted = false; Gasire.lastActive = false; Gasire.lastSig = ''; if (Gasire.panel) delete Gasire.panel.dataset.loaded; Gasire.off = null; }
+  reset() { Gasire.devices = null; Gasire.fitted = false; Gasire.lastActive = false; Gasire.lastSig = ''; if (Gasire.panel) delete Gasire.panel.dataset.loaded; Gasire.off = null; HideGame.reset(); }
 };
 /** Cel mai nou punct al telefonului: poziția din căutare rămâne 24 h, dar bătăile mută `last` mai departe. */
 function newest(d) { return d.position && (!d.last || d.position.at >= d.last.at) ? d.position : d.last || null; }

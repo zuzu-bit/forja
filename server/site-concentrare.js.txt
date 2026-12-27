@@ -58,9 +58,97 @@ const Concentrare = {
             Array.from({length: Math.min(12, x.grown || 0)}, () => icon('concentrare', 16, 'tree')), Array.from({length: Math.min(6, x.withered || 0)}, () => icon('concentrare', 16, 'tree dry')),
             !x.grown && !x.withered ? h('i', {class: 'muted', text: '—'}) : null, x.grown > 12 ? h('b', {text: '+' + (x.grown - 12)}) : null),
           h('span', {class: 'forest-min', text: fmt.dur(x.focusMin || 0)}))))) : null);
-    fill(C.body, desk, h('div', {class: 'conc-grid'},
+    const coach = C.aiCoachCard(d, days, n);
+    fill(C.body, desk, coach, h('div', {class: 'conc-grid'},
       h('div', {class: 'conc-side'}, heroCard, C.shieldCard(d.detox?.shield), C.detoxCard(d.detox)),
       h('div', {class: 'conc-side'}, C.dayCard(days), C.blockedCard(d.blocked || [], n), C.cascaCard(d.casca || []))));
+  },
+  computeFallbackCoach(d, days, n) {
+    if (d.coach && typeof d.coach === 'object') return d.coach;
+    let totalMin = 0, interruptions = 0, withered = 0;
+    const src = new Map();
+    for (const day of days) {
+      totalMin += (day.focusMin || 0) + (day.detoxMin || 0);
+      interruptions += day.hits || 0;
+      withered += day.withered || 0;
+      for (const s of day.sessions || []) {
+        for (const x of s.hits || []) {
+          const cur = src.get(x.pkg) || {pkg: x.pkg, label: x.label || x.pkg, hits: 0};
+          cur.hits += x.n || 0;
+          src.set(x.pkg, cur);
+        }
+      }
+    }
+    const penalty = interruptions > 0 ? Math.min(totalMin, Math.max(1, Math.round((interruptions * 20) / 60))) : 0;
+    const effectiveMin = Math.max(0, totalMin - penalty);
+    const efficiencyPct = totalMin > 0 ? Math.round((effectiveMin / totalMin) * 100) : 100;
+    const inferLabel = pkg => {
+      const low = String(pkg || '').toLowerCase();
+      if (/musically|tiktok/.test(low)) return 'Video scurt (Reels / Shorts)';
+      if (/whatsapp|telegram|messenger/.test(low)) return 'Mesaje și chat';
+      if (/instagram|facebook|reddit|threads/.test(low)) return 'Feed social';
+      if (/youtube|netflix/.test(low)) return 'Clipuri și streaming';
+      return 'Deschidere reflexă';
+    };
+    const sources = [...src.values()].sort((a, b) => b.hits - a.hits).slice(0, 4).map(x => ({
+      ...x,
+      sharePct: interruptions > 0 ? Math.max(1, Math.round((x.hits * 100) / interruptions)) : 0,
+      contextLabel: inferLabel(x.pkg)
+    }));
+    const top = sources[0];
+    const tips = [];
+    let headline = 'Pornește o sesiune de Focus pe telefon pentru analiză contextuală și sfaturi AI.';
+    if (totalMin > 0 && !interruptions) {
+      headline = 'Concentrare curată (' + efficiencyPct + '% timp efectiv în ' + n + ' zile). Nicio aplicație nu ți-a spart ritmul.';
+      tips.push('Crește treptat fereastra de Focus cu +10 minute la sesiunea de dimineață.');
+    } else if (top) {
+      headline = top.label + ' a generat ' + top.sharePct + '% din întreruperi (' + top.contextLabel + '), iar Auto-Home în 3s a păstrat ' + efficiencyPct + '% focus efectiv.';
+      tips.push('Pentru ' + top.label + ', distanța fizică bate voința: pornește jocul „Ascunde Telefonul” în secțiunea Găsire cât lucrezi la laptop.');
+      if (interruptions >= 3) tips.push('Pornește Brown Noise și Scutul Contacte VIP în primele 15 minute ale sesiunii, când apar cele mai multe deschideri reflexe.');
+      if (withered > 0) tips.push('Alege blocuri de 25 de minute duse sigur la capăt în loc de sesiuni prea lungi oprite pe parcurs.');
+    }
+    return {totalMin, effectiveMin, efficiencyPct, interruptions, autoHomeSec: 3, headline, sources, tips};
+  },
+  aiCoachCard(d, days, n) {
+    const c = Concentrare.computeFallbackCoach(d, days, n);
+    if (!c || (!c.totalMin && !c.interruptions && !(c.sources || []).length)) return null;
+    return h('section', {class: 'card conc-card conc-coach-card', id: 'conc-ai-coach', style: {marginBottom: '14px'}},
+      h('div', {class: 'block-head tight'},
+        monoLabel('CONSILIER AI FOCUS · TELEFON + LAPTOP · ' + n + ' ZILE', 'accent'),
+        monoLabel('EFICIENȚĂ ' + c.efficiencyPct + '% · AUTO-HOME 3S', c.efficiencyPct >= 85 ? 'accent' : 'dim')),
+      h('p', {style: {font: '600 18px/1.25 var(--display)', color: 'var(--text)', marginBottom: '12px'}, text: c.headline}),
+      h('div', {class: 'coach-kpi-row'},
+        h('div', {class: 'coach-kpi'}, monoLabel('FOCUS EFECTIV'), h('b', {text: fmt.dur(c.effectiveMin || 0)}), h('span', {class: 'muted', text: c.efficiencyPct + '% timp pur'})),
+        h('div', {class: 'coach-kpi'}, monoLabel('DURATĂ SESIUNI'), h('b', {text: fmt.dur(c.totalMin || 0)}), h('span', {class: 'muted', text: 'în ' + n + ' zile'})),
+        h('div', {class: 'coach-kpi'}, monoLabel('ÎNTRERUPERI OPRITE'), h('b', {style: {color: c.interruptions ? 'var(--amber)' : 'var(--pos)'}, text: '×' + fmt.int(c.interruptions || 0)}), h('span', {class: 'muted', text: 'fără text salvat'}))),
+      (c.sources || []).length ? h('div', {style: {marginTop: '12px'}},
+        monoLabel('PRINCIPALELE SURSE DE DISTRAGERE'),
+        h('div', {class: 'coach-sources'}, c.sources.slice(0, 4).map(src =>
+          h('div', {class: 'coach-src-chip'},
+            h('span', {class: 'app-badge', 'aria-hidden': 'true', style: {width: '26px', height: '26px', fontSize: '11px'}, text: initials(src.label || src.pkg)}),
+            h('div', {style: {display: 'flex', flexDirection: 'column', minWidth: '0'}},
+              h('b', {style: {fontSize: '13px'}, text: (src.label || src.pkg) + ' · ×' + fmt.int(src.hits)}),
+              h('span', {class: 'muted', style: {fontSize: '11.5px'}, text: (src.contextLabel || 'Deschidere reflexă') + ' · ' + src.sharePct + '%'})))))) : null,
+      (c.tips || []).length ? h('div', {class: 'coach-tips'},
+        monoLabel('SFATURI PERSONALIZATE AI', 'accent'),
+        ...c.tips.map(t => h('p', {class: 'coach-tip-line', text: '• ' + t}))) : null,
+      h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--stroke)'}},
+        h('span', {class: 'mono dim', text: 'Statistici agregate · 0 text tastat colectat'}),
+        h('div', {style: {display: 'flex', gap: '8px', flexWrap: 'wrap'}},
+          h('button', {type: 'button', class: 'btn btn-secondary', style: {minHeight: '34px', padding: '0 12px', fontSize: '12.5px'}, onclick: () => {
+            Sfx.tap();
+            if (typeof Gasire !== 'undefined' && Gasire.focusHideGame) Gasire.focusHideGame();
+            else location.hash = '#gasire';
+          }}, icon('gasire', 14), h('span', {text: 'Ascunde telefonul'})),
+          h('button', {type: 'button', class: 'chip-btn', onclick: ev => BookStudio.createFromSection({
+            tpl: 'study',
+            paper: 'lined',
+            tag: 'RAPORT AI FOCUS · ' + c.efficiencyPct + '% EFECTIV',
+            title: 'Bilanț de concentrare (' + fmt.dur(c.effectiveMin || 0) + ' focus pur)',
+            story: [c.headline, ...(c.tips || [])].join(' '),
+            stickers: [{uid: 'st_ai_f', kind: 'svg', svgId: 'trophy', scale: 1.05, x: 82, y: 6, rot: 3}],
+            sourceKind: 'concentrare'
+          }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ În Cartea Mea'})))));
   },
   studyDeskCard() {
     const pm = Concentrare.pomo;
@@ -158,10 +246,11 @@ const Concentrare = {
       const hits = (s.hits || []).map(x => 'ai oprit ' + times(x.n) + ' impulsul spre ' + x.label).join(', ');
       const end = s.endAt ? fmt.time(s.startAt) + '–' + fmt.time(s.endAt) : fmt.time(s.startAt) + ' · încă în post';
       const verdict = s.kind === 'detox' ? (s.endedBy === 'timer' ? 'detox dus la capăt' : s.endedBy === 'user' ? 'detox oprit mai devreme' : 'detox') : s.grown ? 'copacul tău a crescut' : s.withered ? 'copacul s-a uscat' : null;
+      const effNote = typeof s.effectiveMin === 'number' && s.minutes ? 'focus efectiv ' + fmt.dur(s.effectiveMin) : null;
       const recapNote = s.captures ? plural(s.captures, 'captură recap pe telefon', 'capturi recap pe telefon') : null;
       return h('li', {class: 'conc-row'}, h('span', {class: 'conc-time', text: end}),
         h('div', {class: 'conc-text'}, h('b', {text: (s.kind === 'detox' ? 'Detox digital' : 'Focus') + (s.minutes !== null ? ' · ' + fmt.dur(s.minutes) : '')}),
-          h('span', {class: 'muted', text: [verdict, recapNote, apps ? 'scut pe: ' + apps : null].filter(Boolean).join(' · ')}), hits ? h('span', {class: 'conc-hits', text: hits[0].toUpperCase() + hits.slice(1) + '.'}) : null),
+          h('span', {class: 'muted', text: [verdict, effNote, recapNote, apps ? 'scut pe: ' + apps : null].filter(Boolean).join(' · ')}), hits ? h('span', {class: 'conc-hits', text: hits[0].toUpperCase() + hits.slice(1) + '.'}) : null),
         h('i', {class: 'conc-dot ' + s.kind}));
     };
     return h('section', {class: 'card conc-card'},
