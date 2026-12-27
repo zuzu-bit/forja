@@ -728,13 +728,15 @@ function clean(p) { assert.equal(p.errors.length, 0, p.errors.join('\n')); }
     await until(() => p.$('inventar-book').querySelector('#inventar-book-sheet'), 'book sheet opened');
     assert(p.$('inventar-book-sheet').classList.contains('paper-dots'), 'study template starts on dot-grid paper');
 
-    // Switch paper texture, add a FORJA sticker & post-it, add page and flip
+    // Switch paper texture, add an illustrated SVG sticker, free text, checklist & post-it, add page and flip
     p.$('inventar-book').querySelector('[data-paper="night"]').click(); await tick(20);
     assert(p.$('inventar-book-sheet').classList.contains('paper-night'), 'switched to night paper');
     const stBefore = p.$('inventar-book-sheet').querySelectorAll('.bk-sticker').length;
-    p.$('inventar-book').querySelector('[data-sticker="casca"]').click(); await tick(20);
+    p.$('inventar-book').querySelector('[data-sticker="sparkles"]').click(); await tick(20);
+    p.$('book-add-text').click(); await tick(20);
+    p.$('book-add-check').click(); await tick(20);
     p.$('book-add-postit').click(); await tick(20);
-    assert.equal(p.$('inventar-book-sheet').querySelectorAll('.bk-sticker').length, stBefore + 2, 'sticker and post-it placed');
+    assert.equal(p.$('inventar-book-sheet').querySelectorAll('.bk-sticker').length, stBefore + 4, 'illustrated sticker, text, checklist and post-it placed');
 
     p.$('book-add-page').click(); await tick(40);
     assert.match(p.$('inventar-book').textContent, /PAGINA 2 DIN 2/);

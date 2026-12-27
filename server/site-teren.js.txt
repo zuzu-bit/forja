@@ -369,7 +369,7 @@ const Teren = {
         tag: 'PAȘAPORT TEREN · ' + fmt.int(cellsCount) + ' ZONE',
         title: topPlace.name || 'Locul meu favorit pe hartă',
         story: (topPlace.note ? topPlace.note + ' · ' : '') + 'Loc marcat cu ' + (topPlace.stars || 5) + ' stele în Teren, alături de ' + fmt.int(cellsCount) + ' sectoare descoperite.',
-        stickers: [{uid: 'st_pass', kind: 'badge', tone: 'stamp', text: 'ȘTAMPILĂ · ' + (topPlace.name || 'SECTOR').slice(0, 16).toUpperCase(), sub: (topPlace.lat ? topPlace.lat.toFixed(2) + '°N' : 'Cartografiat'), x: 54, y: 12, rot: -4}],
+        stickers: [{uid: 'st_pass', kind: 'svg', svgId: 'pin', scale: 1.1, x: 82, y: 6, rot: -5}],
         sourceKind: 'teren'
       }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ Ștampilă Carte'}))) : null;
     return h('div', {class: 'place-list'},
@@ -451,7 +451,7 @@ const Teren = {
         tag: 'LOC SALVAT · ' + '★'.repeat(Math.max(1, stars || p.stars || 4)),
         title: name.value.trim() || p.name || 'Loc pe harta mea',
         story: note.value.trim() || p.note || 'Un loc drag salvat pe harta FORJA, gata de păstrat în jurnalul meu.',
-        stickers: [{uid: 'st_pl', kind: 'badge', tone: 'stamp', text: 'PAȘAPORT · ' + (name.value.trim() || p.name || 'TEREN').slice(0, 14).toUpperCase(), sub: fmt.day(Date.now()), x: 56, y: 12, rot: -3}],
+        stickers: [{uid: 'st_pl', kind: 'svg', svgId: 'pin', scale: 1.1, x: 82, y: 6, rot: -4}],
         sourceKind: 'place'
       }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ Ștampilă Carte'})));
     return card;

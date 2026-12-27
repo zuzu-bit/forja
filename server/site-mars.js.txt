@@ -103,7 +103,7 @@ function sendRunToBook(a, anchorEl) {
     title: label + ' · ' + fmt.dec(km, km < 10 ? 2 : 1) + ' km în ' + fmt.dur(minutes),
     story: 'Tură încheiată pe ' + fmt.dayLong(a.startAt) + ' cu ritmul mediu ' + pace + (num(a.kcal) ? ' și aproximativ ' + fmt.int(a.kcal) + ' kcal arse.' : '.'),
     photos,
-    stickers: [{uid: 'st_run', kind: 'badge', tone: 'mint', text: label.toUpperCase() + ' · ' + fmt.dec(km, 1) + ' KM', sub: 'Ritm ' + pace, x: 56, y: 10, rot: -3}],
+    stickers: [{uid: 'st_run', kind: 'svg', svgId: 'pin', scale: 1.1, x: 82, y: 6, rot: -4}],
     sourceKind: 'mars'
   }, anchorEl);
 }

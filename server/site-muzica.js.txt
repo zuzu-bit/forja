@@ -21,7 +21,7 @@ const Muzica = {
             tag: 'CAPSULA MUZICALĂ',
             title: 'Piesa care îmi dă energie săptămâna asta',
             story: 'Scrie aici melodia sau playlist-ul care te-a însoțit la învățat, în oraș sau la alergare.',
-            stickers: [{uid: 'st_vin0', kind: 'badge', tone: 'vinyl', text: 'ON REPEAT · PLAYLIST PERSONAL', sub: 'Coloana sonoră', x: 52, y: 12, rot: 3}],
+            stickers: [{uid: 'st_vin0', kind: 'svg', svgId: 'headphones', scale: 1.1, x: 82, y: 6, rot: 4}],
             sourceKind: 'muzica'
           }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ Vinyl în Carte'}))));
       fill(Muzica.body, ambientBar, emptyState('Liniște pe post.', 'Pornește muzica pe telefon. Topul apare în câteva ore.', null, 'idle'));
@@ -52,7 +52,7 @@ const Muzica = {
         tag: 'CAPSULA MUZICALĂ · ' + (sum?.windowDays || 7) + ' ZILE',
         title: 'Coloana sonoră: ' + (top[0].title || 'Piesa săptămânii'),
         story: 'În această săptămână am ascultat ' + fmt.dur(sum?.totalMinutes || 0) + ' de muzică (' + plural(totalPlays, 'piesă', 'piese') + '). Pe locul 1 a fost „' + top[0].title + '”' + (top[0].artist ? ' de la ' + top[0].artist : '') + '.',
-        stickers: [{uid: 'st_vin', kind: 'badge', tone: 'vinyl', text: 'VINYL #1 · ' + (top[0].title || 'MUZICĂ').slice(0, 18).toUpperCase(), sub: top[0].artist || 'On repeat', x: 52, y: 12, rot: 3}],
+        stickers: [{uid: 'st_vin', kind: 'svg', svgId: 'headphones', scale: 1.1, x: 82, y: 6, rot: 4}],
         sourceKind: 'muzica'
       }, ev.currentTarget)}, icon('muzica', 13), h('span', {text: '+ Vinyl în Carte'})) : null) : null;
     fill(Muzica.body, h('div', {class: 'muzica-grid'}, vibeStrip, nowCard,

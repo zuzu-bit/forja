@@ -14,7 +14,7 @@ const MAX_FAVORITES = 40;
 const TEMPLATES = new Set(['polaroid', 'study', 'editorial', 'expedition', 'collage']);
 const PAPERS = new Set(['cream', 'dots', 'kraft', 'night']);
 const COVERS = new Set(['amber', 'olive', 'cobalt', 'ember']);
-const STICKER_TONES = new Set(['amber', 'olive', 'night', 'stamp', 'vinyl', 'postit', 'mint', 'rose']);
+const STICKER_TONES = new Set(['amber', 'olive', 'night', 'stamp', 'vinyl', 'postit', 'mint', 'rose', 'sky', 'ink']);
 const ID_RE = /^[A-Za-z0-9_-]{1,36}$/;
 const SAFE_PATH_RE = /^(?:\/v2\/mirror\/(?:cover\/[A-Za-z0-9_-]{1,40}\/[A-Za-z0-9_-]{1,40}|[0-9a-f-]{36}(?:\/(?:thumb|poster))?)|\/insights\/api\/(?:mars|ratie)\/photo\/[A-Za-z0-9_-]{1,64}|\/v2\/files\/[0-9a-f-]{1,40}(?:\/thumbnail)?)$/;
 
@@ -65,17 +65,20 @@ export function sanitizePhotoSlot(raw) {
 export function sanitizeStickerItem(raw, idx = 0) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const tone = STICKER_TONES.has(raw.tone) ? raw.tone : 'amber';
-  const text = cleanStr(raw.text, 160, '');
-  if (!text) return null;
+  const text = cleanStr(raw.text, 320, '');
+  const svgId = cleanStr(raw.svgId, 24, '');
+  if (!text && !svgId) return null;
   return {
     uid: ID_RE.test(String(raw.uid || '')) ? String(raw.uid) : 'st_' + (idx + 1),
-    kind: cleanStr(raw.kind, 24, 'badge'),
+    kind: cleanStr(raw.kind, 24, svgId ? 'svg' : 'badge'),
+    svgId,
     tone,
     text,
     sub: cleanStr(raw.sub, 64, ''),
-    x: Math.round(clampNum(raw.x, 1, 88, 56) * 10) / 10,
-    y: Math.round(clampNum(raw.y, 1, 88, 14) * 10) / 10,
-    rot: Math.round(clampNum(raw.rot, -35, 35, 0)),
+    scale: Math.round(clampNum(raw.scale, 0.5, 2.4, 1) * 100) / 100,
+    x: Math.round(clampNum(raw.x, 1, 90, 56) * 10) / 10,
+    y: Math.round(clampNum(raw.y, 1, 90, 14) * 10) / 10,
+    rot: Math.round(clampNum(raw.rot, -180, 180, 0)),
   };
 }
 

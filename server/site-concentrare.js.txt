@@ -132,7 +132,7 @@ const Concentrare = {
             tag: 'SESIUNE FOCUS · ' + pm.presetMin + ' MIN',
             title: pm.task.trim() || 'Sesiune de studiu pe laptop',
             story: 'Am lucrat concentrat la „' + (pm.task.trim() || 'obiectivul zilei') + '” cu Casca de gardă pe laptop. Notează mai jos ideile pe care vrei să le păstrezi.',
-            stickers: [{uid: 'st_foc', kind: 'badge', tone: 'olive', text: 'FOCUS · ' + pm.presetMin + ' MIN', sub: 'Fără distrageri', x: 58, y: 10, rot: -2}],
+            stickers: [{uid: 'st_foc', kind: 'svg', svgId: 'bulb', scale: 1.1, x: 82, y: 6, rot: -4}],
             sourceKind: 'concentrare'
           }, ev.currentTarget)}, icon('spark', 13), h('span', {text: '+ În Cartea Mea'}))));
     };

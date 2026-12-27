@@ -39,7 +39,7 @@ test('book-store: default empty book, add page, sanitize unsafe photo paths, sav
       { id: 'p2', path: 'https://evil.example/track.png', caption: 'External blocat' }
     ],
     stickers: [
-      { uid: 's1', tone: 'amber', text: 'CASCA · GRAD SOLDAT', x: 64, y: 12, rot: -4 }
+      { uid: 's1', kind: 'svg', svgId: 'bulb', scale: 1.2, x: 64, y: 12, rot: -4 }
     ]
   }), s, readJSON, 2000);
   assert.equal(r1.status, 201);

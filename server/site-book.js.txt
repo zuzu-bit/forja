@@ -73,13 +73,20 @@ const BOOK_STUDIO_CSS = `
 .book-mini-pill{padding:4px 9px;border-radius:99px;border:1px solid var(--stroke2);background:var(--s2);color:var(--text2);font:600 11px/1.2 var(--body);white-space:nowrap;cursor:pointer}
 .book-mini-pill.active{border-color:var(--amber);background:rgba(243,185,82,.15);color:var(--text)}
 
-/* Sertarul de Stickere & Trofee FORJA */
-.sticker-drawer{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.sticker-pick{display:flex;flex-direction:column;gap:2px;padding:8px 9px;border-radius:8px;background:var(--s2);border:1px solid var(--stroke);color:var(--text);text-align:left;cursor:pointer;transition:transform .26s var(--fx-spring),border-color .15s}
-.sticker-pick:hover{transform:translateY(-2px) scale(1.02);border-color:var(--amber)}
-.sticker-pick:active{transform:scale(.96)}
-.sticker-pick b{font:600 12px/1.2 var(--body)}
-.sticker-pick span{font:500 9.5px/1.2 var(--mono);color:var(--dim)}
+/* Unelte de inserare (Text, Post-it, Listă bife) + Grilă de Stickere Ilustrate stil Canva */
+.insert-tools-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.insert-tool-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:9px 6px;border-radius:8px;background:var(--s2);border:1px solid var(--stroke2);color:var(--text);cursor:pointer;transition:transform .24s var(--fx-spring),border-color .15s}
+.insert-tool-btn:hover{transform:translateY(-2px);border-color:var(--amber)}
+.insert-tool-btn:active{transform:scale(.96)}
+.insert-tool-btn b{font:600 11.5px/1.1 var(--body)}
+.insert-tool-ic{font:800 15px/1 var(--display);color:var(--amber);height:20px;display:flex;align-items:center;justify-content:center}
+
+.sticker-drawer{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.sticker-pick{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:8px 4px 6px;border-radius:10px;background:var(--s2);border:1px solid var(--stroke);color:var(--text2);cursor:pointer;transition:transform .26s var(--fx-spring),border-color .15s,background .15s}
+.sticker-pick:hover{transform:translateY(-2px) scale(1.05);border-color:var(--amber);background:rgba(243,185,82,.08);color:var(--text)}
+.sticker-pick:active{transform:scale(.94)}
+.sticker-pick span{font:500 10px/1.1 var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.diecut-svg{filter:drop-shadow(0 3px 6px rgba(0,0,0,.26));display:block;pointer-events:none}
 
 /* ── Foaia Deschisă a Cărții ── */
 .book-stage-col{display:flex;flex-direction:column;gap:10px;min-width:0}
@@ -131,25 +138,40 @@ const BOOK_STUDIO_CSS = `
 .bk-study-postit textarea{width:100%;border:0;background:transparent;color:inherit;font:500 13px/1.5 var(--body);resize:vertical;min-height:70px;margin-top:6px}
 .bk-study-postit textarea:focus{outline:none}
 
-/* Stickere plutitoare pe pagină (drag & drop + rotire + ștergere) */
+/* Stickere, Casete Text, Post-it-uri și Liste Bife plutitoare pe pagină */
 .bk-stickers-layer{position:absolute;inset:0;pointer-events:none;z-index:12}
 .bk-sticker{position:absolute;pointer-events:auto;touch-action:none;user-select:none;cursor:grab;animation:fxPopIn .34s var(--fx-spring);transition:box-shadow .15s}
 .bk-sticker:active{cursor:grabbing}
-.bk-st-pill{display:inline-flex;flex-direction:column;gap:2px;padding:7px 12px;border-radius:12px;box-shadow:0 8px 18px rgba(0,0,0,.22);font:700 11.5px/1.2 var(--mono);max-width:210px}
-.bk-st-pill small{font:500 10px/1.15 var(--body);opacity:.86}
-.bk-st-pill.tone-amber{background:#F3B952;color:#111214;border:2px solid #18181B}
-.bk-st-pill.tone-olive{background:#3F5232;color:#ECFCCB;border:1.5px solid #A3E635}
-.bk-st-pill.tone-night{background:#18181B;color:#F3B952;border:1.5px solid rgba(243,185,82,.55)}
-.bk-st-pill.tone-vinyl{background:radial-gradient(circle at 18px 50%,#27272A 0%,#09090B 100%);color:#FDE68A;border:1.5px solid rgba(253,230,138,.45);border-radius:99px;padding:7px 14px}
-.bk-st-pill.tone-stamp{background:rgba(254,242,242,.94);color:#991B1B;border:2px dashed #B91C1C;border-radius:6px;letter-spacing:.05em}
-.bk-st-pill.tone-mint{background:#ECFDF5;color:#065F46;border:1.5px solid #34D399}
-.bk-st-pill.tone-rose{background:#FFF1F2;color:#9F1239;border:1.5px solid #FDA4AF}
-.bk-st-postit{width:176px;padding:10px 11px;border-radius:8px;background:#FEF08A;color:#422006;border:1px solid #EAB308;box-shadow:0 10px 20px rgba(0,0,0,.2)}
-.bk-st-postit textarea{width:100%;border:0;background:transparent;color:#422006;font:600 12px/1.38 var(--body);resize:none;height:56px;padding:0}
+.bk-st-svg-wrap{display:flex;align-items:center;justify-content:center;padding:4px}
+.bk-st-textbox{min-width:150px;max-width:260px;padding:6px 10px;border-radius:8px;border:1.5px dashed transparent;transition:border-color .15s,background .15s}
+.bk-sticker:hover .bk-st-textbox,.bk-sticker:focus-within .bk-st-textbox{border-color:rgba(217,155,38,.65);background:rgba(217,155,38,.07)}
+.bk-st-textbox textarea{width:100%;border:0;background:transparent;font:700 18px/1.28 var(--display);resize:both;min-height:36px;padding:0;color:#1E1C1A}
+.paper-night .bk-st-textbox textarea{color:#F4F2EE}
+.bk-st-textbox.tone-amber textarea{color:#B45309}
+.paper-night .bk-st-textbox.tone-amber textarea{color:#F3B952}
+.bk-st-textbox.tone-rose textarea{color:#BE123C}
+.paper-night .bk-st-textbox.tone-rose textarea{color:#FDA4AF}
+.bk-st-textbox.tone-olive textarea{color:#2F5233}
+.paper-night .bk-st-textbox.tone-olive textarea{color:#A3E635}
+.bk-st-textbox textarea:focus{outline:none}
+.bk-st-postit{width:182px;padding:11px 12px;border-radius:8px;background:#FEF08A;color:#422006;border:1px solid #EAB308;box-shadow:0 10px 22px rgba(0,0,0,.18)}
+.bk-st-postit.tone-rose{background:#FFE4E6;color:#881337;border-color:#FDA4AF}
+.bk-st-postit.tone-mint{background:#D1FAE5;color:#064E3B;border-color:#6EE7B7}
+.bk-st-postit.tone-sky{background:#DBEAFE;color:#1E3A8A;border-color:#93C5FD}
+.bk-st-postit textarea{width:100%;border:0;background:transparent;color:inherit;font:600 12.5px/1.42 var(--body);resize:none;height:62px;padding:0}
 .bk-st-postit textarea:focus{outline:none}
-.bk-st-tools{position:absolute;top:-10px;right:-8px;display:flex;gap:3px;opacity:0;transition:opacity .15s}
+.bk-st-checklist{width:198px;padding:10px 12px;border-radius:10px;background:#FFFFFF;color:#1E1C1A;border:1px solid rgba(0,0,0,.14);box-shadow:0 10px 22px rgba(0,0,0,.16);display:flex;flex-direction:column;gap:5px}
+.paper-night .bk-st-checklist{background:#1E222A;color:#F3EFE6;border-color:rgba(255,255,255,.16)}
+.bk-chk-hd{font:700 10px/1 var(--mono);letter-spacing:.08em;opacity:.7;margin-bottom:2px}
+.bk-chk-row{display:flex;align-items:center;gap:6px}
+.bk-chk-box{width:16px;height:16px;border-radius:4px;border:1.5px solid #D97706;background:transparent;color:#D97706;font:700 11px/1 var(--mono);padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.bk-chk-box.done{background:#D97706;color:#FFFFFF}
+.bk-chk-in{flex:1;min-width:0;border:0;background:transparent;color:inherit;font:500 12px/1.25 var(--body);padding:1px 2px}
+.bk-chk-in.done{text-decoration:line-through;opacity:.6}
+.bk-chk-in:focus{outline:none;background:rgba(217,155,38,.12);border-radius:3px}
+.bk-st-tools{position:absolute;top:-13px;right:-6px;display:flex;gap:3px;opacity:0;transition:opacity .15s;z-index:4}
 .bk-sticker:hover .bk-st-tools,.bk-sticker:focus-within .bk-st-tools{opacity:1}
-.bk-st-mini{width:21px;height:21px;border-radius:50%;border:0;background:#18181B;color:#F4F2EE;font:700 11px/1 var(--mono);cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.bk-st-mini{width:22px;height:22px;border-radius:50%;border:0;background:#18181B;color:#F4F2EE;font:700 11px/1 var(--mono);cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .bk-st-mini.del{background:#DC2626}
 
 /* Unelte active pe celelalte secțiuni — aceeași suprafață curată din sistemul FORJA */
@@ -294,6 +316,133 @@ const BOOK_PAPERS = [
   {id: 'night', name: 'Nocturn', swatch: '#181C23'}
 ];
 
+/** Catalogul vizual de stickere ilustrate (stil Canva / GoodNotes: desene vectoriale decupate cu contur alb, zero jargon tehnic). */
+const VISUAL_STICKERS = [
+  {id: 'sparkles', label: 'Scântei'},
+  {id: 'heart', label: 'Inimă'},
+  {id: 'coffee', label: 'Cafea'},
+  {id: 'camera', label: 'Foto'},
+  {id: 'flower', label: 'Floare'},
+  {id: 'tape', label: 'Bandă'},
+  {id: 'bulb', label: 'Idee'},
+  {id: 'arrow', label: 'Săgeată'},
+  {id: 'star', label: 'Important'},
+  {id: 'pin', label: 'Locație'},
+  {id: 'headphones', label: 'Muzică'},
+  {id: 'mascot', label: 'Mascotă'}
+];
+
+function drawDieCutSticker(id, size = 44) {
+  if (id === 'mascot' && typeof mascot === 'function') {
+    const wrap = h('span', {class: 'diecut-svg', style: {display: 'inline-flex', width: size + 'px', height: size + 'px', alignItems: 'center', justifyContent: 'center'}});
+    wrap.append(mascot({size, state: 'happy', hat: 'helmet'}));
+    return wrap;
+  }
+  const vb = id === 'tape' ? '0 0 96 44' : '0 0 64 64';
+  const w = id === 'tape' ? Math.round(size * 1.85) : size;
+  const g = [];
+  if (id === 'heart') {
+    const d = 'M32 54 C32 54 10 39 10 23 C10 14.5 16.8 9 24 9 C28.2 9 30.8 11.2 32 13.8 C33.2 11.2 35.8 9 40 9 C47.2 9 54 14.5 54 23 C54 39 32 54 32 54 Z';
+    g.push(
+      s('path', {d, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 6, 'stroke-linejoin': 'round'}),
+      s('path', {d, fill: '#F43F5E'}),
+      s('path', {d: 'M18 22 A7 7 0 0 1 25 15', fill: 'none', stroke: '#FFE4E6', 'stroke-width': 3, 'stroke-linecap': 'round'})
+    );
+  } else if (id === 'coffee') {
+    g.push(
+      s('rect', {x: 11, y: 18, width: 42, height: 34, rx: 12, fill: '#FFFFFF'}),
+      s('path', {d: 'M24 15 Q22 10 25 6 M33 15 Q31 10 34 6', fill: 'none', stroke: '#D97706', 'stroke-width': 2.6, 'stroke-linecap': 'round'}),
+      s('path', {d: 'M44 26 H50 A6 6 0 0 1 50 38 H44', fill: 'none', stroke: '#FFFFFF', 'stroke-width': 7, 'stroke-linecap': 'round'}),
+      s('path', {d: 'M44 26 H50 A6 6 0 0 1 50 38 H44', fill: 'none', stroke: '#B45309', 'stroke-width': 3.5, 'stroke-linecap': 'round'}),
+      s('path', {d: 'M15 22 H45 V34 A15 15 0 0 1 15 34 Z', fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 5, 'stroke-linejoin': 'round'}),
+      s('path', {d: 'M15 22 H45 V34 A15 15 0 0 1 15 34 Z', fill: '#D97706'}),
+      s('ellipse', {cx: 30, cy: 22, rx: 15, ry: 4.5, fill: '#FEF3C7', stroke: '#B45309', 'stroke-width': 2}),
+      s('ellipse', {cx: 30, cy: 22, rx: 11, ry: 2.6, fill: '#78350F'}),
+      s('ellipse', {cx: 30, cy: 50, rx: 19, ry: 3.5, fill: '#FDE68A', stroke: '#FFFFFF', 'stroke-width': 2.5})
+    );
+  } else if (id === 'camera') {
+    g.push(
+      s('rect', {x: 8, y: 16, width: 48, height: 36, rx: 9, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 5}),
+      s('rect', {x: 15, y: 12, width: 14, height: 6, rx: 2.5, fill: '#F59E0B', stroke: '#FFFFFF', 'stroke-width': 3}),
+      s('rect', {x: 10, y: 18, width: 44, height: 32, rx: 7, fill: '#27272A'}),
+      s('rect', {x: 10, y: 18, width: 44, height: 11, rx: 5, fill: '#F4F4F5'}),
+      s('circle', {cx: 33, cy: 35, r: 11, fill: '#F4F4F5'}),
+      s('circle', {cx: 33, cy: 35, r: 8, fill: '#1E3A8A'}),
+      s('circle', {cx: 30.5, cy: 32.5, r: 2.5, fill: '#93C5FD'}),
+      s('circle', {cx: 46, cy: 23.5, r: 2.3, fill: '#EF4444'})
+    );
+  } else if (id === 'flower') {
+    const petals = [0, 72, 144, 216, 288].map(a => {
+      const r = (a * Math.PI) / 180;
+      return {cx: (32 + Math.cos(r) * 12).toFixed(1), cy: (32 + Math.sin(r) * 12).toFixed(1)};
+    });
+    g.push(
+      ...petals.map(p => s('circle', {cx: p.cx, cy: p.cy, r: 12.5, fill: '#FFFFFF'})),
+      s('path', {d: 'M42 44 Q52 44 50 53 Q42 53 42 44 Z', fill: '#22C55E', stroke: '#FFFFFF', 'stroke-width': 3}),
+      ...petals.map(p => s('circle', {cx: p.cx, cy: p.cy, r: 9.5, fill: '#FDA4AF'})),
+      s('circle', {cx: 32, cy: 32, r: 7.5, fill: '#FACC15'}),
+      s('circle', {cx: 30, cy: 30, r: 2, fill: '#FEF9C3'})
+    );
+  } else if (id === 'tape') {
+    g.push(
+      s('path', {d: 'M6 12 L90 10 L88 34 L4 36 Z', fill: '#FDE68A', opacity: '0.92', stroke: '#FFFFFF', 'stroke-width': 2.5}),
+      s('path', {d: 'M16 11 L10 35 M32 11 L26 35 M48 11 L42 35 M64 11 L58 35 M80 11 L74 35', stroke: '#F59E0B', 'stroke-width': 3, opacity: '0.45'})
+    );
+  } else if (id === 'bulb') {
+    g.push(
+      s('circle', {cx: 32, cy: 26, r: 18, fill: '#FFFFFF'}),
+      s('rect', {x: 24, y: 40, width: 16, height: 14, rx: 4, fill: '#FFFFFF'}),
+      s('path', {d: 'M32 4 V9 M11 26 H16 M48 26 H53 M17 11 L20.5 14.5 M47 11 L43.5 14.5', stroke: '#F59E0B', 'stroke-width': 3, 'stroke-linecap': 'round'}),
+      s('path', {d: 'M20 26 A12 12 0 1 1 44 26 C44 33 39 36 38 42 H26 C25 36 20 33 20 26 Z', fill: '#FDE047', stroke: '#EAB308', 'stroke-width': 2}),
+      s('path', {d: 'M28 34 L30 27 L34 27 L36 34', fill: 'none', stroke: '#B45309', 'stroke-width': 2.2, 'stroke-linecap': 'round'}),
+      s('rect', {x: 26, y: 42, width: 12, height: 8, rx: 2.5, fill: '#71717A'})
+    );
+  } else if (id === 'arrow') {
+    g.push(
+      s('path', {d: 'M10 46 Q24 18 51 22 M40 13 L53 22 L42 33', fill: 'none', stroke: '#FFFFFF', 'stroke-width': 9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}),
+      s('path', {d: 'M10 46 Q24 18 51 22 M40 13 L53 22 L42 33', fill: 'none', stroke: '#E11D48', 'stroke-width': 4.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'})
+    );
+  } else if (id === 'star') {
+    const pts = '32,7 39.5,22.5 56.5,25 44,37 47,54 32,46 17,54 20,37 7.5,25 24.5,22.5';
+    g.push(
+      s('polygon', {points: pts, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 6, 'stroke-linejoin': 'round'}),
+      s('polygon', {points: pts, fill: '#F59E0B', stroke: '#D97706', 'stroke-width': 1.5, 'stroke-linejoin': 'round'}),
+      s('circle', {cx: 28, cy: 25, r: 2.5, fill: '#FEF3C7'})
+    );
+  } else if (id === 'pin') {
+    const d = 'M32 55 C32 55 15 37.5 15 24.5 A17 17 0 1 1 49 24.5 C49 37.5 32 55 32 55 Z';
+    g.push(
+      s('path', {d, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 6, 'stroke-linejoin': 'round'}),
+      s('path', {d, fill: '#EF4444'}),
+      s('circle', {cx: 32, cy: 24.5, r: 6.5, fill: '#FFFFFF'})
+    );
+  } else if (id === 'headphones') {
+    g.push(
+      s('path', {d: 'M14 36 V30 A18 18 0 0 1 50 30 V36', fill: 'none', stroke: '#FFFFFF', 'stroke-width': 9, 'stroke-linecap': 'round'}),
+      s('rect', {x: 9, y: 31, width: 11, height: 18, rx: 5, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 4}),
+      s('rect', {x: 44, y: 31, width: 11, height: 18, rx: 5, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 4}),
+      s('path', {d: 'M14 36 V30 A18 18 0 0 1 50 30 V36', fill: 'none', stroke: '#2563EB', 'stroke-width': 4.5, 'stroke-linecap': 'round'}),
+      s('rect', {x: 10, y: 32, width: 9, height: 16, rx: 4.5, fill: '#F59E0B'}),
+      s('rect', {x: 45, y: 32, width: 9, height: 16, rx: 4.5, fill: '#F59E0B'}),
+      s('path', {d: 'M29 36 V23 L38 21 V33', fill: 'none', stroke: '#2563EB', 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}),
+      s('circle', {cx: 27.5, cy: 36, r: 2.6, fill: '#2563EB'}),
+      s('circle', {cx: 36.5, cy: 33.5, r: 2.6, fill: '#2563EB'})
+    );
+  } else {
+    // sparkles (implicit)
+    const big = 'M30 8 L34.5 23.5 L50 28 L34.5 32.5 L30 48 L25.5 32.5 L10 28 L25.5 23.5 Z';
+    const sm = 'M49 38 L51.2 44.8 L58 47 L51.2 49.2 L49 56 L46.8 49.2 L40 47 L46.8 44.8 Z';
+    g.push(
+      s('path', {d: big, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 6, 'stroke-linejoin': 'round'}),
+      s('path', {d: sm, fill: '#FFFFFF', stroke: '#FFFFFF', 'stroke-width': 5, 'stroke-linejoin': 'round'}),
+      s('path', {d: big, fill: '#F59E0B'}),
+      s('path', {d: sm, fill: '#FBBF24'}),
+      s('circle', {cx: 15, cy: 14, r: 3.5, fill: '#FDE047', stroke: '#FFFFFF', 'stroke-width': 2})
+    );
+  }
+  return s('svg', {class: 'diecut-svg', width: w, height: size, viewBox: vb, 'aria-hidden': 'true'}, ...g);
+}
+
 const BookStudio = {
   state: null,
   loaded: false,
@@ -341,34 +490,9 @@ const BookStudio = {
     return BookStudio.mirrorPool;
   },
 
-  /** Stickerele și trofeele vii deblocate din celelalte secțiuni FORJA ale utilizatorului. */
+  /** Catalogul de stickere ilustrate pentru pagină. */
   liveStickerCatalog() {
-    const info = typeof Viu !== 'undefined' ? Viu.xpInfo() : {level: 1, rank: {name: 'Recrut'}, xp: 0, metrics: {}};
-    const m = info.metrics || {};
-    const list = [
-      {id: 'casca', label: 'Casca ' + info.rank.name, sub: 'Cazarmă · ' + fmt.int(info.xp) + ' XP', tone: 'amber', text: 'CASCA · GRAD ' + info.rank.name.toUpperCase(), note: fmt.int(info.xp) + ' XP acumulat'},
-      {id: 'focus', label: 'Pădurea Focus', sub: plural(Math.max(1, m.trees || 1), 'copac crescut', 'copaci crescuți'), tone: 'olive', text: 'FOCUS · ' + plural(Math.max(1, m.trees || 1), 'COPAC', 'COPACI'), note: 'Concentrare fără distrageri'},
-      {id: 'mars', label: 'Ștampilă Marș', sub: fmt.dec(Math.max(1, m.weekKm || 3.2), 1) + ' km activi', tone: 'mint', text: 'MARȘ · ' + fmt.dec(Math.max(1, m.weekKm || 3.2), 1) + ' KM', note: 'Traseu dus la capăt'},
-      {id: 'teren', label: 'Pașaport Teren', sub: fmt.int(Math.max(1, m.cells || 12)) + ' sectoare', tone: 'stamp', text: 'PAȘAPORT · ' + fmt.int(Math.max(1, m.cells || 12)) + ' ZONE', note: 'Sector cartografiat'},
-    ];
-    const topSong = typeof Muzica !== 'undefined' && Muzica.data?.summary?.top?.[0];
-    list.push({
-      id: 'vinyl',
-      label: 'Vinyl Săptămână',
-      sub: topSong ? topSong.title.slice(0, 18) : 'Coloana sonoră',
-      tone: 'vinyl',
-      text: 'ON REPEAT · ' + (topSong ? topSong.title.slice(0, 22) : 'MUZICA TA'),
-      note: topSong?.artist ? topSong.artist.slice(0, 24) : 'Piesa săptămânii'
-    });
-    list.push({
-      id: 'star',
-      label: 'Bandă Amintire',
-      sub: 'Etichetă decorativă',
-      tone: 'rose',
-      text: 'MOMENT DE PĂSTRAT',
-      note: fmt.day(Date.now())
-    });
-    return list;
+    return VISUAL_STICKERS;
   },
 
   /** Construiește o pagină inițială bogată din pozele reale Oglindă / dosarele AI, ca utilizatorul să nu vadă niciodată o foaie goală. */
@@ -376,12 +500,12 @@ const BookStudio = {
     const pool = BookStudio.mirrorPool || [];
     const studyMode = kind === 'study';
     const picked = studyMode
-      ? pool.filter(x => /screen|not|doc|caiet|whatsapp/i.test(x.album + ' ' + x.name)).concat(pool).slice(0, 3)
+      ? pool.filter(x => /screen|not|doc|caiet|whatsapp|micro/i.test(x.album + ' ' + x.name)).concat(pool).slice(0, 3)
       : pool.slice(0, 3);
     const tones = studyMode ? ['note', 'note', 'blue'] : ['amber', 'olive', 'blue'];
     const captions = studyMode
       ? ['Pagina 1 — Notițele din caiet', 'Schema & ideea principală', 'Rezumat revizuit pe laptop']
-      : ['Momentul prins pe cameră', 'Atmosfera zilei', 'Amintire păstrată în FORJA'];
+      : ['Momentul prins pe cameră', 'Atmosfera zilei', 'Amintire păstrată'];
     const photos = [0, 1, 2].map(i => {
       const it = picked[i];
       return {
@@ -394,7 +518,6 @@ const BookStudio = {
         tilt: i === 0 ? -2 : i === 1 ? 1.8 : -1.2
       };
     });
-    const cat = BookStudio.liveStickerCatalog();
     return {
       id: custom.id || ('pg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5)),
       tpl: custom.tpl || (studyMode ? 'study' : kind),
@@ -412,13 +535,12 @@ const BookStudio = {
       photos: custom.photos?.length ? custom.photos : photos,
       stickers: custom.stickers || [{
         uid: 'st_init',
-        kind: 'badge',
-        tone: cat[0].tone,
-        text: cat[0].text,
-        sub: cat[0].note,
-        x: 60,
-        y: 8,
-        rot: -3
+        kind: 'svg',
+        svgId: studyMode ? 'bulb' : 'sparkles',
+        scale: 1.05,
+        x: 84,
+        y: 5,
+        rot: -6
       }],
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -653,13 +775,34 @@ const BookStudio = {
           BookStudio.renderStudio(container);
         }}, h('span', {class: 'paper-dot', style: {background: pa.swatch}}), h('span', {text: pa.name})))));
 
-    // Pasul 2: Pune Poze din Oglindă în cadrul selectat
+    // Pasul 2: Pune Poze din Oglindă sau direct din Laptop în cadrul selectat
+    const localPicker = h('input', {
+      type: 'file',
+      accept: 'image/*',
+      hidden: true,
+      onchange: e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const localKey = 'local:' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        const objUrl = URL.createObjectURL(file);
+        const cache = typeof Inventar !== 'undefined' ? Inventar.thumbs : null;
+        if (cache) cache.set(localKey, objUrl);
+        while (page.photos.length <= BookStudio.selectedSlot) page.photos.push({id: 'slot_' + (page.photos.length + 1), path: '', caption: 'Cadru', meta: '', tone: 'amber', glyph: 'photo', tilt: 0});
+        const slot = page.photos[BookStudio.selectedSlot];
+        slot.path = localKey;
+        slot.caption = file.name.replace(/\.[^.]{1,5}$/, '').slice(0, 40) || 'Poză din laptop';
+        slot.meta = fmt.day(Date.now());
+        Sfx.spark();
+        BookStudio.renderStudio(container);
+      }
+    });
     const albums = [...new Set((BookStudio.mirrorPool || []).map(x => x.album).filter(Boolean))].slice(0, 6);
     const filteredPool = (BookStudio.mirrorPool || []).filter(x => !BookStudio.albumFilter || x.album === BookStudio.albumFilter).slice(0, 16);
     const step2 = h('section', {class: 'card book-step'},
+      localPicker,
       h('div', {class: 'book-step-hd'},
         h('span', {class: 'book-step-num'}, h('i', {text: '2'}), 'ALEGE O POZĂ'),
-        monoLabel('CADRUL ' + (BookStudio.selectedSlot + 1), 'dim')),
+        h('button', {type: 'button', class: 'book-mini-pill active', onclick: () => localPicker.click()}, '+ Din laptop')),
       albums.length > 1 ? h('div', {class: 'book-album-pills'},
         h('button', {type: 'button', class: 'book-mini-pill' + (!BookStudio.albumFilter ? ' active' : ''), onclick: () => { BookStudio.albumFilter = ''; BookStudio.renderStudio(container); }}, 'Toate'),
         ...albums.map(al => h('button', {type: 'button', class: 'book-mini-pill' + (BookStudio.albumFilter === al ? ' active' : ''), onclick: () => { BookStudio.albumFilter = al; BookStudio.renderStudio(container); }}, al.slice(0, 16)))) : null,
@@ -680,46 +823,48 @@ const BookStudio = {
             BookStudio.attachThumb(pth, cell);
             return cell;
           }))
-        : h('p', {class: 'muted', style: {fontSize: '12px', margin: '0'}, text: 'Pozele urcate în Oglindă apar aici automat pentru a le așeza cu un click în pagină.'}));
+        : h('p', {class: 'muted', style: {fontSize: '12px', margin: '0'}, text: 'Pozele din telefon apar aici automat sau poți încărca direct din laptop.'}));
 
-    // Pasul 3: Lipește Stickere, Post-it & Trofee FORJA
-    const stickers = BookStudio.liveStickerCatalog();
+    // Pasul 3: Elemente ca în Canva (Text liber, Post-it colorat, Listă bife + Grilă de Stickere Ilustrate)
+    const addFloating = item => {
+      page.stickers = page.stickers || [];
+      page.stickers.push({
+        uid: 'st_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 4),
+        scale: 1,
+        x: 20 + Math.round(Math.random() * 42),
+        y: 18 + Math.round(Math.random() * 44),
+        rot: 0,
+        ...item
+      });
+      BookStudio.scheduleSave();
+      BookStudio.renderStudio(container);
+    };
     const step3 = h('section', {class: 'card book-step'},
       h('div', {class: 'book-step-hd'},
-        h('span', {class: 'book-step-num'}, h('i', {text: '3'}), 'LIPEȘTE PE PAGINĂ'),
-        h('button', {type: 'button', class: 'book-mini-pill active', id: 'book-add-postit', onclick: () => {
+        h('span', {class: 'book-step-num'}, h('i', {text: '3'}), 'ELEMENTE & STICKERE')),
+      h('div', {class: 'insert-tools-grid'},
+        h('button', {type: 'button', class: 'insert-tool-btn', id: 'book-add-text', onclick: () => {
           Sfx.tap();
-          page.stickers = page.stickers || [];
-          page.stickers.push({
-            uid: 'st_' + Date.now().toString(36),
-            kind: 'postit',
-            tone: 'postit',
-            text: 'Notiță rapidă pe margine…',
-            sub: '',
-            x: 24 + Math.round(Math.random() * 34),
-            y: 26 + Math.round(Math.random() * 34),
-            rot: -2
-          });
-          BookStudio.scheduleSave();
-          BookStudio.renderStudio(container);
-        }}, '+ Post-it Galben')),
-      h('div', {class: 'sticker-drawer'}, stickers.map(st =>
-        h('button', {type: 'button', class: 'sticker-pick', dataset: {sticker: st.id}, onclick: () => {
+          addFloating({kind: 'text', tone: 'ink', text: 'Scrie un titlu sau citat…', rot: 0});
+        }}, h('span', {class: 'insert-tool-ic', text: 'Aa'}), h('b', {text: '+ Text liber'})),
+        h('button', {type: 'button', class: 'insert-tool-btn', id: 'book-add-postit', onclick: () => {
+          Sfx.tap();
+          addFloating({kind: 'postit', tone: 'postit', text: 'Notiță importantă…', rot: -2});
+        }}, h('span', {class: 'insert-tool-ic'}, icon('edit', 16)), h('b', {text: '+ Post-it'})),
+        h('button', {type: 'button', class: 'insert-tool-btn', id: 'book-add-check', onclick: () => {
+          Sfx.tap();
+          addFloating({kind: 'checklist', tone: 'amber', text: '0|Ideea 1 de parcurs\n0|Exercițiul sau pasul 2\n1|Organizat în Carte', rot: 0});
+        }}, h('span', {class: 'insert-tool-ic'}, icon('check', 16)), h('b', {text: '+ Listă bife'}))),
+      h('div', {class: 'sticker-drawer'}, VISUAL_STICKERS.map(st =>
+        h('button', {type: 'button', class: 'sticker-pick', dataset: {sticker: st.id}, title: 'Adaugă sticker: ' + st.label, onclick: () => {
           Sfx.spark();
-          page.stickers = page.stickers || [];
-          page.stickers.push({
-            uid: 'st_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 4),
-            kind: 'badge',
-            tone: st.tone,
-            text: st.text,
-            sub: st.note,
-            x: 16 + Math.round(Math.random() * 48),
-            y: 14 + Math.round(Math.random() * 52),
-            rot: Math.round((Math.random() - 0.5) * 10)
+          addFloating({
+            kind: 'svg',
+            svgId: st.id,
+            scale: 1.05,
+            rot: st.id === 'tape' ? -6 : Math.round((Math.random() - 0.5) * 14)
           });
-          BookStudio.scheduleSave();
-          BookStudio.renderStudio(container);
-        }}, h('b', {text: st.label}), h('span', {text: st.sub})))));
+        }}, drawDieCutSticker(st.id, 38), h('span', {text: st.label})))));
 
     const flipCls = BookStudio.flipDir === 'next' ? ' flip-next' : BookStudio.flipDir === 'prev' ? ' flip-prev' : '';
     BookStudio.flipDir = '';
@@ -742,6 +887,7 @@ const BookStudio = {
       fill(hostEl, h('img', {src: cache.get(path), alt: ''}));
       return;
     }
+    if (path.startsWith('local:')) return;
     api(path, {blob: true}).then(blob => {
       if (!blob) return;
       const u = URL.createObjectURL(new Blob([blob], {type: blob.type || 'image/jpeg'}));
@@ -867,25 +1013,109 @@ const BookStudio = {
   renderStickersLayer(page, container) {
     const layer = h('div', {class: 'bk-stickers-layer'});
     (page.stickers || []).forEach(st => {
-      const body = st.kind === 'postit' || st.tone === 'postit'
-        ? (() => {
-            const ta = h('textarea', {
-              maxlength: 160,
-              'aria-label': 'Notiță post-it',
-              onpointerdown: e => e.stopPropagation(),
-              oninput: e => { st.text = e.target.value; BookStudio.scheduleSave(); }
-            });
-            ta.value = st.text || '';
-            return h('div', {class: 'bk-st-postit'}, ta);
-          })()
-        : h('div', {class: 'bk-st-pill tone-' + (st.tone || 'amber')},
-            h('span', {text: st.text}),
-            st.sub ? h('small', {text: st.sub}) : null);
+      // Migrare automată a vechilor etichete textuale către stickere ilustrate curate
+      if (st.kind === 'badge' && !st.svgId) {
+        st.kind = 'svg';
+        st.svgId = /FOCUS|COPAC|STUDIU/i.test(st.text || '') ? 'bulb'
+          : /VINYL|MUZIC/i.test(st.text || '') ? 'headphones'
+          : /PAȘAPORT|MARȘ|KM|SECTOR/i.test(st.text || '') ? 'pin'
+          : 'sparkles';
+        st.text = '';
+      }
+      const sc = st.scale || 1;
+      let body;
+      let colorCycle = null;
 
+      if (st.kind === 'postit' || st.tone === 'postit') {
+        const tones = ['postit', 'rose', 'mint', 'sky'];
+        colorCycle = () => {
+          const idx = (tones.indexOf(st.tone || 'postit') + 1) % tones.length;
+          st.tone = tones[idx];
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        };
+        const ta = h('textarea', {
+          maxlength: 220,
+          'aria-label': 'Notiță post-it',
+          onpointerdown: e => e.stopPropagation(),
+          oninput: e => { st.text = e.target.value; BookStudio.scheduleSave(); }
+        });
+        ta.value = st.text || '';
+        body = h('div', {class: 'bk-st-postit tone-' + (st.tone || 'postit')}, ta);
+      } else if (st.kind === 'text') {
+        const tones = ['ink', 'amber', 'rose', 'olive'];
+        colorCycle = () => {
+          const idx = (tones.indexOf(st.tone || 'ink') + 1) % tones.length;
+          st.tone = tones[idx];
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        };
+        const ta = h('textarea', {
+          maxlength: 220,
+          'aria-label': 'Casetă text liber',
+          style: {fontSize: Math.round(18 * sc) + 'px'},
+          onpointerdown: e => e.stopPropagation(),
+          oninput: e => { st.text = e.target.value; BookStudio.scheduleSave(); }
+        });
+        ta.value = st.text || '';
+        body = h('div', {class: 'bk-st-textbox tone-' + (st.tone || 'ink')}, ta);
+      } else if (st.kind === 'checklist') {
+        const rows = String(st.text || '0|Pasul 1\n0|Pasul 2').split('\n').slice(0, 6).map(line => {
+          const sep = line.indexOf('|');
+          return sep >= 0 ? {done: line.slice(0, sep) === '1', txt: line.slice(sep + 1)} : {done: false, txt: line};
+        });
+        const syncList = () => {
+          st.text = rows.map(r => (r.done ? '1|' : '0|') + r.txt).join('\n');
+          BookStudio.scheduleSave();
+        };
+        body = h('div', {class: 'bk-st-checklist'},
+          h('div', {class: 'bk-chk-hd', text: 'LISTĂ DE PAȘI'}),
+          ...rows.map(r => {
+            const boxBtn = h('button', {type: 'button', class: 'bk-chk-box' + (r.done ? ' done' : ''), onpointerdown: e => e.stopPropagation(), onclick: e => {
+              e.stopPropagation();
+              r.done = !r.done;
+              syncList();
+              BookStudio.renderStudio(container);
+            }}, r.done ? '✓' : '');
+            const inp = h('input', {
+              type: 'text',
+              class: 'bk-chk-in' + (r.done ? ' done' : ''),
+              value: r.txt,
+              maxlength: 50,
+              onpointerdown: e => e.stopPropagation(),
+              oninput: e => { r.txt = e.target.value; syncList(); }
+            });
+            return h('div', {class: 'bk-chk-row'}, boxBtn, inp);
+          }),
+          rows.length < 6 ? h('button', {type: 'button', class: 'book-mini-pill', style: {alignSelf: 'flex-start', marginTop: '3px'}, onpointerdown: e => e.stopPropagation(), onclick: e => {
+            e.stopPropagation();
+            rows.push({done: false, txt: 'Punct nou…'});
+            syncList();
+            BookStudio.renderStudio(container);
+          }}, '+ Rând') : null);
+      } else {
+        // Sticker vectorial ilustrat (stil Canva)
+        body = h('div', {class: 'bk-st-svg-wrap'}, drawDieCutSticker(st.svgId || 'sparkles', Math.round(58 * sc)));
+      }
+
+      const canScale = st.kind === 'svg' || st.kind === 'text';
       const tools = h('div', {class: 'bk-st-tools'},
-        h('button', {type: 'button', class: 'bk-st-mini', title: 'Înclină', onclick: e => {
+        colorCycle ? h('button', {type: 'button', class: 'bk-st-mini', title: 'Schimbă culoarea', onclick: e => { e.stopPropagation(); colorCycle(); }}, '●') : null,
+        canScale ? h('button', {type: 'button', class: 'bk-st-mini', title: 'Micșorează', onclick: e => {
           e.stopPropagation();
-          st.rot = ((st.rot || 0) + 12 > 24) ? -18 : (st.rot || 0) + 12;
+          st.scale = Math.max(0.6, Math.round(((st.scale || 1) - 0.2) * 100) / 100);
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        }}, '−') : null,
+        canScale ? h('button', {type: 'button', class: 'bk-st-mini', title: 'Mărește', onclick: e => {
+          e.stopPropagation();
+          st.scale = Math.min(2.2, Math.round(((st.scale || 1) + 0.2) * 100) / 100);
+          BookStudio.scheduleSave();
+          BookStudio.renderStudio(container);
+        }}, '+') : null,
+        h('button', {type: 'button', class: 'bk-st-mini', title: 'Rotește', onclick: e => {
+          e.stopPropagation();
+          st.rot = (((st.rot || 0) + 18 + 180) % 360) - 180;
           el.style.transform = `rotate(${st.rot}deg)`;
           BookStudio.scheduleSave();
         }}, '↻'),
@@ -903,7 +1133,7 @@ const BookStudio = {
 
       let dragging = false;
       el.addEventListener('pointerdown', e => {
-        if (e.target.tagName === 'BUTTON' || e.target.tagName === 'TEXTAREA') return;
+        if (['BUTTON', 'TEXTAREA', 'INPUT'].includes(e.target.tagName)) return;
         dragging = true;
         try { el.setPointerCapture(e.pointerId); } catch { /* jsdom */ }
       });
@@ -913,8 +1143,8 @@ const BookStudio = {
         if (!sheetNode) return;
         const r = sheetNode.getBoundingClientRect();
         if (!r.width || !r.height) return;
-        st.x = Math.round(Math.max(2, Math.min(78, ((e.clientX - r.left - 44) / r.width) * 100)) * 10) / 10;
-        st.y = Math.round(Math.max(2, Math.min(86, ((e.clientY - r.top - 16) / r.height) * 100)) * 10) / 10;
+        st.x = Math.round(Math.max(1, Math.min(86, ((e.clientX - r.left - 34) / r.width) * 100)) * 10) / 10;
+        st.y = Math.round(Math.max(1, Math.min(88, ((e.clientY - r.top - 20) / r.height) * 100)) * 10) / 10;
         el.style.left = st.x + '%';
         el.style.top = st.y + '%';
       });
@@ -1005,16 +1235,41 @@ const BookStudio = {
     }
     if (line && yy <= 1080) g.fillText(line, 120, yy);
 
-    // Stickerele de pe pagină
-    (page.stickers || []).slice(0, 6).forEach((st, idx) => {
-      const sx = 86 + (idx % 3) * 412, sy = 1170 + Math.floor(idx / 3) * 150;
-      g.fillStyle = st.tone === 'olive' ? '#3F5232' : st.tone === 'stamp' ? '#FEE2E2' : '#F3B952';
-      g.fillRect(sx, sy, 384, 112);
-      g.fillStyle = st.tone === 'olive' ? '#ECFCCB' : st.tone === 'stamp' ? '#991B1B' : '#111214';
-      g.font = '700 22px "JetBrains Mono", monospace';
-      g.fillText((st.text || '').slice(0, 26), sx + 22, sy + 50);
-      if (st.sub) { g.font = '500 19px "Hanken Grotesk", sans-serif'; g.fillText(st.sub.slice(0, 32), sx + 22, sy + 84); }
-    });
+    // Elemente suplimentare (post-it, text liber, listă bife, stickere ilustrate)
+    for (const st of (page.stickers || []).slice(0, 8)) {
+      const sx = Math.round(((st.x ?? 70) / 100) * (W - 220)) + 40;
+      const sy = Math.round(((st.y ?? 14) / 100) * (H - 180)) + 40;
+      if (st.kind === 'postit' || st.tone === 'postit') {
+        g.save();
+        g.translate(sx + 130, sy + 70);
+        g.rotate(((st.rot || 0) * Math.PI) / 180);
+        const pBg = st.tone === 'rose' ? '#FFE4E6' : st.tone === 'mint' ? '#D1FAE5' : st.tone === 'sky' ? '#DBEAFE' : '#FEF08A';
+        g.fillStyle = pBg; g.fillRect(-130, -70, 260, 140);
+        g.strokeStyle = 'rgba(0,0,0,0.14)'; g.strokeRect(-130, -70, 260, 140);
+        g.fillStyle = '#292524'; g.font = '600 22px "Hanken Grotesk", sans-serif';
+        g.fillText(String(st.text || '').slice(0, 28), -110, -14);
+        if (String(st.text || '').length > 28) g.fillText(String(st.text || '').slice(28, 56), -110, 22);
+        g.restore();
+      } else if (st.kind === 'text' && st.text) {
+        g.fillStyle = st.tone === 'amber' ? '#D97706' : st.tone === 'rose' ? '#E11D48' : (night ? '#F4F2EE' : '#1E1C1A');
+        g.font = '700 34px "Barlow Condensed", sans-serif';
+        g.fillText(String(st.text).slice(0, 42), sx, sy + 36);
+      } else if (st.kind === 'checklist' && st.text) {
+        g.fillStyle = night ? '#1E222A' : '#FFFFFF';
+        g.fillRect(sx, sy, 300, 150);
+        g.strokeStyle = 'rgba(128,128,128,0.28)'; g.strokeRect(sx, sy, 300, 150);
+        String(st.text).split('\n').slice(0, 3).forEach((ln, idx) => {
+          const sep = ln.indexOf('|');
+          const done = sep >= 0 && ln.slice(0, sep) === '1';
+          const txt = sep >= 0 ? ln.slice(sep + 1) : ln;
+          g.fillStyle = '#D97706';
+          g.fillText(done ? '☑' : '☐', sx + 16, sy + 42 + idx * 38);
+          g.fillStyle = night ? '#E5E7EB' : '#1E1C1A';
+          g.font = '500 20px "Hanken Grotesk", sans-serif';
+          g.fillText(txt.slice(0, 24), sx + 46, sy + 42 + idx * 38);
+        });
+      }
+    }
 
     g.fillStyle = night ? '#7A7F89' : '#78716C';
     g.font = '600 20px "JetBrains Mono", monospace';
